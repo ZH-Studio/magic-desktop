@@ -21,3 +21,11 @@ import Foundation
     let d = Date(timeIntervalSince1970: 946728000)
     #expect(abs(Ephemeris.centuriesSinceJ2000(d)) < 1e-9)
 }
+
+@Test func clampsBeyond3000Years() {
+    // 远超 +3000 年的日期应被 clamp 到恰好 +30 个儒略世纪（轨道根数线性外推的适用域）
+    let d = Date(timeIntervalSince1970: 946728000 + 4000 * 365.25 * 86400)
+    #expect(abs(Ephemeris.centuriesSinceJ2000(d) - 30.0) < 1e-9)
+    let early = Date(timeIntervalSince1970: 946728000 - 4000 * 365.25 * 86400)
+    #expect(abs(Ephemeris.centuriesSinceJ2000(early) + 30.0) < 1e-9)
+}
