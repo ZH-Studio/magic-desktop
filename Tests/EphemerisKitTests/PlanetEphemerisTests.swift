@@ -40,3 +40,14 @@ import Foundation
         #expect(abs(pos.z / pos.distance) < sin(0.4))
     }
 }
+
+@Test func absoluteEclipticLongitudes() {
+    // 绝对指向黄金值（独立 Meeus 太阳公式交叉验证，±2° 容差防旋转矩阵符号错误）
+    let d = Date(timeIntervalSince1970: 1793433600) // 2026-10-31
+    let earth = PlanetEphemeris.position(planet: .earth, date: d).eclipticLongitude * 180 / .pi
+    #expect(abs(earth - 37.5) < 2.0)
+    let jupiter = PlanetEphemeris.position(planet: .jupiter, date: d).eclipticLongitude * 180 / .pi
+    #expect(abs(jupiter - 133.6) < 2.0)
+    let saturn = PlanetEphemeris.position(planet: .saturn, date: d).eclipticLongitude * 180 / .pi
+    #expect(abs(saturn - 11.9) < 2.0)
+}
