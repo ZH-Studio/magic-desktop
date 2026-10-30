@@ -15,4 +15,15 @@ public enum Ephemeris {
         let clamped = min(max(jd, j2000JD - 3000 * 365.25), j2000JD + 3000 * 365.25)
         return (clamped - j2000JD) / 36525.0
     }
+
+    /// 开普勒方程 M = E - e·sinE 的偏近点角（弧度，牛顿迭代）
+    public static func solveKepler(meanAnomaly M: Double, eccentricity e: Double) -> Double {
+        var E = e < 0.8 ? M : .pi
+        for _ in 0..<20 {
+            let dE = (E - e * sin(E) - M) / (1 - e * cos(E))
+            E -= dE
+            if abs(dE) < 1e-12 { break }
+        }
+        return E
+    }
 }
