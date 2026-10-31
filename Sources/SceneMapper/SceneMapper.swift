@@ -72,7 +72,10 @@ public struct SceneMapper {
             let spec = BodySpec.spec(p)
             let pos = PlanetEphemeris.position(planet: p, date: date)
             let (x, y) = project(angle: pos.eclipticLongitude, r: visR(spec: spec, angle: pos.eclipticLongitude), z: pos.z / max(pos.distance, 0.001) * visR(spec: spec, angle: pos.eclipticLongitude))
-            bodies.append(RenderBody(center: (x * sc, y * sc), radius: spec.r * sc,
+            // 深度缩放（spec §2.1 近大远小）：近侧行星 +15%、远侧 -15%，只作用于行星显示半径
+            let yPx = y * sc
+            let depth = 1 + 0.15 * max(-1, min(1, yPx / (390 * sc * sinT)))
+            bodies.append(RenderBody(center: (x * sc, y * sc), radius: spec.r * sc * depth,
                                      texIndex: spec.texIndex, kind: .planet(p),
                                      atmosphere: spec.atmosphere, clouds: spec.clouds,
                                      ring: spec.ring, retrograde: false, color: (0, 0, 0)))
@@ -82,20 +85,20 @@ public struct SceneMapper {
             let el = PlanetEphemeris.elements[p]!
             orbits.append(orbitLine(kind: .planetOrbit(p), planet: p, a: spec.a, e: spec.e,
                                     peri: spec.peri, incl: el.i.0 * .pi / 180, node: el.node.0 * .pi / 180,
-                                    color: p == .earth ? (0.63, 0.75, 1.0, 0.22) : (1, 1, 1, 0.12)))
+                                    color: p == .earth ? (160.0 / 255, 190.0 / 255, 1.0, 0.22) : (1, 1, 1, 0.12)))
 
-            // 卫星（含卫星轨道细线：以行星当前位置为圆心的视觉光晕圆轨道，alpha 0.07）
+            // 卫星（含卫星轨道细线：压扁椭圆随掠射投影，以行星当前位置为圆心，alpha 0.07）
             for (sat, sspec) in BodySpec.satelliteSpecs where sspec.kind == .satellite(sat, parent: p) {
                 let phase = SatelliteEphemeris.phaseAngle(sat, date: date)
                 let md = sspec.satelliteVisualD * sc
                 let mx = x * sc + cos(phase) * md
-                let my = y * sc + sin(phase) * md
+                let my = y * sc + sin(phase) * md * sinT
                 bodies.append(RenderBody(center: (mx, my), radius: max(sspec.r * sc, 0.6),
                                          texIndex: sspec.texIndex, kind: .satellite(sat),
                                          atmosphere: sspec.atmosphere, clouds: false, ring: false,
                                          retrograde: sspec.retrograde,
                                          color: satColors[sat] ?? (0.7, 0.7, 0.7)))
-                orbits.append(moonOrbitLine(cx: x * sc, cy: y * sc, rx: md, ry: md))
+                orbits.append(moonOrbitLine(cx: x * sc, cy: y * sc, rx: md, ry: md * sinT))
                 maxSpeed = max(maxSpeed, 2 * .pi / SatelliteEphemeris.period(sat) * sspec.satelliteVisualD * sc)
             }
         }
@@ -115,7 +118,7 @@ public struct SceneMapper {
                 kind: isComet ? .cometOrbit : .dwarfOrbit(b), planet: nil, a: spec.a, e: spec.e,
                 peri: spec.peri,
                 incl: SmallBodyEphemeris.elements[b]!.i, node: SmallBodyEphemeris.elements[b]!.node,
-                color: isComet ? (0.63, 0.82, 1.0, 0.12) : (0.86, 0.82, 0.75, 0.10)))
+                color: isComet ? (160.0 / 255, 210.0 / 255, 1.0, 0.12) : (220.0 / 255, 210.0 / 255, 190.0 / 255, 0.10)))
             let periodDays = 365.25 * pow(SmallBodyEphemeris.elements[b]!.a, 1.5)
             maxSpeed = max(maxSpeed, 2 * .pi / periodDays * spec.a * sc)
         }
@@ -167,7 +170,7 @@ public struct SceneMapper {
         return OrbitLine(kind: kind, planet: planet, points: pts, color: color)
     }
 
-    /// 卫星轨道细线：以行星中心为圆心的圆折线（33 点）
+    /// 卫星轨道细线：以行星中心为圆心的压扁椭圆折线（随掠射投影，33 点）
     func moonOrbitLine(cx: Double, cy: Double, rx: Double, ry: Double) -> OrbitLine {
         var pts: [(Double, Double)] = []
         pts.reserveCapacity(33)

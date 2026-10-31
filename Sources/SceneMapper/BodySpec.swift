@@ -57,11 +57,20 @@ public struct BodySpec: Sendable {
         .triton:    BodySpec(kind: .satellite(.triton, parent: .neptune), a: 0, r: 2.5, e: 0, peri: 0, texIndex: -1, atmosphere: false, clouds: false, ring: false, satelliteVisualD: 17, retrograde: true),
     ]
 
-    static let dwarfSpecs: [SmallBody: BodySpec] = [
-        .ceres: BodySpec(kind: .dwarf(.ceres), a: 172, r: 2, e: 0.08, peri: 73.6 * .pi / 180, texIndex: -1, atmosphere: false, clouds: false, ring: false, satelliteVisualD: 0, retrograde: false),
-        .pluto: BodySpec(kind: .dwarf(.pluto), a: 370, r: 3, e: 0.25, peri: 113.9 * .pi / 180, texIndex: -1, atmosphere: false, clouds: false, ring: false, satelliteVisualD: 0, retrograde: false),
-        .encke: BodySpec(kind: .comet(.encke), a: 175, r: 2, e: 0.848, peri: 212.0 * .pi / 180, texIndex: -1, atmosphere: false, clouds: false, ring: false, satelliteVisualD: 0, retrograde: false),
-    ]
+    // ϖ/e 直接读历算公开根数（单一事实源，避免 ω/ϖ 混淆复发）；a/r 为视觉压缩值
+    static let dwarfSpecs: [SmallBody: BodySpec] = {
+        var specs: [SmallBody: BodySpec] = [:]
+        let radii: [SmallBody: Double] = [.ceres: 2, .pluto: 3, .encke: 2]
+        let visualA: [SmallBody: Double] = [.ceres: 172, .pluto: 370, .encke: 175]
+        for b in SmallBody.allCases {
+            let el = SmallBodyEphemeris.elements[b]!
+            specs[b] = BodySpec(kind: b == .encke ? .comet(.encke) : .dwarf(b),
+                                a: visualA[b]!, r: radii[b]!, e: el.e, peri: el.peri,
+                                texIndex: -1, atmosphere: false, clouds: false, ring: false,
+                                satelliteVisualD: 0, retrograde: false)
+        }
+        return specs
+    }()
 
     static let sunSpec = BodySpec(kind: .sun, a: 0, r: 13, e: 0, peri: 0, texIndex: -1,
                                   atmosphere: false, clouds: false, ring: false, satelliteVisualD: 0, retrograde: false)

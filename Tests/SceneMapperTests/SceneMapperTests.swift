@@ -27,8 +27,14 @@ let testDate = Date(timeIntervalSince1970: 1793433600) // 2026-10-31
     let earth = snap.bodies.first { $0.kind == .planet(.earth) }!
     let moon = snap.bodies.first { $0.kind == .satellite(.moon) }!
     let d = hypot(moon.center.x - earth.center.x, moon.center.y - earth.center.y)
-    #expect(d > earth.radius + 3)      // 在行星外
-    #expect(d < 22)                    // 视觉轨道半径 15±
+    // 压扁椭圆轨道：d ∈ [md·sinT, md]，md = 15×SC ≈ 12.85
+    let sinT = sin(12 * Double.pi / 180)
+    #expect(d < 15 * 0.857 + 1)
+    #expect(d > 15 * 0.857 * sinT - 1)
+    // 相位精确断言：d = md·sqrt(cos²φ + sin²φ·sinT²)
+    let phase = SatelliteEphemeris.phaseAngle(.moon, date: testDate)
+    let expected = 15 * 0.857 * sqrt(cos(phase) * cos(phase) + sin(phase) * sin(phase) * sinT * sinT)
+    #expect(abs(d - expected) < 0.5)
 }
 
 @Test func planetsOnTheirEllipses() {
