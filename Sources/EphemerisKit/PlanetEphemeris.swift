@@ -14,7 +14,7 @@ public struct HelioVector: Sendable, Equatable {
 /// JPL/Standish《Approximate Positions of the Major Planets》表 1（1800–2050）
 public enum PlanetEphemeris {
     // [a(AU), e, i°, L°, ϖ°(long.peri), Ω°(long.node)] + 每儒略世纪变化率
-    static let elements: [Planet: (
+    public static let elements: [Planet: (
         a: (Double, Double), e: (Double, Double), i: (Double, Double),
         L: (Double, Double), peri: (Double, Double), node: (Double, Double))] = [
         .mercury: ((0.38709927, 0.00000037), (0.20563593, 0.00001906), (7.00497902, -0.00594749),
