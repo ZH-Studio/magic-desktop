@@ -47,3 +47,15 @@ import Foundation
     // J2000 锚点：冥王星在黄道上方（z>0），防旋转矩阵 z 符号回归（|·| 断言无法捕获）
     #expect(SmallBodyEphemeris.position(.pluto, date: d0).z > 0)
 }
+
+@Test func enckePerihelionDirection() {
+    // 恩克近日点 2023-10-22，届时黄经应 ≈ ϖ = 161.1°（±3°）
+    let d = Date(timeIntervalSince1970: 1698019200) // 2023-10-23 00:00 UTC
+    let pos = SmallBodyEphemeris.position(.encke, date: d)
+    let lon = pos.eclipticLongitude * 180 / .pi
+    var delta = lon - 161.1
+    while delta > 180 { delta -= 360 }
+    while delta < -180 { delta += 360 }
+    #expect(abs(delta) < 3.0)
+    #expect(abs(pos.distance - 0.34) < 0.03)  // 近近日点
+}

@@ -22,9 +22,10 @@ public enum SmallBodyEphemeris {
         // 冥王星 M0 = L−ϖ = 238.929−224.069 ≈ 14.86°（JPL/Standish 表 2b J2000 值，与行星历算同源）
         .pluto: Elements(a: 39.48, e: 0.2488, i: 17.16 * .pi / 180,
                          node: 110.30 * .pi / 180, peri: 224.20 * .pi / 180, M0: 14.86 * .pi / 180),
-        // 恩克：近日点 2023-10-22，P(a=2.215)=1204.1d → 8694.5d ≈ 7.22 周期 → J2000 时 M≈280.6°
+        // 恩克：近日点 T≈2023-10-22.7 TT，P(a=2.215)=1204.1d → J2000 距近日点 8695.2d ≈ 7.2216 周期
+        // → J2000 时 M≈280.28°（M0 锚定真实近日点历元；近近日点处 M 误差会被 ~23× 放大到黄经）
         .encke: Elements(a: 2.215, e: 0.848, i: 11.78 * .pi / 180,
-                         node: 334.6 * .pi / 180, peri: 186.5 * .pi / 180, M0: 280.6 * .pi / 180),
+                         node: 334.6 * .pi / 180, peri: 161.1 * .pi / 180, M0: 280.28 * .pi / 180),
     ]
 
     public static func periapsisDistance(_ body: SmallBody) -> Double {
