@@ -1,0 +1,237 @@
+/// Metal Shading Language 源码（运行时经 `device.makeLibrary(source:options:)` 编译，
+/// throws 版本抛出的 NSError 携带 MSL 诊断行号）。
+///
+/// 布局双向锁定：MSL 侧 `static_assert`/`__builtin_offsetof` 在 makeLibrary 时校验，
+/// Swift 侧 `MSLayout.verify()` 断言镜像结构偏移一致。
+enum ShaderSource {
+    static let main = """
+#include <metal_stdlib>
+using namespace metal;
+
+// ===== 顶点着色器：全屏三角形带 =====
+struct VertexOut {
+    float4 position [[position]];
+};
+
+vertex VertexOut wallpaper_vertex(uint vid [[vertex_id]]) {
+    float2 pos[4] = { float2(-1, -1), float2(1, -1), float2(-1, 1), float2(1, 1) };
+    VertexOut o;
+    o.position = float4(pos[vid], 0, 1);
+    return o;
+}
+
+// ===== Uniform 布局（与 Swift 侧 MSLayout 常量严格镜像）=====
+// PlanetUniform 32 字节：center 0..8, radius 8..12, texIndex 12..16,
+// flags 16..20, _pad 20..24, lightDir 24..32
+struct PlanetUniform {
+    float2 center;      // 逻辑坐标（y 向下）
+    float radius;       // 逻辑像素
+    float texIndex;     // 纹理数组层（-1 = 无贴图，灰球）
+    float flags;        // bit0 大气 bit1 云 bit2 环（转 int 位测试）
+    float _pad;         // 显式补齐使 lightDir 8 字节对齐
+    float2 lightDir;    // 指向太阳（屏幕平面单位向量）
+};
+
+// Uniforms 896 字节：res 0..8, planetCount 8..12, _pad 12..16,
+// planets[26] 16..848, comet 848..864, cometDir 864..872,
+// sunRadius 872..876, _pad2 876..880, sunCenter 880..888,
+// milkyAngle 888..892, _pad3 892..896
+struct Uniforms {
+    float2 res;         // 渲染目标像素
+    uint planetCount;
+    uint _pad;
+    PlanetUniform planets[26];
+    float4 comet;       // xy 中心（逻辑）, z 彗尾长, w 未用
+    float2 cometDir;    // 彗尾方向（反太阳）
+    float sunRadius;    // 逻辑
+    float _pad2;
+    float2 sunCenter;   // 逻辑
+    float milkyAngle;   // 弧度
+    float _pad3;
+};
+
+static_assert(sizeof(float2) == 8, "float2 size 8");
+static_assert(alignof(float2) == 8, "float2 align 8");
+static_assert(sizeof(PlanetUniform) == 32, "PlanetUniform 32 字节（Swift 镜像断言）");
+static_assert(sizeof(Uniforms) == 896, "Uniforms 896 字节（Swift 打包断言）");
+static_assert(__builtin_offsetof(Uniforms, planets) == 16, "planets 偏移 16");
+static_assert(__builtin_offsetof(Uniforms, comet) == 848, "comet 偏移 848");
+static_assert(__builtin_offsetof(Uniforms, cometDir) == 864, "cometDir 偏移 864");
+static_assert(__builtin_offsetof(Uniforms, sunRadius) == 872, "sunRadius 偏移 872");
+static_assert(__builtin_offsetof(Uniforms, sunCenter) == 880, "sunCenter 偏移 880");
+static_assert(__builtin_offsetof(Uniforms, milkyAngle) == 888, "milkyAngle 偏移 888");
+
+static float hash21(float2 p) {
+    p = fract(p * float2(233.34, 851.73));
+    p += dot(p, p + 23.45);
+    return fract(p.x * p.y);
+}
+
+static float vnoise(float2 p) {
+    float2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i), b = hash21(i + float2(1, 0));
+    float c = hash21(i + float2(0, 1)), d = hash21(i + float2(1, 1));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+static float3 background(float2 uv, float aspect, float milkyAngle, float2 sunC) {
+    float2 p = uv; p.x *= aspect;
+    // 深空渐变
+    float d = length(p);
+    float3 col = mix(float3(0.047, 0.067, 0.133), float3(0.008, 0.016, 0.039), smoothstep(0.1, 0.75, d));
+    // 三层星野
+    for (int L = 0; L < 3; L++) {
+        float grid = 26.0 * (L + 1.5);
+        float2 id = floor(p * grid);
+        float2 gv = fract(p * grid) - 0.5;
+        float h = hash21(id + float2(L * 13.7, L * 7.1));
+        if (h > 0.92 + 0.05 * L) {
+            float2 off = float2(hash21(id + 3.1), hash21(id + 9.7)) - 0.5;
+            float star = smoothstep(0.5, 0.0, length(gv - off * 0.7));
+            float bright = (h - 0.9) * 10.0;
+            float temp = hash21(id + 5.5);
+            float3 sc = temp < 0.5 ? float3(0.87, 0.90, 1.0) : (temp < 0.8 ? float3(1) : float3(1.0, 0.91, 0.80));
+            col += sc * star * bright * (0.35 + 0.4 * (1.0 - float(L) / 3.0));
+        }
+    }
+    // 银河带
+    float ca = cos(milkyAngle), sa = sin(milkyAngle);
+    float2 q = float2(p.x * ca - p.y * sa, p.x * sa + p.y * ca);
+    float band = exp(-pow(q.y / 0.09, 2.0));
+    float glow = vnoise(q * float2(3.0, 9.0)) * 0.7 + vnoise(q * float2(9.0, 27.0)) * 0.3;
+    col += float3(0.55, 0.62, 0.80) * band * (0.05 + 0.10 * glow);
+    // 银河密集微星
+    float mgrid = 220.0;
+    float2 mid = floor(p * mgrid);
+    float mh = hash21(mid);
+    if (mh > 0.55) {
+        float2 mgv = fract(p * mgrid) - 0.5;
+        float2 moff = (float2(hash21(mid + 1.3), hash21(mid + 2.7)) - 0.5) * 0.8;
+        float mstar = smoothstep(0.35, 0.0, length(mgv - moff));
+        col += float3(0.81, 0.85, 0.95) * mstar * band * 0.7;
+    }
+    // 尘埃暗带
+    float dust = vnoise(q * float2(5.0, 15.0) + 7.7);
+    col *= 1.0 - band * smoothstep(0.5, 0.9, dust) * 0.55;
+    // 太阳辉光
+    float sd = length(p - sunC);
+    col += float3(1.0, 0.72, 0.35) * exp(-pow(sd / 0.16, 2.0)) * 0.9;
+    col += float3(1.0, 0.84, 0.43) * exp(-pow(sd / 0.09, 2.0));
+    return col;
+}
+
+fragment float4 wallpaper_fragment(
+    VertexOut in [[stage_in]],
+    constant Uniforms &u [[buffer(0)]],
+    texture2d_array<float, access::sample> texArray [[texture(0)]],
+    texture2d<float, access::sample> ringTex [[texture(1)]],
+    sampler smp [[sampler(0)]])
+{
+    float2 fragPx = in.position.xy;
+    float2 uv = (fragPx - 0.5 * u.res) / u.res.y;   // y ∈ ±0.5
+    float aspect = u.res.x / u.res.y;
+    // 逻辑坐标（720×450 基准）
+    float2 logical = uv * 450.0;
+    float3 col = background(uv, aspect, u.milkyAngle, u.sunCenter * (1.0 / 450.0));
+
+    // 太阳核心
+    float sd = length(logical - u.sunCenter);
+    if (sd < u.sunRadius) {
+        float2 lc = (u.sunCenter - logical) / max(u.sunRadius, 0.001);
+        float t = clamp(length(lc), 0.0, 1.0);
+        col = mix(float3(1.0, 0.97, 0.90), mix(float3(1.0, 0.91, 0.64), float3(1.0, 0.62, 0.18), t), t);
+    }
+
+    // 行星循环（行星 + 贴图卫星 + 灰球天体）
+    for (uint i = 0; i < u.planetCount; i++) {
+        PlanetUniform pl = u.planets[i];
+        int fl = int(pl.flags);   // float 不能按位与 → int 位测试
+        float2 rel = logical - pl.center;
+        float dd = length(rel);
+
+        // 土星环（先环后球：近侧环画在球上，远侧环被球覆盖）
+        if ((fl & 4) != 0) {
+            float2 rp = rel; rp.y /= 0.2079;  // sin(12°)：环面掠射压扁
+            float rd = length(rp);
+            float rn = rd / pl.radius;
+            if (rn > 1.24 && rn < 2.30) {
+                float4 ringS = ringTex.sample(smp, float2((rn - 1.24) / 1.06, 0.5));
+                bool front = rp.y > 0.0;   // 屏幕下半 = 近侧
+                if (dd > pl.radius || front) {
+                    float shade = 0.55 + 0.45 * clamp(dot(normalize(rel), pl.lightDir) * 0.5 + 0.5, 0.0, 1.0);
+                    col = mix(col, ringS.rgb * shade, ringS.a * 0.9);
+                }
+            }
+        }
+
+        if (dd < pl.radius) {
+            // 正射投影重建球面法线
+            float2 n2 = rel / max(pl.radius, 0.001);
+            float nz = sqrt(max(0.0, 1.0 - dot(n2, n2)));
+            float3 n = float3(n2, -nz);   // 屏幕坐标 y 向下 → 球面朝观察者
+            // 光照方向：光来自太阳一侧（lightDir 指向太阳），略偏观察者
+            float3 L = normalize(float3(pl.lightDir, -0.35));
+            float ndl = max(dot(n, L), 0.0);
+            // 等距柱状 UV
+            float lon = atan2(n.x, nz) / (2.0 * 3.14159265) + 0.5;
+            float lat = asin(clamp(-n.y, -1.0, 1.0)) / 3.14159265 + 0.5;
+            float3 albedo = float3(0.7);
+            if (pl.texIndex >= 0.0) {
+                albedo = texArray.sample(smp, float2(lon, lat), uint(pl.texIndex)).rgb;
+            }
+            // spec §2.4 颜色修正：按纹理层分支
+            if (pl.texIndex == 0.0) {
+                // 水星 ×1.38 微暖（真实反照率偏暗，按经典影像观感提亮）
+                albedo *= float3(1.449, 1.38, 1.325);
+            } else if (pl.texIndex == 2.0) {
+                // 地球：海洋提亮为通透天蓝 (1.25,1.32,1.42)，陆地 +10%，云/冰 +5%
+                if (albedo.b > albedo.r * 1.2) albedo *= float3(1.25, 1.32, 1.42);
+                else if (albedo.r > 0.78 && albedo.g > 0.78) albedo *= 1.05;
+                else albedo *= 1.10;
+            } else if (pl.texIndex == 9.0) {
+                albedo *= 1.15;  // 月球
+            } else {
+                albedo *= 1.05;  // 其余行星微提亮
+            }
+            // 晨昏线 + 受光
+            float lambert = pow(ndl, 0.75);
+            float terminator = smoothstep(0.0, 0.35, ndl);
+            float3 lit = albedo * (0.06 + 0.94 * lambert);
+            lit = mix(albedo * 0.05, lit, terminator);
+            // 高光
+            lit += albedo * pow(ndl, 6.0) * 0.18;
+            // 云层（地球）
+            if ((fl & 2) != 0 && pl.texIndex == 2.0) {
+                float3 cloud = texArray.sample(smp, float2(lon, lat), 3u).rgb;
+                lit += cloud * 0.55 * terminator;
+            }
+            col = lit;
+            // 大气边缘（地球/土卫六）
+            if ((fl & 1) != 0) {
+                float rim = smoothstep(0.72, 1.0, dd / pl.radius) * (0.25 + 0.75 * ndl);
+                col = mix(col, float3(0.35, 0.55, 1.0), rim * 0.45);
+            }
+        } else if ((fl & 1) != 0 && dd < pl.radius * 1.45) {
+            // 大气晕（球外）
+            float rim = smoothstep(1.45, 1.0, dd / pl.radius);
+            col = mix(col, float3(0.30, 0.50, 1.0), rim * 0.22);
+        }
+    }
+
+    // 彗尾
+    if (u.comet.z > 0.0) {
+        float2 rel = logical - u.comet.xy;
+        float along = dot(rel, u.cometDir);
+        float across = length(rel - u.cometDir * along);
+        if (along > 0 && along < u.comet.z) {
+            float fall = 1.0 - along / u.comet.z;
+            float wide = 2.0 + 5.0 * (1.0 - fall);
+            float a = smoothstep(wide, 0.0, across) * fall * 0.8;
+            col += float3(0.55, 0.75, 1.0) * a;
+        }
+    }
+    return float4(col, 1.0);
+}
+"""
+}

@@ -200,3 +200,16 @@ extension PlanetEphemeris {
         365.25 * pow(PlanetEphemeris.elements[p]!.a.0, 1.5)
     }
 }
+
+extension SceneSnapshot {
+    /// 渲染冒烟测试用：太阳 + 地球两个天体（earth texIndex 2，大气+云，半径 7）
+    public static let testSnapshot = SceneSnapshot(
+        bodies: [
+            RenderBody(center: (0, 0), radius: 13, texIndex: -1, kind: .sun, atmosphere: false,
+                       clouds: false, ring: false, retrograde: false, color: (1, 0.85, 0.45)),
+            RenderBody(center: (124, 30), radius: 7, texIndex: 2, kind: .planet(.earth),
+                       atmosphere: true, clouds: true, ring: false, retrograde: false, color: (0, 0, 0)),
+        ],
+        orbits: [], asteroidPoints: [], kuiperPoints: [], daysSinceJ2000: 0,
+        maxVisualAngularSpeed: 8)
+}
