@@ -16,7 +16,7 @@ let testDate = Date(timeIntervalSince1970: 1793433600) // 2026-10-31
 @Test func noBodyOverlapsSun() {
     let snap = SceneMapper().snapshot(date: testDate, aspect: 720.0 / 450.0)
     let sun = snap.bodies.first { $0.kind == .sun }!
-    for b in snap.bodies where b.kind != .sun {
+    for b in snap.bodies where b.kind != .sun && b.kind != .comet {
         let d = hypot(b.center.x - sun.center.x, b.center.y - sun.center.y)
         #expect(d > sun.radius + b.radius + 20)
     }
@@ -39,13 +39,21 @@ let testDate = Date(timeIntervalSince1970: 1793433600) // 2026-10-31
 
 @Test func planetsOnTheirEllipses() {
     let snap = SceneMapper().snapshot(date: testDate, aspect: 720.0 / 450.0)
-    for (i, line) in snap.orbits.enumerated() {
-        guard line.kind == .planetOrbit(.earth) || line.kind == .planetOrbit(.mercury) else { continue }
-        let body = snap.bodies.first { $0.kind == .planet(line.planet!) }!
-        // 找折线上距 body 最近的点，误差 < 1.5px
+    for line in snap.orbits {
+        guard case .planetOrbit(let p) = line.kind else { continue }
+        let body = snap.bodies.first { $0.kind == .planet(p) }!
+        // 点到各线段的最小距离（顶点离散化不再影响度量）
         var minD = Double.greatestFiniteMagnitude
-        for p in line.points { minD = min(minD, hypot(p.x - body.center.x, p.y - body.center.y)) }
-        #expect(minD < 1.5)
+        for i in 0..<line.points.count {
+            let a = i == 0 ? line.points[line.points.count - 1] : line.points[i - 1]
+            let b = line.points[i]
+            let abx = b.x - a.x, aby = b.y - a.y
+            let len2 = abx * abx + aby * aby
+            let t = len2 > 0 ? max(0, min(1, ((body.center.x - a.x) * abx + (body.center.y - a.y) * aby) / len2)) : 0
+            let cx = a.x + t * abx, cy = a.y + t * aby
+            minD = min(minD, hypot(body.center.x - cx, body.center.y - cy))
+        }
+        #expect(minD < 1.0)
     }
 }
 

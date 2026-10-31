@@ -55,6 +55,7 @@ public struct SceneMapper {
         (x / H - W / (2 * H), y / H - 0.5)
     }
 
+    /// - Parameter aspect: 当前未使用；渲染层按屏幕分辨率自适应宽度。保留给未来布局策略（如超宽屏构图）。
     public func snapshot(date: Date, aspect: Double) -> SceneSnapshot {
         let d = Ephemeris.julianDay(date) - 2451545.0
         let sc = scale
@@ -98,7 +99,7 @@ public struct SceneMapper {
                                          atmosphere: sspec.atmosphere, clouds: false, ring: false,
                                          retrograde: sspec.retrograde,
                                          color: satColors[sat] ?? (0.7, 0.7, 0.7)))
-                orbits.append(moonOrbitLine(cx: x * sc, cy: y * sc, rx: md, ry: md * sinT))
+                orbits.append(satelliteOrbitLine(cx: x * sc, cy: y * sc, rx: md, ry: md * sinT))
                 maxSpeed = max(maxSpeed, 2 * .pi / SatelliteEphemeris.period(sat) * sspec.satelliteVisualD * sc)
             }
         }
@@ -170,8 +171,9 @@ public struct SceneMapper {
         return OrbitLine(kind: kind, planet: planet, points: pts, color: color)
     }
 
-    /// 卫星轨道细线：以行星中心为圆心的压扁椭圆折线（随掠射投影，33 点）
-    func moonOrbitLine(cx: Double, cy: Double, rx: Double, ry: Double) -> OrbitLine {
+    /// 卫星轨道细线：以行星中心为圆心的压扁椭圆折线（随掠射投影，33 点），
+    /// 为全部 11 颗卫星各生成一环（不仅月球）
+    func satelliteOrbitLine(cx: Double, cy: Double, rx: Double, ry: Double) -> OrbitLine {
         var pts: [(Double, Double)] = []
         pts.reserveCapacity(33)
         for i in 0...32 {

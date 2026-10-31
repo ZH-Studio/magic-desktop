@@ -61,6 +61,7 @@ public struct BodySpec: Sendable {
     static let dwarfSpecs: [SmallBody: BodySpec] = {
         var specs: [SmallBody: BodySpec] = [:]
         let radii: [SmallBody: Double] = [.ceres: 2, .pluto: 3, .encke: 2]
+        // 冥王星远日点瓣超出画布右缘约 9px：有意接受裁剪（轨道延伸感）；本体百年内不会到达该区域
         let visualA: [SmallBody: Double] = [.ceres: 172, .pluto: 370, .encke: 175]
         for b in SmallBody.allCases {
             let el = SmallBodyEphemeris.elements[b]!
