@@ -31,3 +31,10 @@ import Foundation
     }
     #expect(maxE > 3.0)
 }
+
+@Test func newMoonAnchor() {
+    // 2000-01-06 18:14 UTC 为真实朔（新月），距角应 ≈ 0（±0.02 rad ≈ ±1.1°）
+    let d = Date(timeIntervalSince1970: 947182440)
+    let e = MoonEphemeris.elongationFromSun(date: d)
+    #expect(abs(e) < 0.02 || abs(abs(e) - 2 * .pi) < 0.02)
+}
