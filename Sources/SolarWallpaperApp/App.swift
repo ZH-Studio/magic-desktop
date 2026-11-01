@@ -1,102 +1,32 @@
-import SwiftUI
 import AppKit
 import ServiceManagement
 import SceneMapper
 import WallpaperRenderer
 
-// 菜单栏 App 壳（Task 14）：@main SwiftUI App，唯一 Scene 是 MenuBarExtra →
-// 系统自动以 accessory 策略运行（无 Dock 图标）。控制面板用 window 样式
-// （默认 .menu 会把 VStack 塞进菜单项，padding/minWidth 全失效）。
-// 渲染驱动在 AppDelegate：按 FrameScheduler 的间隔/暂停状态用 Timer 按需出帧。
+// 菜单栏 App 壳（纯 AppKit）：NSStatusItem + NSMenu，main.swift 负责 AppKit 引导
+// （runloop + .accessory 激活策略，无 Dock 图标）。
+// 弃用 SwiftUI MenuBarExtra 的原因（实测，环境问题非代码问题）：本机 macOS 26 +
+// swift.org 6.0.3 工具链 + macOS 14 SDK 组合下 MenuBarExtra 不渲染状态栏图标（进程
+// 无状态项注册，最小复现同样失败）；NSStatusItem 是经典路径，可靠性无争议。
+// 渲染驱动仍在本类：按 FrameScheduler 的间隔/暂停状态用 Timer 按需出帧。
 
-@main
-struct SolarWallpaperApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+// MARK: - AppDelegate：状态栏 + 窗口 + 调度 + 系统事件
 
-    var body: some Scene {
-        MenuBarExtra("Solar Wallpaper", systemImage: "sun.and.horizon.fill") {
-            AppMenu()
-        }
-        .menuBarExtraStyle(.window)
-    }
-}
-
-// MARK: - 菜单面板
-
-struct AppMenu: View {
-    /// @AppStorage 持久化：relaunch 时菜单 UI 直接回显，AppDelegate 在启动时手动同步调度器
-    /// （持久值加载不触发 onChange）。
-    @AppStorage("paused") private var paused = false
-    @AppStorage("mode") private var mode = "saver"
-
-    var body: some View {
-        VStack {
-            Text("太阳系动态壁纸").font(.caption).foregroundStyle(.secondary)
-            Divider()
-            Toggle("暂停", isOn: $paused)
-            Picker("性能档", selection: $mode) {
-                Text("省电（按需帧）").tag("saver")
-                Text("流畅（24fps 观赏）").tag("smooth")
-            }
-            .pickerStyle(.inline)
-            Divider()
-            LaunchAtLoginToggle()
-            Divider()
-            Button("退出") { NSApplication.shared.terminate(nil) }
-        }
-        .padding(10)
-        .frame(minWidth: 240)
-        // 工具链实际支持：双参数 onChange 需 macOS 14，包最低平台 macOS 13 →
-        // 单参数签名（macOS 14 SDK 下 deprecated，仅告警）。
-        .onChange(of: paused) { newValue in AppDelegate.shared?.setPaused(newValue) }
-        .onChange(of: mode) { newValue in AppDelegate.shared?.setMode(newValue) }
-    }
-}
-
-/// 登录项开关（SMAppService.mainApp，macOS 13+）。
-/// 加固点（review）：
-/// 1. 裸 SwiftPM 可执行文件下 register 在部分系统版本不抛错而是静默装登录项——
-///    失败路径不假设「必抛」，catch 里打日志（NSLog 进 Console）并只翻转一次 UI。
-/// 2. 防 ping-pong：`syncing` 挡程序化翻转引发的二次 onChange；unregister 前先查
-///    status，未注册时跳过（对未注册项 unregister 会抛错 → 又触发回滚翻转 → 死循环）。
-struct LaunchAtLoginToggle: View {
-    @State private var enabled = false
-    @State private var syncing = false
-
-    var body: some View {
-        Toggle("登录时启动", isOn: $enabled)
-            .task { enabled = (SMAppService.mainApp.status == .enabled) }
-            .onChange(of: enabled) { newValue in
-                guard !syncing else { return }
-                syncing = true
-                defer { syncing = false }
-                do {
-                    if newValue {
-                        try SMAppService.mainApp.register()
-                    } else if SMAppService.mainApp.status == .enabled {
-                        try SMAppService.mainApp.unregister()
-                    }
-                } catch {
-                    // 失败打日志并恢复 UI 状态（防 ping-pong：只翻转一次，不递归）
-                    NSLog("SMAppService 失败: \(error.localizedDescription)")
-                    enabled = !newValue
-                }
-            }
-    }
-}
-
-// MARK: - AppDelegate：窗口 + 调度 + 系统事件
-
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     static var shared: AppDelegate?
     var renderer: MetalRenderer?
     var windowController: WallpaperWindowController?
     let scheduler = FrameScheduler()
     let mapper = SceneMapper()
     var renderTimer: Timer?
+    private var statusItem: NSStatusItem?
+    /// 登录项菜单项：开菜单时回读真实状态（用户可能从系统设置里移除登录项，UI 需自愈）
+    private var loginMenuItem: NSMenuItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppDelegate.shared = self
+        buildStatusBar()
+
         guard let renderer = MetalRenderer() else {
             // 失败原因真实化：读 lastInitError（缺贴图 / MSL 编译诊断 / Metal 不可用），不再硬编码
             let a = NSAlert()
@@ -119,8 +49,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         wc.rebuild()
         if wc.windows.isEmpty { scheduler.pause(reason: .hidden) }
 
-        // 菜单持久值同步（加载不触发 onChange；mode 默认 "saver"）。
-        // 先同步再打日志：否则启动日志恒报 saver（持久 smooth 档被晚到的 setMode 覆盖前就输出了）。
+        // 菜单持久值同步（NSMenu 的勾选态在 makeMenu 时已回显；此处同步调度器——
+        // 持久值加载不触发任何回调）。先同步再打日志：否则启动日志恒报 saver
+        // （持久 smooth 档被晚到的 setMode 覆盖前就输出了）。
         if UserDefaults.standard.bool(forKey: "paused") { scheduler.pause(reason: .manual) }
         if UserDefaults.standard.object(forKey: "mode") as? String == "smooth" { scheduler.setMode(.smooth) }
         #if DEBUG
@@ -142,6 +73,115 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.renderOnce() }
         scheduleNextRender()
     }
+
+    // MARK: - 状态栏（NSStatusItem + NSMenu）
+
+    /// 注册状态栏项：图标 sun.and.horizon.fill（SF Symbols 4，macOS 13+ 与包最低平台一致），
+    /// 符号拿不到时退化为 "☀" 文本。
+    private func buildStatusBar() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        if let img = NSImage(systemSymbolName: "sun.and.horizon.fill", accessibilityDescription: "Solar Wallpaper") {
+            item.button?.image = img
+        } else {
+            item.button?.title = "☀"
+        }
+        let menu = makeMenu()
+        menu.delegate = self
+        item.menu = menu
+        statusItem = item
+    }
+
+    private func makeMenu() -> NSMenu {
+        let m = NSMenu()
+        let title = NSMenuItem(title: "太阳系动态壁纸", action: nil, keyEquivalent: "")
+        title.isEnabled = false
+        m.addItem(title)
+
+        m.addItem(.separator())
+
+        let pauseItem = NSMenuItem(title: "暂停", action: #selector(togglePaused(_:)), keyEquivalent: "p")
+        pauseItem.target = self
+        pauseItem.state = UserDefaults.standard.bool(forKey: "paused") ? .on : .off
+        m.addItem(pauseItem)
+
+        let modeMenu = NSMenu()
+        modeMenu.title = "性能档"
+        let saver = NSMenuItem(title: "省电（按需帧）", action: #selector(pickMode(_:)), keyEquivalent: "")
+        saver.target = self
+        saver.tag = 0
+        let smooth = NSMenuItem(title: "流畅（24fps 观赏）", action: #selector(pickMode(_:)), keyEquivalent: "")
+        smooth.target = self
+        smooth.tag = 1
+        let cur = UserDefaults.standard.string(forKey: "mode") ?? "saver"
+        saver.state = (cur == "saver") ? .on : .off
+        smooth.state = (cur == "smooth") ? .on : .off
+        modeMenu.addItem(saver)
+        modeMenu.addItem(smooth)
+        let modeItem = NSMenuItem(title: "性能档", action: nil, keyEquivalent: "")
+        modeItem.submenu = modeMenu
+        m.addItem(modeItem)
+
+        m.addItem(.separator())
+
+        let loginItem = NSMenuItem(title: "登录时启动", action: #selector(toggleLogin(_:)), keyEquivalent: "")
+        loginItem.target = self
+        loginItem.state = (SMAppService.mainApp.status == .enabled) ? .on : .off
+        m.addItem(loginItem)
+        loginMenuItem = loginItem
+
+        m.addItem(.separator())
+
+        let quit = NSMenuItem(title: "退出", action: #selector(quitApp(_:)), keyEquivalent: "q")
+        quit.target = self
+        m.addItem(quit)
+        return m
+    }
+
+    /// 开菜单时刷新登录项勾选态（等价旧 SwiftUI 版 .task 每次开面板重读：
+    /// 用户可能从系统设置移除登录项，makeMenu 时的一次性快照会过期）。
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        loginMenuItem?.state = (SMAppService.mainApp.status == .enabled) ? .on : .off
+    }
+
+    // MARK: - 菜单动作
+
+    @objc private func togglePaused(_ sender: NSMenuItem) {
+        let p = !UserDefaults.standard.bool(forKey: "paused")
+        UserDefaults.standard.set(p, forKey: "paused")
+        sender.state = p ? .on : .off
+        setPaused(p)
+    }
+
+    @objc private func pickMode(_ sender: NSMenuItem) {
+        let mode = sender.tag == 1 ? "smooth" : "saver"
+        UserDefaults.standard.set(mode, forKey: "mode")
+        if let menu = sender.menu {
+            for it in menu.items { it.state = .off }
+        }
+        sender.state = .on
+        setMode(mode)
+    }
+
+    /// 登录项开关（SMAppService.mainApp，macOS 13+）。
+    /// NSMenu 无 onChange 语义 → 旧 SwiftUI 版的防 ping-pong（syncing 标志）在此天然不需要：
+    /// 状态只由用户点击翻转，程序化改 state 不触发回调。失败时回读真实 status 回滚
+    /// （register 在裸可执行文件下可能静默装上不抛错——「回滚到真实状态」对此也自愈）。
+    @objc private func toggleLogin(_ sender: NSMenuItem) {
+        let svc = SMAppService.mainApp
+        do {
+            if sender.state == .on { try svc.unregister() } else { try svc.register() }
+            sender.state = (svc.status == .enabled) ? .on : .off
+        } catch {
+            NSLog("SMAppService 失败: \(error.localizedDescription)")
+            sender.state = (svc.status == .enabled) ? .on : .off  // 失败回滚到真实状态
+        }
+    }
+
+    @objc private func quitApp(_ sender: Any?) {
+        NSApplication.shared.terminate(nil)
+    }
+
+    // MARK: - 暂停三件套
 
     /// 暂停三件套（review Fix 1，收敛 occluded / screenSleep / manual 三处重复）：
     /// 只 pause 调度器不停 Timer 的话，smooth 档被全屏 App 盖住仍 24fps 空转渲染。
