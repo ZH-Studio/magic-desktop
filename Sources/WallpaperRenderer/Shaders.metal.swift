@@ -103,9 +103,9 @@ static float3 background(float2 uv, float aspect, float milkyAngle, float2 sunC)
     // 银河带
     float ca = cos(milkyAngle), sa = sin(milkyAngle);
     float2 q = float2(p.x * ca - p.y * sa, p.x * sa + p.y * ca);
-    float band = exp(-pow(q.y / 0.09, 2.0));
+    float band = exp(-pow(q.y / 0.115, 2.0));   // 带宽 0.09→0.115：真实暗夜的银河相当醒目
     float glow = vnoise(q * float2(3.0, 9.0)) * 0.7 + vnoise(q * float2(9.0, 27.0)) * 0.3;
-    col += float3(0.55, 0.62, 0.80) * band * (0.08 + 0.16 * glow) * 0.8;   // 柔光雾补偿微星减密
+    col += float3(0.58, 0.65, 0.84) * band * (0.11 + 0.21 * glow) * 0.8;   // 光雾提亮：暗夜银河应有的存在感
     // 银河密集微星（×0.4 减淡）
     float mgrid = 220.0;
     float2 mid = floor(p * mgrid);
@@ -114,11 +114,11 @@ static float3 background(float2 uv, float aspect, float milkyAngle, float2 sunC)
         float2 mgv = fract(p * mgrid) - 0.5;
         float2 moff = (float2(hash21(mid + 1.3), hash21(mid + 2.7)) - 0.5) * 0.8;
         float mstar = smoothstep(0.35, 0.0, length(mgv - moff));
-        col += float3(0.81, 0.85, 0.95) * mstar * band * 0.28;
+        col += float3(0.81, 0.85, 0.95) * mstar * band * 0.35;
     }
     // 尘埃暗带
     float dust = vnoise(q * float2(5.0, 15.0) + 7.7);
-    col *= 1.0 - band * smoothstep(0.5, 0.9, dust) * 0.55;
+    col *= 1.0 - band * smoothstep(0.5, 0.9, dust) * 0.6;   // 尘埃暗带稍强：给银河结构感
     // 太阳辉光（p.x 已乘 aspect，sunC 传入的是 uv 空间值需同样换算；太阳恒在 (0,0)，此修正为非中心预留）
     float2 sc = float2(sunC.x * aspect, sunC.y);
     float sd = length(p - sc);
