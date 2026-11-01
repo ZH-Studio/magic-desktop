@@ -8,7 +8,48 @@ import WallpaperRenderer
 // 弃用 SwiftUI MenuBarExtra 的原因（实测，环境问题非代码问题）：本机 macOS 26 +
 // swift.org 6.0.3 工具链 + macOS 14 SDK 组合下 MenuBarExtra 不渲染状态栏图标（进程
 // 无状态项注册，最小复现同样失败）；NSStatusItem 是经典路径，可靠性无争议。
-// 渲染驱动仍在本类：按 FrameScheduler 的间隔/暂停状态用 Timer 按需出帧。
+// 渲染驱动仍在本类：按 FrameScheduler 的间隔/暂停状态用 Timer 按需出帧；
+// 快照时间走「模拟时钟」（simNow = simAnchor + 真实流逝 × timeScale，见 TimeScale）。
+
+// MARK: - 时间流速（模拟时钟倍率）
+
+/// 时间流速（演示速度）：壁纸快照时刻 = 模拟时钟，模拟时钟 = 锚点 + 真实流逝 × 倍率。
+/// rawValue = 模拟秒 / 真实秒；raw = UserDefaults 持久化键值（"timeScale"）。
+/// 菜单项 tag 直接存 Int(rawValue)，反查用 TimeScale(rawValue:)。
+enum TimeScale: Double {
+    case real = 1
+    case hour = 3600
+    case day = 86400
+    case week = 604800
+
+    var label: String {
+        switch self {
+        case .real: return "真实"
+        case .hour: return "1秒 = 1小时"
+        case .day: return "1秒 = 1天"
+        case .week: return "1秒 = 1周"
+        }
+    }
+
+    /// UserDefaults 反序列化：未知值 / 旧版本缺键一律退回 .real。
+    static func from(_ s: String) -> TimeScale {
+        switch s {
+        case "hour": return .hour
+        case "day": return .day
+        case "week": return .week
+        default: return .real
+        }
+    }
+
+    var raw: String {
+        switch self {
+        case .real: return "real"
+        case .hour: return "hour"
+        case .day: return "day"
+        case .week: return "week"
+        }
+    }
+}
 
 // MARK: - AppDelegate：状态栏 + 窗口 + 调度 + 系统事件
 
@@ -22,6 +63,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
     /// 登录项菜单项：开菜单时回读真实状态（用户可能从系统设置里移除登录项，UI 需自愈）
     private var loginMenuItem: NSMenuItem?
+    /// 性能档两项引用：程序化切档（时间流速自动升流畅）时同步勾选态
+    private var saverItem: NSMenuItem?
+    private var smoothItem: NSMenuItem?
+    // 模拟时钟（时间流速）：simNow = simAnchor + (now - realAnchor) × timeScale。
+    // 两锚 + 倍率唯一决定模拟时刻；切倍率先算当前 simNow 再重锚，画面不跳变。
+    private var simAnchor = Date()          // 模拟时钟锚
+    private var realAnchor = Date()         // 真实时钟锚
+    private var timeScale: TimeScale = .real
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppDelegate.shared = self
@@ -54,8 +103,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // （持久 smooth 档被晚到的 setMode 覆盖前就输出了）。
         if UserDefaults.standard.bool(forKey: "paused") { scheduler.pause(reason: .manual) }
         if UserDefaults.standard.object(forKey: "mode") as? String == "smooth" { scheduler.setMode(.smooth) }
+        // 时间流速启动恢复：只持久化倍率不持久化模拟时钟 → 锚点在此校准为「现在」，
+        // 模拟时钟每次启动从真实时刻起跑（上次快进到的日期不跨启动保留）。
+        // 此处在首帧（下方 renderOnce）之前 → 首帧即按恢复的倍率出图。
+        timeScale = TimeScale.from(UserDefaults.standard.string(forKey: "timeScale") ?? "real")
+        simAnchor = Date()
+        realAnchor = Date()
         #if DEBUG
-        print("app: \(wc.windows.count) 个壁纸窗已上屏，模式 \(scheduler.mode == .smooth ? "smooth" : "saver")")
+        print("app: \(wc.windows.count) 个壁纸窗已上屏，模式 \(scheduler.mode == .smooth ? "smooth" : "saver")，时间流速 \(timeScale.label)")
         #endif
 
         // 系统事件（spec §5）
@@ -117,9 +172,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         smooth.state = (cur == "smooth") ? .on : .off
         modeMenu.addItem(saver)
         modeMenu.addItem(smooth)
+        saverItem = saver
+        smoothItem = smooth
         let modeItem = NSMenuItem(title: "性能档", action: nil, keyEquivalent: "")
         modeItem.submenu = modeMenu
         m.addItem(modeItem)
+
+        // 时间流速（演示速度）：模拟时钟倍率，tag = Int(TimeScale.rawValue)。
+        // 初始勾选回显持久值（启动恢复只改 self.timeScale 不走回调，同 mode 的处理方式）。
+        let scaleMenu = NSMenu()
+        scaleMenu.title = "时间流速"
+        let savedScale = TimeScale.from(UserDefaults.standard.string(forKey: "timeScale") ?? "real")
+        for s in [TimeScale.real, .hour, .day, .week] {
+            let it = NSMenuItem(title: s.label, action: #selector(pickTimeScale(_:)), keyEquivalent: "")
+            it.target = self
+            it.tag = Int(s.rawValue)
+            it.state = (s == savedScale) ? .on : .off
+            scaleMenu.addItem(it)
+        }
+        let scaleItem = NSMenuItem(title: "时间流速", action: nil, keyEquivalent: "")
+        scaleItem.submenu = scaleMenu
+        m.addItem(scaleItem)
 
         m.addItem(.separator())
 
@@ -152,14 +225,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setPaused(p)
     }
 
+    /// 选档走 setMode 单一入口（持久化 + 勾选同步 + 重臂 timer 都在那里）：
+    /// 用户点击与程序化切换（时间流速自动升档）行为完全一致。
     @objc private func pickMode(_ sender: NSMenuItem) {
-        let mode = sender.tag == 1 ? "smooth" : "saver"
-        UserDefaults.standard.set(mode, forKey: "mode")
+        setMode(sender.tag == 1 ? "smooth" : "saver")
+    }
+
+    /// 选时间流速：翻本子菜单勾选（单选）后走 setTimeScale（重锚 + 持久化 + 自动升档）。
+    @objc private func pickTimeScale(_ sender: NSMenuItem) {
+        guard let s = TimeScale(rawValue: Double(sender.tag)) else { return }
         if let menu = sender.menu {
             for it in menu.items { it.state = .off }
         }
         sender.state = .on
-        setMode(mode)
+        setTimeScale(s)
     }
 
     /// 登录项开关（SMAppService.mainApp，macOS 13+）。
@@ -223,8 +302,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         else { exitPause(.manual) }
     }
 
+    /// 切性能档：持久化 + 同步子菜单勾选 + 重臂。持久化收敛到此（pickMode 原地写
+    /// UserDefaults 已移入）：时间流速的「自动升流畅」复用同一入口，跨启动行为一致。
     func setMode(_ m: String) {
+        UserDefaults.standard.set(m, forKey: "mode")
         scheduler.setMode(m == "smooth" ? .smooth : .saver)
+        syncModeChecks()
+        scheduleNextRender()
+    }
+
+    private func syncModeChecks() {
+        saverItem?.state = (scheduler.mode == .saver) ? .on : .off
+        smoothItem?.state = (scheduler.mode == .smooth) ? .on : .off
+    }
+
+    // MARK: - 时间流速（模拟时钟）
+
+    /// 模拟时钟：锚点 + 真实流逝 × 倍率。渲染快照一律取此值而非 Date()。
+    /// 暂停期间真实时间照走 → 恢复后画面跳到当前模拟时刻（无可见窗口时发生，无感）。
+    private func simNow() -> Date {
+        simAnchor.addingTimeInterval(Date().timeIntervalSince(realAnchor) * timeScale.rawValue)
+    }
+
+    /// 切时间流速：先取当前模拟时刻再重锚（simAnchor = cur、realAnchor = now），
+    /// 切换瞬间 simNow 连续 → 画面不跳变。
+    /// 切回 .real 的语义：重锚到「当前模拟时钟」后 1:1 继续走——快进累计的模拟天数
+    /// 保留（用户可能快进到某个未来日期想接着真实看），只把倍率降回真实、不回拨日期。
+    /// 倍率 ≠ real 时自动升流畅档（saver 的亚像素阈值在快进下间隔恒触 2s 下限，
+    /// 0.5fps 是幻灯片不是运动）；用户仍可手动切回省电档——省电档间隔已按倍率缩短
+    /// （见 scheduleNextRender），语义自洽。
+    private func setTimeScale(_ s: TimeScale) {
+        let cur = simNow()                  // 先取当前模拟时刻
+        simAnchor = cur
+        realAnchor = Date()
+        timeScale = s
+        UserDefaults.standard.set(s.raw, forKey: "timeScale")
+        if s != .real && scheduler.mode == .saver { setMode("smooth") }  // 自动流畅（持久化 mode + 同步勾选）
         scheduleNextRender()
     }
 
@@ -239,8 +352,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // 快照只为取 maxVisualAngularSpeed（µs 量级、每 ≤60s 一次，开销可忽略）——
         // 不值得为算 interval 单独开轻量 API，保持整份快照。
-        let snap = mapper.snapshot(date: Date(), aspect: 1.6)
-        let interval = FrameScheduler.renderInterval(maxVisualAngularSpeed: snap.maxVisualAngularSpeed)
+        let snap = mapper.snapshot(date: simNow(), aspect: 1.6)
+        // 视觉角速度（px/模拟天）× 倍率 = px/真实天：省电档在快进下仍保住 0.25px 位移
+        // 阈值（clamp [2,60]s——快进下恒触 2s 下限，即最慢 0.5fps 的降级观赏模式）。
+        let interval = FrameScheduler.renderInterval(maxVisualAngularSpeed: snap.maxVisualAngularSpeed * timeScale.rawValue)
         let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in
             self?.renderOnce()
             self?.scheduleNextRender()
@@ -266,7 +381,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for window in wc.windows {
             guard let v = window.contentView as? WallpaperMetalView else { continue }
             let aspect = window.frame.width / max(window.frame.height, 1)
-            let snap = mapper.snapshot(date: Date(), aspect: aspect)
+            let snap = mapper.snapshot(date: simNow(), aspect: aspect)
             _ = v.drawSnapshot(snap)
         }
     }

@@ -30,5 +30,8 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
 </dict>
 </plist>
 EOF
-codesign --force --sign - "$APP"
+# 本机 macOS 26 上 codesign 对包根多余内容不只告警还退出非零（set -e 会在此掐断脚本，
+# dist 已完整产出且签名已替换、open 实测正常）——降级为告警，保住「构建即成功」语义。
+codesign --force --sign - "$APP" || \
+    echo "warn: codesign 退出非零（包根多余 bundle 的已知告警，见上注释）"
 echo "已生成 $APP"
