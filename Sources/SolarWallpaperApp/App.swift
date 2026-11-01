@@ -88,12 +88,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         self.renderer = renderer
         let wc = WallpaperWindowController(renderer: renderer)
-        wc.onOcclusionChange = { [weak self] occluded in
-            guard let self else { return }
-            // rebuild 后窗口未映射时可能瞬时伪报 true——暂停路径幂等廉价（Set 语义），KVO 自愈。
-            if occluded { self.enterPause(.occluded) }
-            else { self.exitPause(.occluded) }
-        }
         windowController = wc
         wc.rebuild()
         if wc.windows.isEmpty { scheduler.pause(reason: .hidden) }
@@ -121,6 +115,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // 零屏启动时 pause(.hidden) 撤了 timer，屏幕接回后若无人 resume 则永远黑屏。
         // 本观察者注册晚于 wc（注册顺序在前者先收）→ 回调时窗口集合已是新值。
         NotificationCenter.default.addObserver(self, selector: #selector(screensParametersChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        // Space 切换 → 立即刷一帧（替代已移除的 occlusion 暂停，见 WallpaperWindowController.rebuild 注释）：
+        // 用户滑到桌面 Space 时无论哪个档位都能看到当前时刻的画面（saver 档下一帧最长还要等 60s）。
+        // 代价：全屏 App 盖住桌面期间流畅档仍 24fps 渲染（<3% GPU，README 已注明）。
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(spaceChanged), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
 
         // 首帧：saver 间隔经 clamp 多为 60s，若只靠调度器桌面要黑一分钟 → 立即出帧 +
         // 短延迟补一帧（窗口经 window server 上屏可能晚于首个 drawable，冒烟测试同款兜底）。
@@ -262,9 +260,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: - 暂停三件套
 
-    /// 暂停三件套（review Fix 1，收敛 occluded / screenSleep / manual 三处重复）：
-    /// 只 pause 调度器不停 Timer 的话，smooth 档被全屏 App 盖住仍 24fps 空转渲染。
-    /// 幂等（Set 语义 + timer nil 化），伪报/重入安全。
+    /// 暂停（收敛 screenSleep / manual / hidden 各处重复）：只 pause 调度器不停 Timer
+    /// 的话，smooth 档睡眠/暂停期间仍 24fps 空转。幂等（Set 语义 + timer nil 化）。
+    /// 注：occlusion 暂停已移除（信号恒假 + 崩溃，见 WallpaperWindowController.rebuild 注释）。
     private func enterPause(_ reason: FrameScheduler.PauseReason) {
         scheduler.pause(reason: reason)
         renderTimer?.invalidate()
@@ -281,6 +279,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func screensSleep() { enterPause(.screenSleep) }
     @objc func screensWake() { exitPause(.screenSleep) }
     @objc func sessionWake() { exitPause(.screenSleep) }
+
+    /// Space 切换：刷一帧当前时刻（手动暂停/睡眠暂停下不动画面，尊重暂停语义）。
+    @objc func spaceChanged() {
+        guard !scheduler.paused else { return }
+        renderOnce()
+    }
 
     /// 屏幕参数变化（接回/断开显示器、分辨率变更）。wc.screensChanged 已 rebuild（或本
     /// 回调先到则自行兜底 rebuild），此处把 .hidden 的「零屏」语义同步给调度器：

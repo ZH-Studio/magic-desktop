@@ -23,10 +23,6 @@ import WallpaperRenderer
 final class WallpaperWindowController: NSObject, NSWindowDelegate {
     let renderer: MetalRenderer
     var windows: [NSWindow] = []
-    /// 任一壁纸窗口被全屏 App 遮挡 → true（spec §5 暂停条件）
-    var onOcclusionChange: ((Bool) -> Void)?
-    private var occludedCount = 0
-    private static let occlusionKVO = "occlusionState"
 
     /// 壁纸窗层级（候选值对比见类注释）：图标层 - 1
     static let wallpaperLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) - 1)
@@ -39,40 +35,17 @@ final class WallpaperWindowController: NSObject, NSWindowDelegate {
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
 
-    deinit {
-        for w in windows { w.removeObserver(self, forKeyPath: Self.occlusionKVO) }
-    }
-
     @objc func screensChanged() { rebuild() }
 
-    /// NSWindow.occlusionState 是 KVO 兼容的（Apple 文档确认）。
-    /// 计数为重算式（Task 12 审查修复）：增量 ±1 在 KVO 漏发、窗口中途关闭时会永久漂移，
-    /// 这里每次全量重算 `windows` 的非 visible 数——任何来源的漏计都会在下一次事件自愈。
-    override func observeValue(forKeyPath keyPath: String?, of object: Any?,
-                               change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {
-        guard keyPath == Self.occlusionKVO else { return }
-        recomputeOcclusion()
-    }
-
-    /// 任一壁纸窗口被全屏 App 完全遮挡 → true（spec §5 暂停条件）。
-    /// `occludedCount` 只作「上次已上报值」的变更检测 memo，不做独立清零——
-    /// 否则重建中途清零会吞掉 true→false 的转换不上报（memo 恒等于最近一次上报的派生值）。
-    private func recomputeOcclusion() {
-        let count = windows.filter { !$0.occlusionState.contains(.visible) }.count
-        if count != occludedCount {
-            occludedCount = count
-            onOcclusionChange?(count > 0)
-        }
-    }
-
-    /// 关旧窗（先移除 KVO，关窗不再触发计数路径）→ 每屏一窗重建 → 末尾全量重算一次。
-    /// KVO 只报「变化」不报初值：出生即被全屏 App 盖住的窗口不会发事件，
-    /// 故窗口全部创建后必须主动 recomputeOcclusion() 同步对齐（新窗口上屏前 occlusionState
-    /// 尚无 .visible，可能短暂上报 true，窗口可见后 KVO 自愈——宁可错报暂停不可漏报）。
-    /// 屏幕 frame 是全局坐标；多显示器时 NSScreen.screens 全量覆盖。
+    /// 关旧窗 → 每屏一窗重建。屏幕 frame 是全局坐标；多显示器时 NSScreen.screens 全量覆盖。
+    ///
+    /// 历史：曾对 occlusionState 做 KVO 实现「被全屏 App 遮挡 → 暂停」（spec §5），
+    /// 实测在 macOS 26A434 上该信号对壁纸层窗口恒为 occluded（切回桌面也不解除，
+    /// 调度器永久暂停、壁纸冻结），且 KVO 回调在 Dock 消息处理路径中反复
+    /// EXC_BAD_ACCESS（三份同签名崩溃报告）。已整体移除——遮挡暂停由
+    /// App 层的 Space 切换通知 + 睡眠/手动暂停替代（见 AppDelegate 注释）。
     func rebuild() {
         for w in windows {
-            w.removeObserver(self, forKeyPath: Self.occlusionKVO)
             w.orderOut(nil)
             w.close()
         }
@@ -94,11 +67,9 @@ final class WallpaperWindowController: NSObject, NSWindowDelegate {
                                           screen: screen, device: renderer.device)
             view.renderer = renderer
             window.contentView = view
-            window.addObserver(self, forKeyPath: Self.occlusionKVO, options: [.new], context: nil)
             window.orderFrontRegardless()
             windows.append(window)
         }
-        recomputeOcclusion()
     }
 }
 
