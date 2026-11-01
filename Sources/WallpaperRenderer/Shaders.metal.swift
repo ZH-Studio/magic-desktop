@@ -89,7 +89,7 @@ static float3 background(float2 uv, float aspect, float milkyAngle, float2 sunC)
         float2 id = floor(p * grid);
         float2 gv = fract(p * grid) - 0.5;
         float h = hash21(id + float2(L * 13.7, L * 7.1));
-        if (h > 0.92 + 0.05 * L) {
+        if (h > 0.953 + 0.013 * L) {   // 密度减半：~800 颗 ≈ 标准暗郊夜空
             float2 off = float2(hash21(id + 3.1), hash21(id + 9.7)) - 0.5;
             float star = smoothstep(0.5, 0.0, length(gv - off * 0.7));
             float bright = (h - 0.9) * 10.0;
@@ -105,12 +105,12 @@ static float3 background(float2 uv, float aspect, float milkyAngle, float2 sunC)
     float2 q = float2(p.x * ca - p.y * sa, p.x * sa + p.y * ca);
     float band = exp(-pow(q.y / 0.09, 2.0));
     float glow = vnoise(q * float2(3.0, 9.0)) * 0.7 + vnoise(q * float2(9.0, 27.0)) * 0.3;
-    col += float3(0.55, 0.62, 0.80) * band * (0.05 + 0.10 * glow) * 0.8;
+    col += float3(0.55, 0.62, 0.80) * band * (0.08 + 0.16 * glow) * 0.8;   // 柔光雾补偿微星减密
     // 银河密集微星（×0.4 减淡）
     float mgrid = 220.0;
     float2 mid = floor(p * mgrid);
     float mh = hash21(mid);
-    if (mh > 0.55) {
+    if (mh > 0.85) {   // 可辨微星砍到 1/3：真实的银河恒星大多不可分辨
         float2 mgv = fract(p * mgrid) - 0.5;
         float2 moff = (float2(hash21(mid + 1.3), hash21(mid + 2.7)) - 0.5) * 0.8;
         float mstar = smoothstep(0.35, 0.0, length(mgv - moff));
