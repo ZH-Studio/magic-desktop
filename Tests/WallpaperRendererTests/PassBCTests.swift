@@ -16,7 +16,7 @@ import SceneMapper
         // 带点取亚像素坐标：720×450 下 ppu=1，整数逻辑坐标恰好落在像素角上，
         // 1px 级点精灵的可见圆盘（smoothstep 半径 ~0.5·size）碰不到任何像素中心（探针实测全暗）
         asteroidPoints: [BeltPoint(x: -100.4, y: 50.6, size: 1.5, alpha: 0.5)],
-        kuiperPoints: [], daysSinceJ2000: 0, maxVisualAngularSpeed: 8)
+        kuiperPoints: [], maxVisualAngularSpeed: 8)
     let tex = try renderer.renderOffscreen(snapshot: snap, width: 720, height: 450)
     let stats = try renderer.pixelStats(tex)
     #expect(stats.litFraction > 0.02)
@@ -29,7 +29,7 @@ import SceneMapper
 
     // 带点趟差分：同一快照去掉带点再渲染，带点像素邻域应显著变亮
     let snapNoBelt = SceneSnapshot(bodies: snap.bodies, orbits: snap.orbits, asteroidPoints: [],
-                                    kuiperPoints: [], daysSinceJ2000: 0, maxVisualAngularSpeed: 8)
+                                    kuiperPoints: [], maxVisualAngularSpeed: 8)
     let texNoBelt = try renderer.renderOffscreen(snapshot: snapNoBelt, width: 720, height: 450)
     // 带点中心 (-100.4, 50.6) → 像素 (259, 275)
     let withBelt = try max3x3(renderer, tex, 259, 275)

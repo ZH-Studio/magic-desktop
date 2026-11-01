@@ -7,7 +7,7 @@ import Metal
 
 /// Task 11：完整场景（真实历算快照 → 四趟渲染）区域断言。
 /// 坐标与阈值均按探针实测值校准（实测值记于各条注释；阈值取实测裕量的 ~50–70%）。
-/// 快照固定日期 2026-10-01（timeIntervalSince1970 1793433600），渲染 720×450。
+/// 快照固定日期 2026-10-31（timeIntervalSince1970 1793433600，即 2026-10-31 08:00 UTC），渲染 720×450。
 @Test func fullSceneRegionAssertions() throws {
     let renderer = try #require(MetalRenderer())
     let snap = SceneMapper().snapshot(date: Date(timeIntervalSince1970: 1793433600),
@@ -66,7 +66,7 @@ import Metal
                        atmosphere: false, clouds: false, ring: ring, retrograde: false,
                        color: (0, 0, 0)),
         ], orbits: [], asteroidPoints: [], kuiperPoints: [],
-           daysSinceJ2000: 0, maxVisualAngularSpeed: 8)
+           maxVisualAngularSpeed: 8)
     }
     let withRing = try renderer.renderOffscreen(snapshot: saturn(ring: true), width: 720, height: 450)
     let noRing = try renderer.renderOffscreen(snapshot: saturn(ring: false), width: 720, height: 450)
@@ -95,7 +95,7 @@ import Metal
                    atmosphere: false, clouds: false, ring: false, retrograde: false,
                    color: (0, 0, 0)),
     ], orbits: [], asteroidPoints: [], kuiperPoints: [],
-       daysSinceJ2000: 0, maxVisualAngularSpeed: 8)
+       maxVisualAngularSpeed: 8)
     let tex = try renderer.renderOffscreen(snapshot: snap, width: 720, height: 450)
     // (0, ∓0.6r) → n.y = ∓0.6 → lat = 0.5 ∓ 0.195：盘顶采贴图北半球（陆地亮），
     // 盘底采南半球（深海暗）。实测 R：顶 0.161 / 底 0.055（差 0.106），阈值 0.06（~57%）。

@@ -58,31 +58,33 @@ public struct PixelStats: Sendable {
     public let maxBrightness: Double
 }
 
-/// 同一（顶点, 片段）入口对在 1x/4x 采样下的两条管线：
-/// rasterSampleCount 必须与渲染目标一致——离屏测试纹理 1x，MTKView（Task 12）4x。
-struct PipelinePair {
-    let s1: MTLRenderPipelineState
-    let s4: MTLRenderPipelineState
-    func pick(sampleCount: Int) -> MTLRenderPipelineState { sampleCount == 4 ? s4 : s1 }
+/// 包装非 LocalizedError 的裸错误（如 MSL 编译 NSError）：把完整描述固定进 errorDescription，
+/// 确保 lastInitError 的诊断信息（缺贴图 / 编译错误行号）能原样到达用户。
+private struct DescribedError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
 }
 
 /// Metal 渲染器：四趟绘制（同一 render pass encoder 顺序 draw）：
 /// A′ 背景（渐变/星野/银河 + 太阳 + 彗尾，无混合）→ B 轨道线（混合）
 /// → C 带点（混合）→ A″ 行星（混合，环/云/大气半透明压在背景与线点之上）。
 /// 轨道线在行星之下（线穿行星背后），带点在轨道线之上、行星之下（与观感原型一致）。
+///
+/// 已知取舍：v1 全部渲染 1x（无 MSAA）——细轨道线观感经 golden 基线锁定；
+/// 如需更平滑线带，后续加 multisample+resolve 路径。
 public final class MetalRenderer {
     public let device: MTLDevice
     public let queue: MTLCommandQueue
-    let backgroundPair: PipelinePair
-    let planetsPair: PipelinePair
-    let orbitPair: PipelinePair
-    let beltPair: PipelinePair
+    let backgroundPipeline: MTLRenderPipelineState
+    let planetsPipeline: MTLRenderPipelineState
+    let orbitPipeline: MTLRenderPipelineState
+    let beltPipeline: MTLRenderPipelineState
     let sampler: MTLSamplerState
     let planetArray: MTLTexture
     let ringTexture: MTLTexture
 
-    /// 最近一次 init 失败原因（诊断用：MSL 编译诊断、贴图缺失等）
-    public private(set) static var lastInitError: String?
+    /// 最近一次 init 失败原因（诊断用：MSL 编译诊断、贴图缺失等；App 启动失败弹窗直接展示其 localizedDescription）
+    public private(set) static var lastInitError: Error?
 
     /// 银河带角（spec §2.4：-32° 斜穿画面）。p 空间（uv.x 已乘 aspect、y 向下）里带方向角 = -milkyAngle，
     /// 720×450（aspect 1.6）下屏幕角 -32° 折算 p 角 ≈ -21.3° → milkyAngle = +21.3°。
@@ -91,7 +93,7 @@ public final class MetalRenderer {
 
     public init?() {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
-            MetalRenderer.lastInitError = "Metal 设备或命令队列不可用（无 GPU / headless）"
+            MetalRenderer.lastInitError = RenderError.noDevice
             return nil
         }
         do {
@@ -99,16 +101,18 @@ public final class MetalRenderer {
             // 类可失败 init 规则：存储属性赋值后不得再 return nil → 全部在 setup 成功后统一赋值
             self.device = device
             self.queue = queue
-            self.backgroundPair = stack.backgroundPair
-            self.planetsPair = stack.planetsPair
-            self.orbitPair = stack.orbitPair
-            self.beltPair = stack.beltPair
+            self.backgroundPipeline = stack.backgroundPipeline
+            self.planetsPipeline = stack.planetsPipeline
+            self.orbitPipeline = stack.orbitPipeline
+            self.beltPipeline = stack.beltPipeline
             self.sampler = stack.sampler
             self.planetArray = stack.planetArray
             self.ringTexture = stack.ringTexture
             MetalRenderer.lastInitError = nil   // 成功路径清空上次失败原因
         } catch {
-            MetalRenderer.lastInitError = "\(error)"
+            // RenderError 走 LocalizedError 原描述；裸 NSError（MSL 编译诊断等）的
+            // localizedDescription 可能丢细节 → 包一层把完整描述固定进 errorDescription
+            MetalRenderer.lastInitError = error as? LocalizedError ?? DescribedError(message: "\(error)")
             print("MetalRenderer init 失败: \(error)")
             return nil
         }
@@ -118,8 +122,9 @@ public final class MetalRenderer {
     }
 
     private static func setup(device: MTLDevice, queue: MTLCommandQueue) throws
-        -> (backgroundPair: PipelinePair, planetsPair: PipelinePair, orbitPair: PipelinePair,
-            beltPair: PipelinePair, sampler: MTLSamplerState, planetArray: MTLTexture, ringTexture: MTLTexture) {
+        -> (backgroundPipeline: MTLRenderPipelineState, planetsPipeline: MTLRenderPipelineState,
+            orbitPipeline: MTLRenderPipelineState, beltPipeline: MTLRenderPipelineState,
+            sampler: MTLSamplerState, planetArray: MTLTexture, ringTexture: MTLTexture) {
         // throws 版 makeLibrary 抛出的 NSError 带 MSL 诊断行号（nil 返回值版本拿不到）
         let lib = try device.makeLibrary(source: ShaderSource.main, options: nil)
         let vfn = try lib.makeFunction(name: "wallpaper_vertex").unwrap("缺少 wallpaper_vertex")
@@ -130,32 +135,27 @@ public final class MetalRenderer {
         let vfnBelt = try lib.makeFunction(name: "belt_vertex").unwrap("缺少 belt_vertex")
         let fnBelt = try lib.makeFunction(name: "belt_fragment").unwrap("缺少 belt_fragment")
 
-        func makePair(vertex: MTLFunction, fragment: MTLFunction, blending: Bool) throws -> PipelinePair {
-            func descriptor(sampleCount: Int) -> MTLRenderPipelineDescriptor {
-                let d = MTLRenderPipelineDescriptor()
-                d.vertexFunction = vertex
-                d.fragmentFunction = fragment
-                d.colorAttachments[0].pixelFormat = .rgba8Unorm
-                d.rasterSampleCount = sampleCount
-                if blending {
-                    d.colorAttachments[0].isBlendingEnabled = true
-                    d.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
-                    d.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
-                    d.colorAttachments[0].sourceAlphaBlendFactor = .sourceAlpha
-                    d.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
-                }
-                return d
+        func makePipeline(vertex: MTLFunction, fragment: MTLFunction, blending: Bool) throws -> MTLRenderPipelineState {
+            let d = MTLRenderPipelineDescriptor()
+            d.vertexFunction = vertex
+            d.fragmentFunction = fragment
+            d.colorAttachments[0].pixelFormat = .rgba8Unorm
+            d.rasterSampleCount = 1   // v1 全部 1x（无 MSAA，见类注释已知取舍）
+            if blending {
+                d.colorAttachments[0].isBlendingEnabled = true
+                d.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
+                d.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
+                d.colorAttachments[0].sourceAlphaBlendFactor = .sourceAlpha
+                d.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
             }
-            return PipelinePair(
-                s1: try device.makeRenderPipelineState(descriptor: descriptor(sampleCount: 1)),
-                s4: try device.makeRenderPipelineState(descriptor: descriptor(sampleCount: 4)))
+            return try device.makeRenderPipelineState(descriptor: d)
         }
 
         // 背景趟无混合（整趟不透明打底）；轨道线/带点/行星趟开 sourceAlpha 混合
-        let backgroundPair = try makePair(vertex: vfn, fragment: fnBackground, blending: false)
-        let planetsPair = try makePair(vertex: vfn, fragment: fnPlanets, blending: true)
-        let orbitPair = try makePair(vertex: vfnOrbit, fragment: fnOrbit, blending: true)
-        let beltPair = try makePair(vertex: vfnBelt, fragment: fnBelt, blending: true)
+        let backgroundPipeline = try makePipeline(vertex: vfn, fragment: fnBackground, blending: false)
+        let planetsPipeline = try makePipeline(vertex: vfn, fragment: fnPlanets, blending: true)
+        let orbitPipeline = try makePipeline(vertex: vfnOrbit, fragment: fnOrbit, blending: true)
+        let beltPipeline = try makePipeline(vertex: vfnBelt, fragment: fnBelt, blending: true)
 
         let sdesc = MTLSamplerDescriptor()
         sdesc.minFilter = .linear
@@ -170,7 +170,7 @@ public final class MetalRenderer {
         try generateMipmaps(planetArray, on: queue)
         let ringTexture = try TextureLoader.loadRing(device: device, bundle: bundle)
         try generateMipmaps(ringTexture, on: queue)
-        return (backgroundPair, planetsPair, orbitPair, beltPair, smp, planetArray, ringTexture)
+        return (backgroundPipeline, planetsPipeline, orbitPipeline, beltPipeline, smp, planetArray, ringTexture)
     }
 
     // MARK: - 渲染
@@ -193,8 +193,8 @@ public final class MetalRenderer {
         guard target.pixelFormat == .rgba8Unorm else {
             throw RenderError.unsupportedTarget("像素格式 \(target.pixelFormat.rawValue) 非 rgba8Unorm")
         }
-        guard target.sampleCount == 1 || target.sampleCount == 4 else {
-            throw RenderError.unsupportedTarget("sampleCount \(target.sampleCount) 非 1/4（无对应管线）")
+        guard target.sampleCount == 1 else {
+            throw RenderError.unsupportedTarget("sampleCount \(target.sampleCount) 非 1（v1 全部渲染 1x 无 MSAA，见 MetalRenderer 头注释）")
         }
         guard let cmd = queue.makeCommandBuffer() else { throw RenderError.metalSetup }
         let rpass = MTLRenderPassDescriptor()
@@ -206,14 +206,14 @@ public final class MetalRenderer {
         let uniforms = makeUniforms(snapshot: snapshot, width: target.width, height: target.height)
 
         // ---- 趟 A′ 背景：渐变/星野/银河 + 太阳核心 + 彗尾，无混合（不透明打底） ----
-        enc.setRenderPipelineState(backgroundPair.pick(sampleCount: target.sampleCount))
+        enc.setRenderPipelineState(backgroundPipeline)
         uniforms.withUnsafeBufferPointer { buf in
             enc.setFragmentBytes(buf.baseAddress!, length: buf.count, index: 0)
         }
         enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
 
         // ---- 趟 B 轨道线：折线展开为独立线段（.line 两顶点一段）----
-        // Metal 线宽固定 1px（"细线"观感），MSAA 4x 下由多样本覆盖平滑；混合开（alpha 0.07-0.22）
+        // Metal 线宽固定 1px（"细线"观感），1x 采样下 retina 物理像素密度已足够平滑；混合开（alpha 0.07-0.22）
         let lineGeom = Self.orbitGeometry(orbits: snapshot.orbits)
         if lineGeom.positions.count >= 2 {
             try lineGeom.positions.withUnsafeBytes { pos in
@@ -224,7 +224,7 @@ public final class MetalRenderer {
                     guard let colBuf = device.makeBuffer(bytes: col.baseAddress!, length: col.count) else {
                         throw RenderError.metalSetup
                     }
-                    enc.setRenderPipelineState(orbitPair.pick(sampleCount: target.sampleCount))
+                    enc.setRenderPipelineState(orbitPipeline)
                     enc.setVertexBuffer(posBuf, offset: 0, index: 0)   // packed_float2 逻辑坐标
                     enc.setVertexBuffer(colBuf, offset: 0, index: 1)    // packed_float4 RGBA
                     uniforms.withUnsafeBufferPointer { u in
@@ -242,7 +242,7 @@ public final class MetalRenderer {
                 guard let buf = device.makeBuffer(bytes: raw.baseAddress!, length: raw.count) else {
                     throw RenderError.metalSetup
                 }
-                enc.setRenderPipelineState(beltPair.pick(sampleCount: target.sampleCount))
+                enc.setRenderPipelineState(beltPipeline)
                 enc.setVertexBuffer(buf, offset: 0, index: 0)   // packed_float4 (x,y,size,alpha)
                 uniforms.withUnsafeBufferPointer { u in
                     enc.setVertexBytes(u.baseAddress!, length: u.count, index: 1)
@@ -252,7 +252,7 @@ public final class MetalRenderer {
         }
 
         // ---- 趟 A″ 行星：循环（含环/云/大气），混合开（压在背景/轨道线/带点之上） ----
-        enc.setRenderPipelineState(planetsPair.pick(sampleCount: target.sampleCount))
+        enc.setRenderPipelineState(planetsPipeline)
         uniforms.withUnsafeBufferPointer { buf in
             enc.setFragmentBytes(buf.baseAddress!, length: buf.count, index: 0)
         }

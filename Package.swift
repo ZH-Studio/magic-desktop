@@ -14,7 +14,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "SolarWallpaperApp",
-            dependencies: ["EphemerisKit", "SceneMapper", "WallpaperRenderer"],
+            dependencies: ["SceneMapper", "WallpaperRenderer"],
             path: "Sources/SolarWallpaperApp"
         ),
         .testTarget(name: "EphemerisKitTests", dependencies: ["EphemerisKit"]),

@@ -66,17 +66,15 @@ public struct SceneSnapshot: Sendable {
     public let orbits: [OrbitLine]
     public let asteroidPoints: [BeltPoint]
     public let kuiperPoints: [BeltPoint]
-    public let daysSinceJ2000: Double
     /// 最快天体的角速度（rad/天）×视觉半径（px），用于帧调度
     public let maxVisualAngularSpeed: Double
 
     public init(bodies: [RenderBody], orbits: [OrbitLine], asteroidPoints: [BeltPoint],
-                kuiperPoints: [BeltPoint], daysSinceJ2000: Double, maxVisualAngularSpeed: Double) {
+                kuiperPoints: [BeltPoint], maxVisualAngularSpeed: Double) {
         self.bodies = bodies
         self.orbits = orbits
         self.asteroidPoints = asteroidPoints
         self.kuiperPoints = kuiperPoints
-        self.daysSinceJ2000 = daysSinceJ2000
         self.maxVisualAngularSpeed = maxVisualAngularSpeed
     }
 }
@@ -89,11 +87,6 @@ public struct SceneMapper {
     var scale: Double { min((W / 2 - 26) / 390, (H / 2 - 26) / (390 * sinT)) }
 
     public init() {}
-
-    /// 逻辑坐标 → 屏幕单位坐标（y ∈ [-0.5, 0.5]）
-    public static func toUnit(x: Double, y: Double, W: Double = 720, H: Double = 450) -> (Double, Double) {
-        (x / H - W / (2 * H), y / H - 0.5)
-    }
 
     /// - Parameter aspect: 当前未使用；渲染层按屏幕分辨率自适应宽度。保留给未来布局策略（如超宽屏构图）。
     public func snapshot(date: Date, aspect: Double) -> SceneSnapshot {
@@ -169,8 +162,7 @@ public struct SceneMapper {
         let kuiper = beltPoints(BeltField.kuiperBelt, d: d, alpha: 0.4)
 
         return SceneSnapshot(bodies: bodies, orbits: orbits, asteroidPoints: asteroid,
-                             kuiperPoints: kuiper, daysSinceJ2000: d,
-                             maxVisualAngularSpeed: maxSpeed)
+                             kuiperPoints: kuiper, maxVisualAngularSpeed: maxSpeed)
     }
 
     let satColors: [Satellite: (Double, Double, Double)] = [
@@ -252,7 +244,7 @@ extension SceneSnapshot {
             RenderBody(center: (124, 30), radius: 7, texIndex: 2, kind: .planet(.earth),
                        atmosphere: true, clouds: true, ring: false, retrograde: false, color: (0, 0, 0)),
         ],
-        orbits: [], asteroidPoints: [], kuiperPoints: [], daysSinceJ2000: 0,
+        orbits: [], asteroidPoints: [], kuiperPoints: [],
         maxVisualAngularSpeed: 8)
 #endif
 }

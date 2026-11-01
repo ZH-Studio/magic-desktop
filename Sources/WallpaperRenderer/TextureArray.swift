@@ -88,9 +88,21 @@ extension Optional {
     }
 }
 
-enum RenderError: Error {
+enum RenderError: Error, LocalizedError {
     case missing(String)
+    case noDevice
     case metalSetup
     case textureDecode
     case unsupportedTarget(String)
+
+    /// localizedDescription 经由此描述直达用户（App 启动失败弹窗展示 MetalRenderer.lastInitError）
+    var errorDescription: String? {
+        switch self {
+        case .missing(let what): return what   // "缺贴图 2k_mercury" 等资源缺失信息原样直达用户
+        case .noDevice: return "Metal 设备或命令队列不可用（无 GPU / headless 环境）"
+        case .metalSetup: return "Metal 对象创建失败（管线 / 采样器 / 纹理 / 命令缓冲）"
+        case .textureDecode: return "图像资源解码失败（贴图文件损坏或不完整）"
+        case .unsupportedTarget(let why): return "不支持的渲染目标：\(why)"
+        }
+    }
 }

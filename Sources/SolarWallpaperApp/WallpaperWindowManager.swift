@@ -7,7 +7,7 @@ import WallpaperRenderer
 
 /// 壁纸窗口控制器：每屏一个无框窗口，钉在「桌面图标层之下、系统壁纸图之上」，常驻所有 Space、忽略鼠标。
 ///
-/// 窗口层级实测结论（macOS 26 / Darwin 27，CGWindowListCopyWindowInfo 探测，见 main.swift 冒烟）：
+/// 窗口层级实测结论（macOS 26 / Darwin 27，CGWindowListCopyWindowInfo 探测，见 Task 12 审查记录）：
 /// 本机上系统壁纸图已不归 Finder / 不在 kCGDesktopWindowLevel——由 WindowManager/Wallpaper 进程持有，
 /// 在 layer -2147483625 / -2147483624；Finder 只剩桌面图标窗（layer = kCGDesktopIconWindowLevel = -2147483603）。
 /// 另有 WindowManager 自有窗口占据 layer -2147483622（恰为 desktopWindow+1 候选层）。
@@ -114,12 +114,11 @@ final class WallpaperWindowController: NSObject, NSWindowDelegate {
 ///    屏幕缩放（borderless 壁纸窗无 contentsScale 协商），不设会以 1x 渲染再放大，糊。
 final class WallpaperMetalView: MTKView {
     var renderer: MetalRenderer?
-    var snapshotProvider: (() -> SceneSnapshot?)?
 
     init(frame: CGRect, screen: NSScreen, device: MTLDevice) {
         super.init(frame: frame, device: device)
         colorPixelFormat = .rgba8Unorm      // 坑 1
-        sampleCount = 1                     // drawable 纹理 1x；encode 按目标 sampleCount 挑 1x 管线（4x 管线留给离屏 MSAA 测试）
+        sampleCount = 1                     // drawable 纹理 1x（v1 全部渲染 1x 无 MSAA）；encode 守卫非 1x 显式报错，防配置漂移
         preferredFramesPerSecond = 0        // 坑 2
         isPaused = true
         enableSetNeedsDisplay = false

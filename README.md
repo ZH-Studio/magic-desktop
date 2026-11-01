@@ -11,7 +11,7 @@ macOS 实时太阳系壁纸：真实天文历算（JPL/Standish 行星根数 + M
 
 ```bash
 TOOLCHAINS=swift swift build
-TOOLCHAINS=swift swift test   # 43 个测试（历算物理真值 + 渲染 golden 基线 + 窗口集成）
+TOOLCHAINS=swift swift test   # 41 个测试（历算物理真值 + 渲染 golden 基线 + 窗口集成）
 ```
 
 ## 安装

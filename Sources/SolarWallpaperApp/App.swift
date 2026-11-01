@@ -98,10 +98,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppDelegate.shared = self
         guard let renderer = MetalRenderer() else {
-            // Metal 不可用（spec §6）：弹提示后退出（菜单栏 App 无 Dock，用 NSAlert）
+            // 失败原因真实化：读 lastInitError（缺贴图 / MSL 编译诊断 / Metal 不可用），不再硬编码
             let a = NSAlert()
             a.messageText = "Solar Wallpaper 无法启动"
-            a.informativeText = "此设备的 Metal 不可用（老 Mac 或虚拟机）。v1 不做降级，见设计文档 §6。"
+            let reason = MetalRenderer.lastInitError?.localizedDescription ?? "未知原因"
+            a.informativeText = "启动失败：\(reason)\n\n若是贴图资源问题请重新安装应用；若是 Metal 不可用，本设备不受支持（设计文档 §6）。"
             a.runModal()
             NSApplication.shared.terminate(nil)
             return
@@ -122,7 +123,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 先同步再打日志：否则启动日志恒报 saver（持久 smooth 档被晚到的 setMode 覆盖前就输出了）。
         if UserDefaults.standard.bool(forKey: "paused") { scheduler.pause(reason: .manual) }
         if UserDefaults.standard.object(forKey: "mode") as? String == "smooth" { scheduler.setMode(.smooth) }
+        #if DEBUG
         print("app: \(wc.windows.count) 个壁纸窗已上屏，模式 \(scheduler.mode == .smooth ? "smooth" : "saver")")
+        #endif
 
         // 系统事件（spec §5）
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(screensSleep), name: NSWorkspace.screensDidSleepNotification, object: nil)
