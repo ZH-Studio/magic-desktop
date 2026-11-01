@@ -77,12 +77,13 @@ static float vnoise(float2 p) {
 
 static float3 background(float2 uv, float aspect, float milkyAngle, float2 sunC) {
     float2 p = uv; p.x *= aspect;
-    // 深空渐变（spec §2.5 三停：#0c1122 中 → #070b18(0.5) → #02040a 角）
+    // 深空渐变（2026-11-01 视觉调优：整体提亮、压平暗角——过黑的边缘让外太阳系天体
+    //（海王星/柯伊伯带）辨识度下降；中心亮域保留太阳主导的视觉锚点）
     float d = length(p);
-    float g = smoothstep(0.1, 0.75, d);
-    float3 col = g < 0.5 ? mix(float3(0.047, 0.067, 0.133), float3(0.027, 0.043, 0.094), g * 2.0)
-                         : mix(float3(0.027, 0.043, 0.094), float3(0.008, 0.016, 0.039), g * 2.0 - 1.0);
-    // 三层星野
+    float g = smoothstep(0.1, 0.85, d);
+    float3 col = g < 0.5 ? mix(float3(0.055, 0.075, 0.145), float3(0.039, 0.055, 0.112), g * 2.0)
+                         : mix(float3(0.039, 0.055, 0.112), float3(0.026, 0.037, 0.078), g * 2.0 - 1.0);
+    // 三层星野（2026-11-01 调优：整体减淡 ×0.55、近层大星再压——白点抢行星视线）
     for (int L = 0; L < 3; L++) {
         float grid = 26.0 * (L + 1.5);
         float2 id = floor(p * grid);
@@ -94,7 +95,9 @@ static float3 background(float2 uv, float aspect, float milkyAngle, float2 sunC)
             float bright = (h - 0.9) * 10.0;
             float temp = hash21(id + 5.5);
             float3 sc = temp < 0.5 ? float3(0.87, 0.90, 1.0) : (temp < 0.8 ? float3(1) : float3(1.0, 0.91, 0.80));
-            col += sc * star * bright * (0.35 + 0.4 * (1.0 - float(L) / 3.0));
+            // L=0 最亮层 ×0.4、L=1 ×0.55、L=2 ×0.7：近层亮星是"抢视线"主因
+            float layerGain = (L == 0) ? 0.4 : ((L == 1) ? 0.55 : 0.7);
+            col += sc * star * bright * (0.35 + 0.4 * (1.0 - float(L) / 3.0)) * layerGain;
         }
     }
     // 银河带
@@ -102,8 +105,8 @@ static float3 background(float2 uv, float aspect, float milkyAngle, float2 sunC)
     float2 q = float2(p.x * ca - p.y * sa, p.x * sa + p.y * ca);
     float band = exp(-pow(q.y / 0.09, 2.0));
     float glow = vnoise(q * float2(3.0, 9.0)) * 0.7 + vnoise(q * float2(9.0, 27.0)) * 0.3;
-    col += float3(0.55, 0.62, 0.80) * band * (0.05 + 0.10 * glow);
-    // 银河密集微星
+    col += float3(0.55, 0.62, 0.80) * band * (0.05 + 0.10 * glow) * 0.8;
+    // 银河密集微星（×0.4 减淡）
     float mgrid = 220.0;
     float2 mid = floor(p * mgrid);
     float mh = hash21(mid);
@@ -111,7 +114,7 @@ static float3 background(float2 uv, float aspect, float milkyAngle, float2 sunC)
         float2 mgv = fract(p * mgrid) - 0.5;
         float2 moff = (float2(hash21(mid + 1.3), hash21(mid + 2.7)) - 0.5) * 0.8;
         float mstar = smoothstep(0.35, 0.0, length(mgv - moff));
-        col += float3(0.81, 0.85, 0.95) * mstar * band * 0.7;
+        col += float3(0.81, 0.85, 0.95) * mstar * band * 0.28;
     }
     // 尘埃暗带
     float dust = vnoise(q * float2(5.0, 15.0) + 7.7);
