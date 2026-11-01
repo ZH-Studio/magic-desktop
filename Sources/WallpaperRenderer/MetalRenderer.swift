@@ -184,9 +184,10 @@ public final class MetalRenderer {
         return tex
     }
 
-    /// 编码 + 提交 + 等待完成（离屏同步用；Task 12 再抽出 encode-only 版本供 MTKView present 流程）。
+    /// 编码不提交：四趟全部编入内部创建的 command buffer 后返回，由调用方决定 present/commit
+    /// （MTKView 呈现路径：`cmd.present(drawable)` + `cmd.commit()`，不等 GPU 完成）。
     /// 四趟顺序（spec §4 + 观感原型）：A′ 背景 → B 轨道线 → C 带点 → A″ 行星。
-    public func render(snapshot: SceneSnapshot, to target: MTLTexture) throws {
+    public func encode(snapshot: SceneSnapshot, to target: MTLTexture) throws -> MTLCommandBuffer {
         guard target.pixelFormat == .rgba8Unorm else {
             throw RenderError.unsupportedTarget("像素格式 \(target.pixelFormat.rawValue) 非 rgba8Unorm")
         }
@@ -259,6 +260,12 @@ public final class MetalRenderer {
         enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
 
         enc.endEncoding()
+        return cmd
+    }
+
+    /// encode + commit + 等待完成（离屏同步路径：renderOffscreen / 测试用，签名保持不变）。
+    public func render(snapshot: SceneSnapshot, to target: MTLTexture) throws {
+        let cmd = try encode(snapshot: snapshot, to: target)
         cmd.commit()
         cmd.waitUntilCompleted()
     }
