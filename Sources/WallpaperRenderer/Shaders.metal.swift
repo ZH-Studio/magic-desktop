@@ -77,9 +77,11 @@ static float vnoise(float2 p) {
 
 static float3 background(float2 uv, float aspect, float milkyAngle, float2 sunC) {
     float2 p = uv; p.x *= aspect;
-    // 深空渐变
+    // 深空渐变（spec §2.5 三停：#0c1122 中 → #070b18(0.5) → #02040a 角）
     float d = length(p);
-    float3 col = mix(float3(0.047, 0.067, 0.133), float3(0.008, 0.016, 0.039), smoothstep(0.1, 0.75, d));
+    float g = smoothstep(0.1, 0.75, d);
+    float3 col = g < 0.5 ? mix(float3(0.047, 0.067, 0.133), float3(0.027, 0.043, 0.094), g * 2.0)
+                         : mix(float3(0.027, 0.043, 0.094), float3(0.008, 0.016, 0.039), g * 2.0 - 1.0);
     // 三层星野
     for (int L = 0; L < 3; L++) {
         float grid = 26.0 * (L + 1.5);
@@ -186,24 +188,30 @@ fragment float4 planets_fragment(
         float2 rel = logical - pl.center;
         float dd = length(rel);
 
-        // 土星环（先环后球：近侧环画在球上，远侧环被球覆盖）
+        // 土星环采样（一次）。环面掠射压扁（sin 12°）；屏幕上 rp.y < 0 = 远侧（行星背后），
+        // rp.y > 0 = 近侧（屏幕下半，物理在行星前方）。
+        // 环贴图以 premultipliedLast 上传（RGB 已乘 alpha）→ 逆预乘恢复直通色，
+        // 否则混合再按 alpha 乘一次会得有效亮度 ≈ α²
+        float3 ringRGB = float3(0.0);
+        float ringA = 0.0;
+        bool ringFar = false, ringNear = false;
         if ((fl & 4) != 0) {
-            float2 rp = rel; rp.y /= 0.2079;  // sin(12°)：环面掠射压扁
-            float rd = length(rp);
-            float rn = rd / pl.radius;
+            float2 rp = rel; rp.y /= 0.2079;
+            float rn = length(rp) / pl.radius;
             if (rn > 1.24 && rn < 2.30) {
-                // 环贴图以 premultipliedLast 上传（RGB 已乘 alpha）→ 逆预乘恢复直通色，
-                // 否则混合再按 alpha 乘一次会得有效亮度 ≈ α²
                 float4 ringS = ringTex.sample(smp, float2((rn - 1.24) / 1.06, 0.5));
-                float3 ringRGB = ringS.rgb / max(ringS.a, 1e-4);   // 逆预乘，恢复直通色
-                bool front = rp.y > 0.0;   // 屏幕下半 = 近侧
-                if (dd > pl.radius || front) {
-                    float shade = 0.55 + 0.45 * clamp(dot(normalize(rel), pl.lightDir) * 0.5 + 0.5, 0.0, 1.0);
-                    float a = ringS.a * 0.9;
-                    accP = ringRGB * shade * a + accP * (1.0 - a);
-                    accA = a + accA * (1.0 - a);
-                }
+                ringRGB = ringS.rgb / max(ringS.a, 1e-4);   // 逆预乘，恢复直通色
+                float shade = 0.55 + 0.45 * clamp(dot(normalize(rel), pl.lightDir) * 0.5 + 0.5, 0.0, 1.0);
+                ringRGB *= shade;
+                ringA = ringS.a * 0.9;
+                if (rp.y < 0.0) ringFar = true; else ringNear = true;
             }
+        }
+
+        // 远侧环：画在球盘之前 → 随后被球盘（alpha 1 替换）遮挡，物理正确（环在行星背后）
+        if (ringFar) {
+            accP = ringRGB * ringA + accP * (1.0 - ringA);
+            accA = ringA + accA * (1.0 - ringA);
         }
 
         if (dd < pl.radius) {
@@ -214,9 +222,10 @@ fragment float4 planets_fragment(
             // 光照方向：光来自太阳一侧（lightDir 指向太阳），略偏观察者
             float3 L = normalize(float3(pl.lightDir, -0.35));
             float ndl = max(dot(n, L), 0.0);
-            // 等距柱状 UV
+            // 等距柱状 UV：贴图 v=0（上行）= 北极，屏幕盘顶（n.y<0）须采样 v<0.5。
+            // 探针校正（Task 11）：原公式 asin(-n.y)/π+0.5 上下颠倒（盘顶采到了南半球贴图）。
             float lon = atan2(n.x, nz) / (2.0 * 3.14159265) + 0.5;
-            float lat = asin(clamp(-n.y, -1.0, 1.0)) / 3.14159265 + 0.5;
+            float lat = asin(clamp(n.y, -1.0, 1.0)) / 3.14159265 + 0.5;
             float3 albedo = float3(0.7);
             if (pl.texIndex >= 0.0) {
                 albedo = texArray.sample(smp, float2(lon, lat), uint(pl.texIndex)).rgb;
@@ -242,10 +251,10 @@ fragment float4 planets_fragment(
             lit = mix(albedo * 0.05, lit, terminator);
             // 高光
             lit += albedo * pow(ndl, 6.0) * 0.18;
-            // 云层（地球）
+            // 云层（地球）：spec §2.4 screen 语义 α0.75（保留晨昏线衰减）
             if ((fl & 2) != 0 && pl.texIndex == 2.0) {
                 float3 cloud = texArray.sample(smp, float2(lon, lat), 3u).rgb;
-                lit += cloud * 0.55 * terminator;
+                lit = 1.0 - (1.0 - lit) * (1.0 - cloud * terminator * 0.75);
             }
             float3 col = lit;
             // 大气边缘（地球/土卫六）
@@ -259,9 +268,15 @@ fragment float4 planets_fragment(
         } else if ((fl & 1) != 0 && dd < pl.radius * 1.45) {
             // 大气晕（球外，半透明压在下方内容上）
             float rim = smoothstep(1.45, 1.0, dd / pl.radius);
-            float a = rim * 0.22;
+            float a = rim * 0.30;
             accP = float3(0.30, 0.50, 1.0) * a + accP * (1.0 - a);
             accA = a + accA * (1.0 - a);
+        }
+
+        // 近侧环：画在球盘之后 → 压在盘上，物理正确（环在行星前方，屏幕下半侧）
+        if (ringNear) {
+            accP = ringRGB * ringA + accP * (1.0 - ringA);
+            accA = ringA + accA * (1.0 - ringA);
         }
     }
 

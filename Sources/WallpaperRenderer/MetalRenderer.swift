@@ -83,7 +83,8 @@ public final class MetalRenderer {
     public private(set) static var lastInitError: String?
 
     /// 银河带角（spec §2.4：-32° 斜穿画面）。p 空间（uv.x 已乘 aspect、y 向下）里带方向角 = -milkyAngle，
-    /// 720×450（aspect 1.6）下屏幕角 -32° 折算 p 角 ≈ -21.3° → milkyAngle = +21.3°。Task 11 按真实像素断言微调。
+    /// 720×450（aspect 1.6）下屏幕角 -32° 折算 p 角 ≈ -21.3° → milkyAngle = +21.3°。
+    /// Task 11 已按真实像素断言验证：带上点 (557,102) 与对侧暗角落差 0.177（FullSceneTests）。
     static let milkyAngle: Double = 21.3 * .pi / 180
 
     public init?() {
