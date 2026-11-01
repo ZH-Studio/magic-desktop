@@ -4,7 +4,8 @@ import ImageIO
 
 extension MTLDevice {
     /// 统一内存（Apple Silicon）：.shared 且 CPU/GPU 天然一致，免 blit synchronize；
-    /// 离散 GPU：.managed + 上传/读回两侧 blit synchronize（见 MetalRenderer.generateMipmaps / synchronizeForReadback）
+    /// 离散 GPU：.managed + GPU 写后 CPU 读回前 blit synchronize（见 MetalRenderer.synchronizeForReadback）；
+    /// 纹理 CPU 上传（replaceRegion）对 GPU 自动可见，无需手动同步
     var recommendedTextureStorage: MTLStorageMode { hasUnifiedMemory ? .shared : .managed }
 }
 
@@ -91,6 +92,5 @@ enum RenderError: Error {
     case missing(String)
     case metalSetup
     case textureDecode
-    case gpuUnavailable
     case unsupportedTarget(String)
 }

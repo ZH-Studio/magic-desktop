@@ -114,8 +114,9 @@ static float3 background(float2 uv, float aspect, float milkyAngle, float2 sunC)
     // 尘埃暗带
     float dust = vnoise(q * float2(5.0, 15.0) + 7.7);
     col *= 1.0 - band * smoothstep(0.5, 0.9, dust) * 0.55;
-    // 太阳辉光
-    float sd = length(p - sunC);
+    // 太阳辉光（p.x 已乘 aspect，sunC 传入的是 uv 空间值需同样换算；太阳恒在 (0,0)，此修正为非中心预留）
+    float2 sc = float2(sunC.x * aspect, sunC.y);
+    float sd = length(p - sc);
     col += float3(1.0, 0.72, 0.35) * exp(-pow(sd / 0.16, 2.0)) * 0.9;
     col += float3(1.0, 0.84, 0.43) * exp(-pow(sd / 0.09, 2.0));
     return col;
@@ -156,11 +157,14 @@ fragment float4 wallpaper_fragment(
             float rd = length(rp);
             float rn = rd / pl.radius;
             if (rn > 1.24 && rn < 2.30) {
+                // 环贴图以 premultipliedLast 上传（RGB 已乘 alpha）→ 逆预乘恢复直通色，
+                // 否则 mix 再按 alpha 混合一次会得有效亮度 ≈ α²
                 float4 ringS = ringTex.sample(smp, float2((rn - 1.24) / 1.06, 0.5));
+                float3 ringRGB = ringS.rgb / max(ringS.a, 1e-4);   // 逆预乘，恢复直通色
                 bool front = rp.y > 0.0;   // 屏幕下半 = 近侧
                 if (dd > pl.radius || front) {
                     float shade = 0.55 + 0.45 * clamp(dot(normalize(rel), pl.lightDir) * 0.5 + 0.5, 0.0, 1.0);
-                    col = mix(col, ringS.rgb * shade, ringS.a * 0.9);
+                    col = mix(col, ringRGB * shade, ringS.a * 0.9);
                 }
             }
         }

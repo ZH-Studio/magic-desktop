@@ -27,17 +27,17 @@ internal enum MSLayout {
     static let milkyAngleOffset = 888
     static let totalBytes = 896
 
-    /// debug 断言 Swift 镜像结构与偏移表一致（MSL 侧 static_assert 已锁另一头）
+    /// 断言 Swift 镜像结构与偏移表一致（precondition，release 也生效；MSL 侧 static_assert 已锁另一头）
     static func verify() {
-        assert(MemoryLayout<MSPlanetUniform>.stride == planetStride, "MSPlanetUniform stride 漂移")
-        assert(MemoryLayout<MSPlanetUniform>.size == planetStride, "MSPlanetUniform size 漂移")
-        assert(MemoryLayout<MSPlanetUniform>.alignment == 8)
-        assert(MemoryLayout<MSPlanetUniform>.offset(of: \.center) == 0)
-        assert(MemoryLayout<MSPlanetUniform>.offset(of: \.radius) == 8)
-        assert(MemoryLayout<MSPlanetUniform>.offset(of: \.texIndex) == 12)
-        assert(MemoryLayout<MSPlanetUniform>.offset(of: \.flags) == 16)
-        assert(MemoryLayout<MSPlanetUniform>.offset(of: \.pad0) == 20)
-        assert(MemoryLayout<MSPlanetUniform>.offset(of: \.lightDir) == 24)
+        precondition(MemoryLayout<MSPlanetUniform>.stride == planetStride, "MSPlanetUniform stride 漂移")
+        precondition(MemoryLayout<MSPlanetUniform>.size == planetStride, "MSPlanetUniform size 漂移")
+        precondition(MemoryLayout<MSPlanetUniform>.alignment == 8)
+        precondition(MemoryLayout<MSPlanetUniform>.offset(of: \.center) == 0)
+        precondition(MemoryLayout<MSPlanetUniform>.offset(of: \.radius) == 8)
+        precondition(MemoryLayout<MSPlanetUniform>.offset(of: \.texIndex) == 12)
+        precondition(MemoryLayout<MSPlanetUniform>.offset(of: \.flags) == 16)
+        precondition(MemoryLayout<MSPlanetUniform>.offset(of: \.pad0) == 20)
+        precondition(MemoryLayout<MSPlanetUniform>.offset(of: \.lightDir) == 24)
     }
 }
 
@@ -90,6 +90,7 @@ public final class MetalRenderer {
             self.sampler = stack.sampler
             self.planetArray = stack.planetArray
             self.ringTexture = stack.ringTexture
+            MetalRenderer.lastInitError = nil   // 成功路径清空上次失败原因
         } catch {
             MetalRenderer.lastInitError = "\(error)"
             print("MetalRenderer init 失败: \(error)")
@@ -235,7 +236,7 @@ public final class MetalRenderer {
         w.append(Float(Self.milkyAngle))
         w.append(Float(0))
 
-        assert(w.bytes.count == MSLayout.totalBytes, "uniform 打包长度漂移")
+        precondition(w.bytes.count == MSLayout.totalBytes, "uniform 打包长度漂移")
         return w.bytes
     }
 
@@ -287,11 +288,12 @@ public final class MetalRenderer {
 
     // MARK: - Mipmap
 
-    /// blit 生成 mipmap（一次性；managed 存储时顺带做 CPU→GPU 同步，覆盖 replaceRegion 上传）
+    /// blit 生成 mipmap（一次性）。
+    /// synchronize(resource:) 语义是 GPU→CPU 回读同步（离散 GPU managed 存储，见 synchronizeForReadback）；
+    /// 纹理 CPU 上传（replaceRegion）本身无需手动同步。
     private static func generateMipmaps(_ tex: MTLTexture, on queue: MTLCommandQueue) throws {
         guard let cmd = queue.makeCommandBuffer(),
               let enc = cmd.makeBlitCommandEncoder() else { throw RenderError.metalSetup }
-        if tex.storageMode == .managed { enc.synchronize(resource: tex) }
         enc.generateMipmaps(for: tex)
         enc.endEncoding()
         cmd.commit()

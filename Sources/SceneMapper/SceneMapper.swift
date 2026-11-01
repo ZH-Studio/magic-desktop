@@ -202,7 +202,9 @@ extension PlanetEphemeris {
 }
 
 extension SceneSnapshot {
-    /// 渲染冒烟测试用：太阳 + 地球两个天体（earth texIndex 2，大气+云，半径 7）
+#if DEBUG
+    /// 渲染冒烟测试用：太阳 + 地球两个天体（earth texIndex 2，大气+云，半径 7）。
+    /// 仅测试/调试用途 → DEBUG 包裹（swift test 用 debug 配置，测试不受影响）
     public static let testSnapshot = SceneSnapshot(
         bodies: [
             RenderBody(center: (0, 0), radius: 13, texIndex: -1, kind: .sun, atmosphere: false,
@@ -212,4 +214,5 @@ extension SceneSnapshot {
         ],
         orbits: [], asteroidPoints: [], kuiperPoints: [], daysSinceJ2000: 0,
         maxVisualAngularSpeed: 8)
+#endif
 }
