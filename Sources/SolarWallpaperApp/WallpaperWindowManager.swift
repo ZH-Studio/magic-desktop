@@ -101,9 +101,16 @@ final class WallpaperMetalView: MTKView {
     /// 渲染一帧并呈现：encode（不提交）→ present(drawable) → commit。
     /// 呈现走 drawable 像素尺寸（res uniform 按目标纹理宽高打包，物理像素精确 1:1）。
     /// 返回是否真的出了一帧（drawable / renderer / encode 任一失败 → false，调用方可重试）。
+    ///
+    /// 坑 4（实测定案）：`currentDrawable` 在 isPaused=true 的手动驱动模式下**反复返回同一个
+    /// drawable**——重复编码进同一纹理会让窗口内容更新（窗口级截图可见），但重复 present 已
+    /// 上屏的 drawable 不触发重新合成，屏幕冻结。必须每帧经 CAMetalLayer.nextDrawable()
+    /// 取池子里的**新** drawable（上一帧 present 退役后归还池，3 个缓冲轮转）。
     @discardableResult
     func drawSnapshot(_ snapshot: SceneSnapshot) -> Bool {
-        guard let drawable = currentDrawable, let renderer,
+        guard let renderer,
+              let metalLayer = layer as? CAMetalLayer,
+              let drawable = metalLayer.nextDrawable(),
               let cmd = try? renderer.encode(snapshot: snapshot, to: drawable.texture) else { return false }
         cmd.present(drawable)
         cmd.commit()
