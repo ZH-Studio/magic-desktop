@@ -15,6 +15,21 @@ public struct RenderBody: Sendable {
     public var ring: Bool
     public var retrograde: Bool
     public var color: (r: Double, g: Double, b: Double)  // texIndex<0 时的点色
+
+    /// public 成员逐一初始化（隐式 memberwise init 是 internal，测试/调用方构造快照变体需要跨模块可用）
+    public init(center: (x: Double, y: Double), radius: Double, texIndex: Int, kind: RenderBodyKind,
+                atmosphere: Bool, clouds: Bool, ring: Bool, retrograde: Bool,
+                color: (r: Double, g: Double, b: Double)) {
+        self.center = center
+        self.radius = radius
+        self.texIndex = texIndex
+        self.kind = kind
+        self.atmosphere = atmosphere
+        self.clouds = clouds
+        self.ring = ring
+        self.retrograde = retrograde
+        self.color = color
+    }
 }
 
 public struct OrbitLine: Sendable {
@@ -25,10 +40,25 @@ public struct OrbitLine: Sendable {
     public var planet: Planet?
     public let points: [(x: Double, y: Double)]
     public let color: (r: Double, g: Double, b: Double, a: Double)
+
+    public init(kind: LineKind, planet: Planet? = nil, points: [(x: Double, y: Double)],
+                color: (r: Double, g: Double, b: Double, a: Double)) {
+        self.kind = kind
+        self.planet = planet
+        self.points = points
+        self.color = color
+    }
 }
 
 public struct BeltPoint: Sendable {
     public var x: Double, y: Double, size: Double, alpha: Double
+
+    public init(x: Double, y: Double, size: Double, alpha: Double) {
+        self.x = x
+        self.y = y
+        self.size = size
+        self.alpha = alpha
+    }
 }
 
 public struct SceneSnapshot: Sendable {
@@ -39,6 +69,16 @@ public struct SceneSnapshot: Sendable {
     public let daysSinceJ2000: Double
     /// 最快天体的角速度（rad/天）×视觉半径（px），用于帧调度
     public let maxVisualAngularSpeed: Double
+
+    public init(bodies: [RenderBody], orbits: [OrbitLine], asteroidPoints: [BeltPoint],
+                kuiperPoints: [BeltPoint], daysSinceJ2000: Double, maxVisualAngularSpeed: Double) {
+        self.bodies = bodies
+        self.orbits = orbits
+        self.asteroidPoints = asteroidPoints
+        self.kuiperPoints = kuiperPoints
+        self.daysSinceJ2000 = daysSinceJ2000
+        self.maxVisualAngularSpeed = maxVisualAngularSpeed
+    }
 }
 
 public struct SceneMapper {

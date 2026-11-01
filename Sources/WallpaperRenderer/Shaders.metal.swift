@@ -122,12 +122,11 @@ static float3 background(float2 uv, float aspect, float milkyAngle, float2 sunC)
     return col;
 }
 
-fragment float4 wallpaper_fragment(
+// ===== 趟 A′：背景（渐变/星野/银河 + 太阳核心 + 彗尾），无混合 =====
+// 整趟不透明（alpha 1 全屏），作为轨道线/带点/行星混合的目标底。
+fragment float4 background_fragment(
     VertexOut in [[stage_in]],
-    constant Uniforms &u [[buffer(0)]],
-    texture2d_array<float, access::sample> texArray [[texture(0)]],
-    texture2d<float, access::sample> ringTex [[texture(1)]],
-    sampler smp [[sampler(0)]])
+    constant Uniforms &u [[buffer(0)]])
 {
     float2 fragPx = in.position.xy;
     float2 uv = (fragPx - 0.5 * u.res) / u.res.y;   // y ∈ ±0.5
@@ -144,7 +143,43 @@ fragment float4 wallpaper_fragment(
         col = mix(float3(1.0, 0.97, 0.90), mix(float3(1.0, 0.91, 0.64), float3(1.0, 0.62, 0.18), t), t);
     }
 
-    // 行星循环（行星 + 贴图卫星 + 灰球天体）
+    // 彗尾
+    if (u.comet.z > 0.0) {
+        float2 rel = logical - u.comet.xy;
+        float along = dot(rel, u.cometDir);
+        float across = length(rel - u.cometDir * along);
+        if (along > 0 && along < u.comet.z) {
+            float fall = 1.0 - along / u.comet.z;
+            float wide = 2.0 + 5.0 * (1.0 - fall);
+            float a = smoothstep(wide, 0.0, across) * fall * 0.8;
+            col += float3(0.55, 0.75, 1.0) * a;
+        }
+    }
+    return float4(col, 1.0);
+}
+
+// ===== 趟 A″：行星循环（行星 + 贴图卫星 + 灰球天体；含环/云/大气）=====
+// 与背景分趟后以"预乘 over 累加"合成：输出直通色 = accP/accA、覆盖 alpha = accA，
+// 硬件混合 sourceAlpha/oneMinusSourceAlpha 完成与背景/轨道线/带点的叠放。
+// 行星间遮挡由绘制顺序保证：uniforms 数组经 CPU 按 center.y 升序（远→近）排序，
+// 球盘 alpha=1 直接替换先累加者 → 近侧（屏幕 y 大）压在远侧之上。
+fragment float4 planets_fragment(
+    VertexOut in [[stage_in]],
+    constant Uniforms &u [[buffer(0)]],
+    texture2d_array<float, access::sample> texArray [[texture(0)]],
+    texture2d<float, access::sample> ringTex [[texture(1)]],
+    sampler smp [[sampler(0)]])
+{
+    float2 fragPx = in.position.xy;
+    float2 uv = (fragPx - 0.5 * u.res) / u.res.y;   // y ∈ ±0.5
+    // 逻辑坐标（720×450 基准）
+    float2 logical = uv * 450.0;
+
+    float3 accP = float3(0.0);   // 预乘 RGB 累加
+    float accA = 0.0;            // 覆盖 alpha 累加
+    // over 合成：层 (c, a) 压在累加结果上 → accP' = c·a + accP·(1−a)，accA' = a + accA·(1−a)
+    //（与单趟版的顺序 mix(col, c, a) 逐层等价）
+
     for (uint i = 0; i < u.planetCount; i++) {
         PlanetUniform pl = u.planets[i];
         int fl = int(pl.flags);   // float 不能按位与 → int 位测试
@@ -158,13 +193,15 @@ fragment float4 wallpaper_fragment(
             float rn = rd / pl.radius;
             if (rn > 1.24 && rn < 2.30) {
                 // 环贴图以 premultipliedLast 上传（RGB 已乘 alpha）→ 逆预乘恢复直通色，
-                // 否则 mix 再按 alpha 混合一次会得有效亮度 ≈ α²
+                // 否则混合再按 alpha 乘一次会得有效亮度 ≈ α²
                 float4 ringS = ringTex.sample(smp, float2((rn - 1.24) / 1.06, 0.5));
                 float3 ringRGB = ringS.rgb / max(ringS.a, 1e-4);   // 逆预乘，恢复直通色
                 bool front = rp.y > 0.0;   // 屏幕下半 = 近侧
                 if (dd > pl.radius || front) {
                     float shade = 0.55 + 0.45 * clamp(dot(normalize(rel), pl.lightDir) * 0.5 + 0.5, 0.0, 1.0);
-                    col = mix(col, ringRGB * shade, ringS.a * 0.9);
+                    float a = ringS.a * 0.9;
+                    accP = ringRGB * shade * a + accP * (1.0 - a);
+                    accA = a + accA * (1.0 - a);
                 }
             }
         }
@@ -210,32 +247,77 @@ fragment float4 wallpaper_fragment(
                 float3 cloud = texArray.sample(smp, float2(lon, lat), 3u).rgb;
                 lit += cloud * 0.55 * terminator;
             }
-            col = lit;
+            float3 col = lit;
             // 大气边缘（地球/土卫六）
             if ((fl & 1) != 0) {
                 float rim = smoothstep(0.72, 1.0, dd / pl.radius) * (0.25 + 0.75 * ndl);
                 col = mix(col, float3(0.35, 0.55, 1.0), rim * 0.45);
             }
+            // 球盘全覆盖（alpha 1 的 over = 直接替换，等价于单趟版的 col = lit）
+            accP = col;
+            accA = 1.0;
         } else if ((fl & 1) != 0 && dd < pl.radius * 1.45) {
-            // 大气晕（球外）
+            // 大气晕（球外，半透明压在下方内容上）
             float rim = smoothstep(1.45, 1.0, dd / pl.radius);
-            col = mix(col, float3(0.30, 0.50, 1.0), rim * 0.22);
+            float a = rim * 0.22;
+            accP = float3(0.30, 0.50, 1.0) * a + accP * (1.0 - a);
+            accA = a + accA * (1.0 - a);
         }
     }
 
-    // 彗尾
-    if (u.comet.z > 0.0) {
-        float2 rel = logical - u.comet.xy;
-        float along = dot(rel, u.cometDir);
-        float across = length(rel - u.cometDir * along);
-        if (along > 0 && along < u.comet.z) {
-            float fall = 1.0 - along / u.comet.z;
-            float wide = 2.0 + 5.0 * (1.0 - fall);
-            float a = smoothstep(wide, 0.0, across) * fall * 0.8;
-            col += float3(0.55, 0.75, 1.0) * a;
-        }
-    }
-    return float4(col, 1.0);
+    return float4(accP / max(accA, 1e-4), accA);
+}
+
+// ===== 趟 B：轨道线 =====
+struct LineOut {
+    float4 position [[position]];
+    float4 color [[user(locn0)]];
+};
+
+// 坐标链与全屏趟一致：logical/450 → uv（y ∈ ±0.5，y 向下）→ ndc = (uv.x·2/aspect, −uv.y·2)
+// buffer(2) 复用背景/行星趟的同一 Uniforms（只用 res）。
+vertex LineOut orbit_vertex(const device packed_float2 *pos [[buffer(0)]],
+                            const device packed_float4 *col [[buffer(1)]],
+                            constant Uniforms &u [[buffer(2)]],
+                            uint vid [[vertex_id]]) {
+    LineOut o;
+    float2 uv = pos[vid] / 450.0;
+    float aspect = u.res.x / u.res.y;
+    o.position = float4(uv.x * 2.0 / aspect, -uv.y * 2.0, 0, 1);
+    o.color = col[vid];
+    return o;
+}
+
+fragment float4 orbit_fragment(LineOut in [[stage_in]]) {
+    return in.color;   // 直通色，硬件按 sourceAlpha 混合
+}
+
+// ===== 趟 C：带点（点精灵） =====
+struct PointOut {
+    float4 position [[position]];
+    float size [[point_size]];
+    float4 color [[user(locn0)]];
+};
+
+// pts: (x, y, size, alpha)，逻辑坐标（720×450 基准）
+vertex PointOut belt_vertex(const device packed_float4 *pts [[buffer(0)]],
+                            constant Uniforms &u [[buffer(1)]],
+                            uint vid [[vertex_id]]) {
+    PointOut o;
+    float2 uv = pts[vid].xy / 450.0;
+    float aspect = u.res.x / u.res.y;
+    float ppu = u.res.y / 450.0;   // 像素/逻辑单位
+    o.position = float4(uv.x * 2.0 / aspect, -uv.y * 2.0, 0, 1);
+    o.size = max(pts[vid].z * ppu, 1.0);
+    o.color = float4(0.78, 0.80, 0.84, pts[vid].w);
+    return o;
+}
+
+fragment float4 belt_fragment(PointOut in [[stage_in]],
+                              float2 pc [[point_coord]]) {
+    // 圆形衰减：中心满 alpha，r > 0.5 渐隐（point_coord ∈ [0,1]²）
+    float d = length(pc - 0.5);
+    return float4(in.color.rgb, in.color.a * smoothstep(0.5, 0.2, d));
 }
 """
 }

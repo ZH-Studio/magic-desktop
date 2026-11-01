@@ -56,14 +56,25 @@ public struct PixelStats: Sendable {
     public let maxBrightness: Double
 }
 
-/// Metal 渲染器：单个全屏着色器趟（深空背景 + 太阳 + 行星循环 + 土星环 + 彗尾）。
-/// 轨道线与带点是 Task 10 的 B/C 趟，本任务不画。
+/// 同一（顶点, 片段）入口对在 1x/4x 采样下的两条管线：
+/// rasterSampleCount 必须与渲染目标一致——离屏测试纹理 1x，MTKView（Task 12）4x。
+struct PipelinePair {
+    let s1: MTLRenderPipelineState
+    let s4: MTLRenderPipelineState
+    func pick(sampleCount: Int) -> MTLRenderPipelineState { sampleCount == 4 ? s4 : s1 }
+}
+
+/// Metal 渲染器：四趟绘制（同一 render pass encoder 顺序 draw）：
+/// A′ 背景（渐变/星野/银河 + 太阳 + 彗尾，无混合）→ B 轨道线（混合）
+/// → C 带点（混合）→ A″ 行星（混合，环/云/大气半透明压在背景与线点之上）。
+/// 轨道线在行星之下（线穿行星背后），带点在轨道线之上、行星之下（与观感原型一致）。
 public final class MetalRenderer {
     public let device: MTLDevice
     public let queue: MTLCommandQueue
-    /// rasterSampleCount 必须与渲染目标一致：离屏测试纹理 1x，MTKView（Task 12）4x → 两条管线
-    let pipeline1x: MTLRenderPipelineState
-    let pipeline4x: MTLRenderPipelineState
+    let backgroundPair: PipelinePair
+    let planetsPair: PipelinePair
+    let orbitPair: PipelinePair
+    let beltPair: PipelinePair
     let sampler: MTLSamplerState
     let planetArray: MTLTexture
     let ringTexture: MTLTexture
@@ -85,8 +96,10 @@ public final class MetalRenderer {
             // 类可失败 init 规则：存储属性赋值后不得再 return nil → 全部在 setup 成功后统一赋值
             self.device = device
             self.queue = queue
-            self.pipeline1x = stack.pipeline1x
-            self.pipeline4x = stack.pipeline4x
+            self.backgroundPair = stack.backgroundPair
+            self.planetsPair = stack.planetsPair
+            self.orbitPair = stack.orbitPair
+            self.beltPair = stack.beltPair
             self.sampler = stack.sampler
             self.planetArray = stack.planetArray
             self.ringTexture = stack.ringTexture
@@ -102,22 +115,44 @@ public final class MetalRenderer {
     }
 
     private static func setup(device: MTLDevice, queue: MTLCommandQueue) throws
-        -> (pipeline1x: MTLRenderPipelineState, pipeline4x: MTLRenderPipelineState,
-            sampler: MTLSamplerState, planetArray: MTLTexture, ringTexture: MTLTexture) {
+        -> (backgroundPair: PipelinePair, planetsPair: PipelinePair, orbitPair: PipelinePair,
+            beltPair: PipelinePair, sampler: MTLSamplerState, planetArray: MTLTexture, ringTexture: MTLTexture) {
         // throws 版 makeLibrary 抛出的 NSError 带 MSL 诊断行号（nil 返回值版本拿不到）
         let lib = try device.makeLibrary(source: ShaderSource.main, options: nil)
-        let fn = try lib.makeFunction(name: "wallpaper_fragment").unwrap("缺少 wallpaper_fragment")
         let vfn = try lib.makeFunction(name: "wallpaper_vertex").unwrap("缺少 wallpaper_vertex")
-        func pipelineDescriptor(sampleCount: Int) -> MTLRenderPipelineDescriptor {
-            let d = MTLRenderPipelineDescriptor()
-            d.vertexFunction = vfn
-            d.fragmentFunction = fn
-            d.colorAttachments[0].pixelFormat = .rgba8Unorm
-            d.rasterSampleCount = sampleCount
-            return d
+        let fnBackground = try lib.makeFunction(name: "background_fragment").unwrap("缺少 background_fragment")
+        let fnPlanets = try lib.makeFunction(name: "planets_fragment").unwrap("缺少 planets_fragment")
+        let vfnOrbit = try lib.makeFunction(name: "orbit_vertex").unwrap("缺少 orbit_vertex")
+        let fnOrbit = try lib.makeFunction(name: "orbit_fragment").unwrap("缺少 orbit_fragment")
+        let vfnBelt = try lib.makeFunction(name: "belt_vertex").unwrap("缺少 belt_vertex")
+        let fnBelt = try lib.makeFunction(name: "belt_fragment").unwrap("缺少 belt_fragment")
+
+        func makePair(vertex: MTLFunction, fragment: MTLFunction, blending: Bool) throws -> PipelinePair {
+            func descriptor(sampleCount: Int) -> MTLRenderPipelineDescriptor {
+                let d = MTLRenderPipelineDescriptor()
+                d.vertexFunction = vertex
+                d.fragmentFunction = fragment
+                d.colorAttachments[0].pixelFormat = .rgba8Unorm
+                d.rasterSampleCount = sampleCount
+                if blending {
+                    d.colorAttachments[0].isBlendingEnabled = true
+                    d.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
+                    d.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
+                    d.colorAttachments[0].sourceAlphaBlendFactor = .sourceAlpha
+                    d.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
+                }
+                return d
+            }
+            return PipelinePair(
+                s1: try device.makeRenderPipelineState(descriptor: descriptor(sampleCount: 1)),
+                s4: try device.makeRenderPipelineState(descriptor: descriptor(sampleCount: 4)))
         }
-        let pipeline1x = try device.makeRenderPipelineState(descriptor: pipelineDescriptor(sampleCount: 1))
-        let pipeline4x = try device.makeRenderPipelineState(descriptor: pipelineDescriptor(sampleCount: 4))
+
+        // 背景趟无混合（整趟不透明打底）；轨道线/带点/行星趟开 sourceAlpha 混合
+        let backgroundPair = try makePair(vertex: vfn, fragment: fnBackground, blending: false)
+        let planetsPair = try makePair(vertex: vfn, fragment: fnPlanets, blending: true)
+        let orbitPair = try makePair(vertex: vfnOrbit, fragment: fnOrbit, blending: true)
+        let beltPair = try makePair(vertex: vfnBelt, fragment: fnBelt, blending: true)
 
         let sdesc = MTLSamplerDescriptor()
         sdesc.minFilter = .linear
@@ -132,7 +167,7 @@ public final class MetalRenderer {
         try generateMipmaps(planetArray, on: queue)
         let ringTexture = try TextureLoader.loadRing(device: device, bundle: bundle)
         try generateMipmaps(ringTexture, on: queue)
-        return (pipeline1x, pipeline4x, smp, planetArray, ringTexture)
+        return (backgroundPair, planetsPair, orbitPair, beltPair, smp, planetArray, ringTexture)
     }
 
     // MARK: - 渲染
@@ -148,7 +183,8 @@ public final class MetalRenderer {
         return tex
     }
 
-    /// 编码 + 提交 + 等待完成（离屏同步用；Task 12 再抽出 encode-only 版本供 MTKView present 流程）
+    /// 编码 + 提交 + 等待完成（离屏同步用；Task 12 再抽出 encode-only 版本供 MTKView present 流程）。
+    /// 四趟顺序（spec §4 + 观感原型）：A′ 背景 → B 轨道线 → C 带点 → A″ 行星。
     public func render(snapshot: SceneSnapshot, to target: MTLTexture) throws {
         guard target.pixelFormat == .rgba8Unorm else {
             throw RenderError.unsupportedTarget("像素格式 \(target.pixelFormat.rawValue) 非 rgba8Unorm")
@@ -163,8 +199,56 @@ public final class MetalRenderer {
         rpass.colorAttachments[0].storeAction = .store
         rpass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
         guard let enc = cmd.makeRenderCommandEncoder(descriptor: rpass) else { throw RenderError.metalSetup }
-        enc.setRenderPipelineState(target.sampleCount == 4 ? pipeline4x : pipeline1x)
         let uniforms = makeUniforms(snapshot: snapshot, width: target.width, height: target.height)
+
+        // ---- 趟 A′ 背景：渐变/星野/银河 + 太阳核心 + 彗尾，无混合（不透明打底） ----
+        enc.setRenderPipelineState(backgroundPair.pick(sampleCount: target.sampleCount))
+        uniforms.withUnsafeBufferPointer { buf in
+            enc.setFragmentBytes(buf.baseAddress!, length: buf.count, index: 0)
+        }
+        enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+
+        // ---- 趟 B 轨道线：折线展开为独立线段（.line 两顶点一段）----
+        // Metal 线宽固定 1px（"细线"观感），MSAA 4x 下由多样本覆盖平滑；混合开（alpha 0.07-0.22）
+        let lineGeom = Self.orbitGeometry(orbits: snapshot.orbits)
+        if lineGeom.positions.count >= 2 {
+            try lineGeom.positions.withUnsafeBytes { pos in
+                guard let posBuf = device.makeBuffer(bytes: pos.baseAddress!, length: pos.count) else {
+                    throw RenderError.metalSetup
+                }
+                try lineGeom.colors.withUnsafeBytes { col in
+                    guard let colBuf = device.makeBuffer(bytes: col.baseAddress!, length: col.count) else {
+                        throw RenderError.metalSetup
+                    }
+                    enc.setRenderPipelineState(orbitPair.pick(sampleCount: target.sampleCount))
+                    enc.setVertexBuffer(posBuf, offset: 0, index: 0)   // packed_float2 逻辑坐标
+                    enc.setVertexBuffer(colBuf, offset: 0, index: 1)    // packed_float4 RGBA
+                    uniforms.withUnsafeBufferPointer { u in
+                        enc.setVertexBytes(u.baseAddress!, length: u.count, index: 2)   // 同一 Uniforms 布局
+                    }
+                    enc.drawPrimitives(type: .line, vertexStart: 0, vertexCount: lineGeom.positions.count)
+                }
+            }
+        }
+
+        // ---- 趟 C 带点：小行星 + 柯伊伯合并为一个点精灵数组（混合开） ----
+        let belt = Self.beltVertices(snapshot: snapshot)
+        if !belt.isEmpty {
+            try belt.withUnsafeBytes { raw in
+                guard let buf = device.makeBuffer(bytes: raw.baseAddress!, length: raw.count) else {
+                    throw RenderError.metalSetup
+                }
+                enc.setRenderPipelineState(beltPair.pick(sampleCount: target.sampleCount))
+                enc.setVertexBuffer(buf, offset: 0, index: 0)   // packed_float4 (x,y,size,alpha)
+                uniforms.withUnsafeBufferPointer { u in
+                    enc.setVertexBytes(u.baseAddress!, length: u.count, index: 1)
+                }
+                enc.drawPrimitives(type: .point, vertexStart: 0, vertexCount: belt.count)
+            }
+        }
+
+        // ---- 趟 A″ 行星：循环（含环/云/大气），混合开（压在背景/轨道线/带点之上） ----
+        enc.setRenderPipelineState(planetsPair.pick(sampleCount: target.sampleCount))
         uniforms.withUnsafeBufferPointer { buf in
             enc.setFragmentBytes(buf.baseAddress!, length: buf.count, index: 0)
         }
@@ -172,9 +256,46 @@ public final class MetalRenderer {
         enc.setFragmentTexture(ringTexture, index: 1)
         enc.setFragmentSamplerState(sampler, index: 0)
         enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+
         enc.endEncoding()
         cmd.commit()
         cmd.waitUntilCompleted()
+    }
+
+    // MARK: - 几何展开
+
+    /// OrbitLine 折线 → 独立线段顶点对（`.line` 原语：每 2 顶点一段，全部轨道合并一次 draw call）。
+    /// N 点折线 → N−1 段 → 2(N−1) 顶点，两个端点各带该线颜色。
+    static func orbitGeometry(orbits: [OrbitLine])
+        -> (positions: [SIMD2<Float>], colors: [SIMD4<Float>]) {
+        var positions: [SIMD2<Float>] = []
+        var colors: [SIMD4<Float>] = []
+        let totalVerts = orbits.reduce(0) { $0 + max($1.points.count - 1, 0) * 2 }
+        positions.reserveCapacity(totalVerts)
+        colors.reserveCapacity(totalVerts)
+        for line in orbits where line.points.count >= 2 {
+            let c = SIMD4<Float>(Float(line.color.r), Float(line.color.g),
+                                 Float(line.color.b), Float(line.color.a))
+            for i in 0..<(line.points.count - 1) {
+                let a = line.points[i], b = line.points[i + 1]
+                positions.append(SIMD2<Float>(Float(a.x), Float(a.y)))
+                positions.append(SIMD2<Float>(Float(b.x), Float(b.y)))
+                colors.append(c)
+                colors.append(c)
+            }
+        }
+        return (positions, colors)
+    }
+
+    /// 带点 → (x, y, size, alpha) 点精灵数组：小行星 + 柯伊伯合并一趟（颜色固定由 shader 给出，
+    /// alpha 0.55/0.4 经 w 分量传入作为点 alpha）
+    static func beltVertices(snapshot: SceneSnapshot) -> [SIMD4<Float>] {
+        var pts: [SIMD4<Float>] = []
+        pts.reserveCapacity(snapshot.asteroidPoints.count + snapshot.kuiperPoints.count)
+        for p in snapshot.asteroidPoints + snapshot.kuiperPoints {
+            pts.append(SIMD4<Float>(Float(p.x), Float(p.y), Float(p.size), Float(p.alpha)))
+        }
+        return pts
     }
 
     // MARK: - Uniforms
@@ -188,7 +309,12 @@ public final class MetalRenderer {
         w.append(SIMD2<Float>(Float(width), Float(height)))
         let sun = snapshot.bodies.first { $0.kind == .sun }
         let sunCenter = SIMD2<Float>(Float(sun?.center.x ?? 0), Float(sun?.center.y ?? 0))
-        let bodies = snapshot.bodies.filter { $0.kind != .sun }   // 太阳单独走 sunCenter/sunRadius
+        // 按 center.y 升序（远→近：屏幕 y 小 = 远侧先画）。遮挡由绘制顺序保证——行星趟内
+        // 逐行星 over 合成，球盘 alpha=1 直接替换先画者，近侧（y 大）始终压在远侧之上。
+        // （卫星"随母行星后画"的旧序已被统一排序取代：卫星在母行星后方（y 更小）时被母行星覆盖。）
+        let bodies = snapshot.bodies
+            .filter { $0.kind != .sun }   // 太阳单独走 sunCenter/sunRadius
+            .sorted { $0.center.y < $1.center.y }
         let count = min(bodies.count, MSLayout.maxPlanets)        // 超过 26 截断
         w.append(UInt32(count))
         w.append(UInt32(0))

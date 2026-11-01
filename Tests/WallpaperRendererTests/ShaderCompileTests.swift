@@ -10,6 +10,12 @@ import Metal
         return
     }
     let lib = try device.makeLibrary(source: ShaderSource.main, options: nil)
-    #expect(lib.makeFunction(name: "wallpaper_fragment") != nil)
+    // 四趟入口：A′ 背景 / A″ 行星（由 wallpaper_fragment 拆分）/ B 轨道线 / C 带点
     #expect(lib.makeFunction(name: "wallpaper_vertex") != nil)
+    #expect(lib.makeFunction(name: "background_fragment") != nil)
+    #expect(lib.makeFunction(name: "planets_fragment") != nil)
+    #expect(lib.makeFunction(name: "orbit_vertex") != nil)
+    #expect(lib.makeFunction(name: "orbit_fragment") != nil)
+    #expect(lib.makeFunction(name: "belt_vertex") != nil)
+    #expect(lib.makeFunction(name: "belt_fragment") != nil)
 }
