@@ -14,11 +14,15 @@ public struct RenderBody: Sendable {
     public var clouds: Bool
     public var ring: Bool
     public var retrograde: Bool
+    /// 自转经度偏移（弧度；顺行随时间增，符号自带逆行）。不取模——着色器 fmod 回绕，
+    /// 避免大数累积下 CPU/精度路径分叉。卫星/矮行星/彗星/太阳恒 0。
+    public var rotation: Double
     public var color: (r: Double, g: Double, b: Double)  // texIndex<0 时的点色
 
     /// public 成员逐一初始化（隐式 memberwise init 是 internal，测试/调用方构造快照变体需要跨模块可用）
     public init(center: (x: Double, y: Double), radius: Double, texIndex: Int, kind: RenderBodyKind,
                 atmosphere: Bool, clouds: Bool, ring: Bool, retrograde: Bool,
+                rotation: Double = 0,
                 color: (r: Double, g: Double, b: Double)) {
         self.center = center
         self.radius = radius
@@ -28,6 +32,7 @@ public struct RenderBody: Sendable {
         self.clouds = clouds
         self.ring = ring
         self.retrograde = retrograde
+        self.rotation = rotation
         self.color = color
     }
 }
@@ -112,7 +117,11 @@ public struct SceneMapper {
             bodies.append(RenderBody(center: (x * sc, y * sc), radius: spec.r * sc * depth,
                                      texIndex: spec.texIndex, kind: .planet(p),
                                      atmosphere: spec.atmosphere, clouds: spec.clouds,
-                                     ring: spec.ring, retrograde: false, color: (0, 0, 0)))
+                                     ring: spec.ring, retrograde: false,
+                                     // 真实自转（恒星日）：经度偏移 = 2π·d/P；逆行周期为负自带反向。
+                                     // 历元相位取 0（J2000 星面朝向任意近似，见 BodySpec.rotationPeriodDays 注释）
+                                     rotation: 2 * .pi * d / spec.rotationPeriodDays,
+                                     color: (0, 0, 0)))
             maxSpeed = max(maxSpeed, 2 * .pi / PlanetEphemeris.periodDays(p) * spec.a * sc)
 
             // 轨道线（i/node 取真实根数，折线 z 相位对齐节点，保证 body 落在折线上）

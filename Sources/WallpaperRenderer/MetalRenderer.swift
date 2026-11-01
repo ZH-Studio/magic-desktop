@@ -7,13 +7,13 @@ import ImageIO
 
 /// MSL `PlanetUniform` 的 Swift 镜像（布局由 MSLayout.verify() 断言，MSL 侧另有 static_assert 双向锁定）。
 /// 字段顺序即内存顺序：center 0..8, radius 8..12, texIndex 12..16, flags 16..20,
-/// pad0 20..24（显式补齐使 lightDir 8 字节对齐）, lightDir 24..32 → 恰 32 字节。
+/// rotation 20..24（原补齐位改存自转经度偏移，恰保持 lightDir 8 字节对齐）, lightDir 24..32 → 恰 32 字节。
 public struct MSPlanetUniform {
     var center: SIMD2<Float> = SIMD2<Float>()
     var radius: Float = 0
     var texIndex: Float = -1
     var flags: Float = 0          // bit0 大气 bit1 云 bit2 环
-    var pad0: Float = 0
+    var rotation: Float = 0       // 自转经度偏移（弧度；非自转天体 0）
     var lightDir: SIMD2<Float> = SIMD2<Float>()
 }
 
@@ -38,7 +38,7 @@ internal enum MSLayout {
         precondition(MemoryLayout<MSPlanetUniform>.offset(of: \.radius) == 8)
         precondition(MemoryLayout<MSPlanetUniform>.offset(of: \.texIndex) == 12)
         precondition(MemoryLayout<MSPlanetUniform>.offset(of: \.flags) == 16)
-        precondition(MemoryLayout<MSPlanetUniform>.offset(of: \.pad0) == 20)
+        precondition(MemoryLayout<MSPlanetUniform>.offset(of: \.rotation) == 20)
         precondition(MemoryLayout<MSPlanetUniform>.offset(of: \.lightDir) == 24)
     }
 }
@@ -344,7 +344,7 @@ public final class MetalRenderer {
                 if b.ring { flags += 4 }
                 w.append(MSPlanetUniform(center: center, radius: Float(b.radius),
                                          texIndex: Float(b.texIndex), flags: flags,
-                                         pad0: 0, lightDir: lightDir))
+                                         rotation: Float(b.rotation), lightDir: lightDir))
             } else {
                 w.append(MSPlanetUniform())   // 补零到定长 26
             }

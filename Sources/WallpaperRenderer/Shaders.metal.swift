@@ -22,13 +22,13 @@ vertex VertexOut wallpaper_vertex(uint vid [[vertex_id]]) {
 
 // ===== Uniform 布局（与 Swift 侧 MSLayout 常量严格镜像）=====
 // PlanetUniform 32 字节：center 0..8, radius 8..12, texIndex 12..16,
-// flags 16..20, _pad 20..24, lightDir 24..32
+// flags 16..20, rotation 20..24, lightDir 24..32
 struct PlanetUniform {
     float2 center;      // 逻辑坐标（y 向下）
     float radius;       // 逻辑像素
     float texIndex;     // 纹理数组层（-1 = 无贴图，灰球）
     float flags;        // bit0 大气 bit1 云 bit2 环（转 int 位测试）
-    float _pad;         // 显式补齐使 lightDir 8 字节对齐
+    float rotation;     // 自转经度偏移（弧度；非自转天体 0。原 _pad 补齐位，lightDir 8 字节对齐保持）
     float2 lightDir;    // 指向太阳（屏幕平面单位向量）
 };
 
@@ -224,7 +224,13 @@ fragment float4 planets_fragment(
             float ndl = max(dot(n, L), 0.0);
             // 等距柱状 UV：贴图 v=0（上行）= 北极，屏幕盘顶（n.y<0）须采样 v<0.5。
             // 探针校正（Task 11）：原公式 asin(-n.y)/π+0.5 上下颠倒（盘顶采到了南半球贴图）。
-            float lon = atan2(n.x, nz) / (2.0 * 3.14159265) + 0.5;
+            // 自转（恒星日）：rotation 是弧度经度偏移，折算贴图 u 单位须 /2π（一圈 = 1.0 u）。
+            // 先 fmod 回绕再修负值：rotation 不取模、随天数累积（一年后地球 ≈ 2300 rad），
+            // 采样器 sAddressMode=.repeat 虽可溢出采样，但大数直接进采样坐标有 float 精度损失。
+            // 云层采样与本体的 lon 相同 → 云随本体同转（地球）。环/大气/光照不随自转动。
+            float lon = fmod(atan2(n.x, nz) / (2.0 * 3.14159265) + 0.5
+                             + pl.rotation / (2.0 * 3.14159265), 1.0);
+            if (lon < 0.0) lon += 1.0;
             float lat = asin(clamp(n.y, -1.0, 1.0)) / 3.14159265 + 0.5;
             float3 albedo = float3(0.7);
             if (pl.texIndex >= 0.0) {
