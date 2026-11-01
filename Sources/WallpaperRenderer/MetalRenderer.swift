@@ -2,6 +2,8 @@ import Metal
 import SceneMapper
 import simd
 import Foundation
+import CoreGraphics
+import ImageIO
 
 /// MSL `PlanetUniform` 的 Swift 镜像（布局由 MSLayout.verify() 断言，MSL 侧另有 static_assert 双向锁定）。
 /// 字段顺序即内存顺序：center 0..8, radius 8..12, texIndex 12..16, flags 16..20,
@@ -418,6 +420,37 @@ public final class MetalRenderer {
                          from: MTLRegionMake2D(x, y, 1, 1), mipmapLevel: 0)
         }
         return (Double(px[0]) / 255, Double(px[1]) / 255, Double(px[2]) / 255)
+    }
+
+    /// 全帧 RGBA8 读回（golden 基线比对用）。managed 存储先 blit 同步（shared 免同步）。
+    public func readAllPixels(_ tex: MTLTexture) throws -> [UInt8] {
+        try synchronizeForReadback(tex)
+        let w = tex.width, h = tex.height
+        var data = [UInt8](repeating: 0, count: w * h * 4)
+        data.withUnsafeMutableBytes {
+            tex.getBytes($0.baseAddress!, bytesPerRow: w * 4,
+                         from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+        }
+        return data
+    }
+
+    /// 纹理写盘为 PNG（golden 基线生成）。
+    /// 行序天然对齐：Metal 渲染目标原点在左上（getBytes 行 0 = 画面顶行），
+    /// PNG 行序同为顶行在前——无需翻转（"PNG 在左下"是 CGContext/OpenGL 坐标系的误解，
+    /// 已由 CG 探针实验与 TextureLoader 链路双重验证）。
+    public func savePNG(_ tex: MTLTexture, to url: URL) throws {
+        let w = tex.width, h = tex.height
+        let pix = try readAllPixels(tex)
+        let cs = CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let prov = CGDataProvider(data: NSData(bytes: pix, length: pix.count)),
+              let img = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32,
+                                bytesPerRow: w * 4, space: cs,
+                                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                provider: prov, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
+              let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil)
+        else { throw RenderError.textureDecode }
+        CGImageDestinationAddImage(dest, img, nil)
+        guard CGImageDestinationFinalize(dest) else { throw RenderError.textureDecode }
     }
 
     // MARK: - Mipmap

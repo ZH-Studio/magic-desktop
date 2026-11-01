@@ -19,6 +19,7 @@ let package = Package(
         ),
         .testTarget(name: "EphemerisKitTests", dependencies: ["EphemerisKit"]),
         .testTarget(name: "SceneMapperTests", dependencies: ["SceneMapper"]),
-        .testTarget(name: "WallpaperRendererTests", dependencies: ["WallpaperRenderer"]),
+        .testTarget(name: "WallpaperRendererTests", dependencies: ["WallpaperRenderer"],
+                    resources: [.process("Fixtures")]),
     ]
 )
