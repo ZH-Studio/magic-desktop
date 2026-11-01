@@ -23,7 +23,6 @@ import WallpaperRenderer
 final class WallpaperWindowController: NSObject, NSWindowDelegate {
     let renderer: MetalRenderer
     var windows: [NSWindow] = []
-    var renderTrigger: (() -> Void)?
     /// 任一壁纸窗口被全屏 App 遮挡 → true（spec §5 暂停条件）
     var onOcclusionChange: ((Bool) -> Void)?
     private var occludedCount = 0
