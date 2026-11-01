@@ -46,20 +46,30 @@ final class WallpaperWindowController: NSObject, NSWindowDelegate {
 
     @objc func screensChanged() { rebuild() }
 
-    /// NSWindow.occlusionState 是 KVO 兼容的（Apple 文档确认）；
-    /// 每个「被全屏 App 完全遮挡」的窗口计 1，任一被遮挡即回调 true。
+    /// NSWindow.occlusionState 是 KVO 兼容的（Apple 文档确认）。
+    /// 计数为重算式（Task 12 审查修复）：增量 ±1 在 KVO 漏发、窗口中途关闭时会永久漂移，
+    /// 这里每次全量重算 `windows` 的非 visible 数——任何来源的漏计都会在下一次事件自愈。
     override func observeValue(forKeyPath keyPath: String?, of object: Any?,
                                change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {
-        guard keyPath == Self.occlusionKVO, let w = object as? NSWindow else { return }
-        let visible = w.occlusionState.contains(.visible)
-        let wasCount = occludedCount
-        if !visible { occludedCount += 1 } else { occludedCount = max(occludedCount - 1, 0) }
-        if occludedCount != wasCount {
-            onOcclusionChange?(occludedCount > 0)
+        guard keyPath == Self.occlusionKVO else { return }
+        recomputeOcclusion()
+    }
+
+    /// 任一壁纸窗口被全屏 App 完全遮挡 → true（spec §5 暂停条件）。
+    /// `occludedCount` 只作「上次已上报值」的变更检测 memo，不做独立清零——
+    /// 否则重建中途清零会吞掉 true→false 的转换不上报（memo 恒等于最近一次上报的派生值）。
+    private func recomputeOcclusion() {
+        let count = windows.filter { !$0.occlusionState.contains(.visible) }.count
+        if count != occludedCount {
+            occludedCount = count
+            onOcclusionChange?(count > 0)
         }
     }
 
-    /// 关旧窗（先移除 KVO，避免关窗触发的 occlusion 变化打乱计数）→ 每屏一窗重建。
+    /// 关旧窗（先移除 KVO，关窗不再触发计数路径）→ 每屏一窗重建 → 末尾全量重算一次。
+    /// KVO 只报「变化」不报初值：出生即被全屏 App 盖住的窗口不会发事件，
+    /// 故窗口全部创建后必须主动 recomputeOcclusion() 同步对齐（新窗口上屏前 occlusionState
+    /// 尚无 .visible，可能短暂上报 true，窗口可见后 KVO 自愈——宁可错报暂停不可漏报）。
     /// 屏幕 frame 是全局坐标；多显示器时 NSScreen.screens 全量覆盖。
     func rebuild() {
         for w in windows {
@@ -68,7 +78,6 @@ final class WallpaperWindowController: NSObject, NSWindowDelegate {
             w.close()
         }
         windows.removeAll()
-        occludedCount = 0
         for screen in NSScreen.screens {
             let window = NSWindow(
                 contentRect: screen.frame,
@@ -90,6 +99,7 @@ final class WallpaperWindowController: NSObject, NSWindowDelegate {
             window.orderFrontRegardless()
             windows.append(window)
         }
+        recomputeOcclusion()
     }
 }
 
