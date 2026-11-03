@@ -9,7 +9,7 @@
   python3 Scripts/convert_textures.py --dims 1536x768    # 路线 2（回退）：全 mip 级 6 对齐
   python3 Scripts/convert_textures.py --src textures-src # jpg 源头迁移后
 
-依赖：python3 + PIL/numpy（本机已有）；astcenc（brew install astc-encoder）
+依赖：python3 + PIL/numpy（本机已有）；astcenc（GitHub release 二进制，brew 无此 formula——见 plan 校准记录附记）
 门限：每级 astcenc 解码回环 PSNR 三级门限（按真机 LOD 可达性分级）——
      mip0-1 ≥ 34dB（内容底线）、mip2-5 ≥ 30dB（工作级防坍塌）、mip6-7 ≥ 24dB（深级防损坏 tripwire）；
      40dB 绝对门限经实测对 6×6(3.56bpp)+高频内容集不可达，质量验收由 GRS 探针/golden/实机目视承担（spec §4）
@@ -57,6 +57,8 @@ def main() -> None:
     tmp = Path("/tmp/solar-mip")
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)
+    if shutil.which("astcenc") is None:
+        sys.exit("未找到 astcenc（PATH 中无此二进制——先装 GitHub release 版，见 docstring）")
     for stale in dst.glob("*_mip*.astc"):
         stale.unlink()
 
