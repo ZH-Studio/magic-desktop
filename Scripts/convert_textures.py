@@ -50,7 +50,7 @@ def wrap_pad_resize(img: Image.Image, w: int, h: int, pad: int = 64) -> Image.Im
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dims", default="2048x1024")
-    ap.add_argument("--src", default="Sources/WallpaperRenderer/Resources/textures")
+    ap.add_argument("--src", default="textures-src")
     args = ap.parse_args()
     W, H = (int(x) for x in args.dims.split("x"))
     src, dst = Path(args.src), Path("Sources/WallpaperRenderer/Resources/textures")

@@ -15,14 +15,18 @@ enum TextureLoader {
     /// （Scripts/convert_textures.py：Lanczos+unsharp 逐级生成 → astcenc 编码 → 剥 16 字节头）。
     /// 层号约定：0 水星 1 金星 2 地球 3 地球云 4 火星 5 木星 6 土星 7 天王星 8 海王星 9 月球。
     /// mip 链预编码的意义：GPU box 滤波会把大红斑平均成对比度近零的色斑（spec §1），
-    /// 换 CPU 锐化链后细节对比在 LOD 3-6（壁纸实际采样级）保留。
+    /// 换 CPU 锐化链后细节对比在 LOD 4-7（木星盘 ~LOD 4-5、小天体如月球至 ~7）保留。
     static let planetLayers = ["2k_mercury", "2k_venus_atmosphere", "2k_earth_daymap",
                                "2k_earth_clouds", "2k_mars", "2k_jupiter", "2k_saturn",
                                "2k_uranus", "2k_neptune", "2k_moon"]
     static let planetTexW = 2048, planetTexH = 1024   // 路线 2（回退）改 1536/768：全 mip 级 6 对齐
     static let planetMipLevels = 8                    // 到 16×8 级；更粗 LOD 永不被采样，GPU clamp
+                                                       // 须与 Scripts/convert_textures.py 的 LEVELS 同步（改级数 = 重跑脚本 + 改此处）
 
     static func loadPlanetArray(device: MTLDevice, bundle: Bundle) throws -> MTLTexture {
+        guard device.supportsFamily(.apple1) else {
+            throw RenderError.unsupportedTarget("ASTC 6×6 需 Apple GPU（本机 GPU 不支持，rgba8 回退已随 v1.0.2 移除）")
+        }
         let desc = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .astc_6x6_ldr, width: planetTexW, height: planetTexH, mipmapped: true)
         desc.textureType = .type2DArray
