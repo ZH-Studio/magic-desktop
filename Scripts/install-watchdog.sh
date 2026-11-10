@@ -11,6 +11,11 @@
 # 不被复活——看门狗只管意外死亡。ThrottleInterval=10：连续崩溃（如显示器持续
 # 折腾）下限速至 10s 一次，不刷日志。
 #
+# ProcessType 必须 Interactive（2026-11-10 实测定案）：用 Background 会让 launchd
+# 把进程 QoS 压到后台档，Timer 唤醒被系统合并到 ~10Hz——smooth 档 24fps 直接掉到
+# 8fps（前台直跑同二进制 41.7ms 完美 24fps，launchd Background 拉起 125ms）。
+# 壁纸常驻前台显示，Interactive 语义本就正确。
+#
 # 用法：./Scripts/install-watchdog.sh <app-bundle-路径>   （缺省 dist/SolarWallpaper.app）
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -40,7 +45,7 @@ cat > "$PLIST" <<EOF
     </dict>
     <key>ThrottleInterval</key><integer>10</integer>
     <key>RunAtLoad</key><true/>
-    <key>ProcessType</key><string>Background</string>
+    <key>ProcessType</key><string>Interactive</string>
 </dict>
 </plist>
 EOF
