@@ -1,5 +1,6 @@
 import AppKit
-import MetalKit
+import Metal
+import QuartzCore
 import SceneMapper
 import WallpaperRenderer
 
@@ -35,7 +36,12 @@ final class WallpaperWindowController: NSObject, NSWindowDelegate {
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
 
-    @objc func screensChanged() { rebuild() }
+    /// 屏幕重配置的窗口手术必须挪出通知分发路径：同步 close+create 会踩坏
+    /// AppKit 显示配置更新（_NSCGSDisplayConfigurationUpdateAndInvokeObservers）
+    /// 正在处理的内部屏幕数组——「显示器数量变化」类事件（镜像合并/合盖移除内屏）
+    /// 4/4 次在回调内 NSArray 过度释放 SIGSEGV（2026-11-10 镜像测试复现）；
+    /// 分辨率切换（屏数不变）与息屏不触发，勿因「没见过崩溃」回退成同步。
+    @objc func screensChanged() { DispatchQueue.main.async { self.rebuild() } }
 
     /// 关旧窗 → 每屏一窗重建。屏幕 frame 是全局坐标；多显示器时 NSScreen.screens 全量覆盖。
     ///
@@ -75,41 +81,62 @@ final class WallpaperWindowController: NSObject, NSWindowDelegate {
 
 // MARK: - Metal 视图
 
-/// 每屏的壁纸 Metal 视图（手动驱动渲染，不走 MTKView 自动循环）。
-/// 三个已避坑点：
-/// 1. colorPixelFormat 必须显式 `.rgba8Unorm` —— MTKView 默认 `.bgra8Unorm`，而 `MetalRenderer.encode`
-///    的守卫要求目标纹理是 `.rgba8Unorm`（管线按此格式创建），不设会静默画不出（encode 抛错被丢弃）。
-/// 2. `preferredFramesPerSecond = 0` + `isPaused = true` + `enableSetNeedsDisplay = false`
-///    —— 三件套关掉自动渲染，帧由外部（Task 13 帧调度器）调用 `drawSnapshot(_:)` 驱动。
-/// 3. drawableSize 必须显式 = 逻辑尺寸 × backingScaleFactor —— MTKView 的 drawable 不自动跟随
-///    屏幕缩放（borderless 壁纸窗无 contentsScale 协商），不设会以 1x 渲染再放大，糊。
-final class WallpaperMetalView: MTKView {
+/// 每屏的壁纸 Metal 视图：NSView + makeBackingLayer 提供 CAMetalLayer（layer-backed 托管）。
+///
+/// 弃 MTKView 的原因（macOS 26A434，2026-11-10 二分定位）：「显示器数量变化」类事件
+/// （镜像合并/合盖移除内屏）下 AppKit 搬移窗口的内部 NSArray 过度释放 SIGSEGV。二分证据
+/// （镜像测试）：零窗口、纯 NSView（无 layer）变体存活；MTKView、layer-hosting（自设
+/// layer）、layer-backed（makeBackingLayer）、裸 CALayer 变体必崩——**任何带 layer 的
+/// 桌面层级窗口都触发**，是 AppKit/WindowServer 侧 bug，观察者 async 化无法绕过（搬移
+/// 先于任何观察者代码）。残留崩溃由看门狗 LaunchAgent 自动拉起兜底（见 Scripts/）；
+/// 去层化（离屏纹理+drawRect）为候选根治方案，backlog。
+/// MTKView 换 NSView 是净删减：其自动渲染三件套本就全关（帧由外部调度器驱动
+/// drawSnapshot），实际承担呈现的只有 CAMetalLayer。
+///
+/// 避坑点（原 MTKView 版语义等价迁移）：
+/// 1. pixelFormat 必须显式 `.rgba8Unorm` —— CAMetalLayer 默认 `.bgra8Unorm`，而
+///    `MetalRenderer.encode` 的守卫要求目标纹理是 `.rgba8Unorm`（管线按此格式创建），
+///    不设会静默画不出（encode 抛错被丢弃）。
+/// 2. drawableSize = 逻辑尺寸 × backingScaleFactor —— borderless 壁纸窗无 contentsScale
+///    协商，不设会以 1x 渲染再放大，糊；窗口尺寸变化经 setFrameSize 同步。
+/// 3. 坑（实测定案，原 MTKView 版坑 4）：不能复用同一 drawable —— 必须每帧经
+///    CAMetalLayer.nextDrawable() 取池子里的新 drawable（上一帧 present 退役后归还池，
+///    3 个缓冲轮转），重复 present 已上屏的 drawable 不触发重新合成，屏幕冻结。
+final class WallpaperMetalView: NSView {
     var renderer: MetalRenderer?
+    private let metalLayer = CAMetalLayer()
 
     init(frame: CGRect, screen: NSScreen, device: MTLDevice) {
-        super.init(frame: frame, device: device)
-        colorPixelFormat = .rgba8Unorm      // 坑 1
-        sampleCount = 1                     // drawable 纹理 1x（v1 全部渲染 1x 无 MSAA）；encode 守卫非 1x 显式报错，防配置漂移
-        preferredFramesPerSecond = 0        // 坑 2
-        isPaused = true
-        enableSetNeedsDisplay = false
+        super.init(frame: frame)
+        metalLayer.device = device
+        metalLayer.pixelFormat = .rgba8Unorm       // 坑 1
         let scale = screen.backingScaleFactor
-        drawableSize = CGSize(width: frame.width * scale, height: frame.height * scale)   // 坑 3
+        metalLayer.contentsScale = scale
+        metalLayer.drawableSize = CGSize(width: frame.width * scale, height: frame.height * scale)   // 坑 2
+        wantsLayer = true
     }
+
+    override func makeBackingLayer() -> CALayer { metalLayer }
     required init(coder: NSCoder) { fatalError("init(coder:) 未支持") }
+
+    /// 窗口尺寸变化（分辨率切换/新屏）时保持 drawable 物理像素精确。
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        metalLayer.frame = CGRect(origin: .zero, size: newSize)
+        let scale = metalLayer.contentsScale
+        metalLayer.drawableSize = CGSize(width: newSize.width * scale, height: newSize.height * scale)
+    }
 
     /// 渲染一帧并呈现：encode（不提交）→ present(drawable) → commit。
     /// 呈现走 drawable 像素尺寸（res uniform 按目标纹理宽高打包，物理像素精确 1:1）。
     /// 返回是否真的出了一帧（drawable / renderer / encode 任一失败 → false，调用方可重试）。
     ///
-    /// 坑 4（实测定案）：`currentDrawable` 在 isPaused=true 的手动驱动模式下**反复返回同一个
-    /// drawable**——重复编码进同一纹理会让窗口内容更新（窗口级截图可见），但重复 present 已
-    /// 上屏的 drawable 不触发重新合成，屏幕冻结。必须每帧经 CAMetalLayer.nextDrawable()
-    /// 取池子里的**新** drawable（上一帧 present 退役后归还池，3 个缓冲轮转）。
+    /// 坑（实测定案）：不能复用同一 drawable——必须每帧经 CAMetalLayer.nextDrawable()
+    /// 取池子里的新 drawable（上一帧 present 退役后归还池，3 个缓冲轮转），重复 present
+    /// 已上屏的 drawable 不触发重新合成，屏幕冻结。
     @discardableResult
     func drawSnapshot(_ snapshot: SceneSnapshot) -> Bool {
         guard let renderer,
-              let metalLayer = layer as? CAMetalLayer,
               let drawable = metalLayer.nextDrawable(),
               let cmd = try? renderer.encode(snapshot: snapshot, to: drawable.texture) else { return false }
         cmd.present(drawable)

@@ -290,14 +290,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 回调先到则自行兜底 rebuild），此处把 .hidden 的「零屏」语义同步给调度器：
     /// 零屏 → 暂停并撤 timer（否则 smooth 档对着 0 个窗口 24fps 空转）；有屏 →
     /// 解除 .hidden、新窗口立即出首帧（否则 saver 档下新屏要黑屏等最长 60s 的下一 tick）。
+    /// 整体 async 延迟：与 wc.screensChanged 同理，窗口手术不得在显示配置通知的
+    /// 分发路径内同步执行（NSArray 过度释放 SIGSEGV，见 WallpaperWindowController）；
+    /// wc 先注册先入队，本块执行时 rebuild 已完成，顺序语义与同步版一致。
     @objc func screensParametersChanged() {
-        if windowController?.windows.isEmpty == true { windowController?.rebuild() }   // 观察者顺序不保证，兜底
-        if windowController?.windows.isEmpty == true {
-            enterPause(.hidden)
-        } else {
-            scheduler.resume(reason: .hidden)
-            renderOnce()
-            scheduleNextRender()
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if self.windowController?.windows.isEmpty == true { self.windowController?.rebuild() }   // 观察者顺序不保证，兜底
+            if self.windowController?.windows.isEmpty == true {
+                self.enterPause(.hidden)
+            } else {
+                self.scheduler.resume(reason: .hidden)
+                self.renderOnce()
+                self.scheduleNextRender()
+            }
         }
     }
 

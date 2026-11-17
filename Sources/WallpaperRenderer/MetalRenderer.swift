@@ -167,9 +167,9 @@ public final class MetalRenderer {
 
         let bundle = Bundle.module
         let planetArray = try TextureLoader.loadPlanetArray(device: device, bundle: bundle)
-        try generateMipmaps(planetArray, on: queue)
+        // mip 链已随 ASTC 预编码（TextureLoader 注释），无需 blit 生成
         let ringTexture = try TextureLoader.loadRing(device: device, bundle: bundle)
-        try generateMipmaps(ringTexture, on: queue)
+        try generateMipmaps(ringTexture, on: queue)   // 环仍 blit 生成
         return (backgroundPipeline, planetsPipeline, orbitPipeline, beltPipeline, smp, planetArray, ringTexture)
     }
 

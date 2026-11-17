@@ -1,6 +1,7 @@
 import Metal
 import CoreGraphics
 import ImageIO
+import Foundation
 
 extension MTLDevice {
     /// 统一内存（Apple Silicon）：.shared 且 CPU/GPU 天然一致，免 blit synchronize；
@@ -10,26 +11,46 @@ extension MTLDevice {
 }
 
 enum TextureLoader {
-    /// 把 10 张等距柱状贴图装进一张 texture2d_array（每层 2048×1024）。
-    /// 层号约定：0 水星 1 金星 2 地球 3 地球云 4 火星 5 木星 6 土星 7 天王星 8 海王星 9 月球
+    /// 行星数组：10 层 2K 等距柱状贴图，ASTC 6×6 压缩、mip 链离线预编码
+    /// （Scripts/convert_textures.py：Lanczos+unsharp 逐级生成 → astcenc 编码 → 剥 16 字节头）。
+    /// 层号约定：0 水星 1 金星 2 地球 3 地球云 4 火星 5 木星 6 土星 7 天王星 8 海王星 9 月球。
+    /// mip 链预编码的意义：GPU box 滤波会把大红斑平均成对比度近零的色斑（spec §1），
+    /// 换 CPU 锐化链后细节对比在 LOD 4-7（木星盘 ~LOD 4-5、小天体如月球至 ~7）保留。
+    static let planetLayers = ["2k_mercury", "2k_venus_atmosphere", "2k_earth_daymap",
+                               "2k_earth_clouds", "2k_mars", "2k_jupiter", "2k_saturn",
+                               "2k_uranus", "2k_neptune", "2k_moon"]
+    static let planetTexW = 2048, planetTexH = 1024   // 路线 2（回退）改 1536/768：全 mip 级 6 对齐
+    static let planetMipLevels = 8                    // 到 16×8 级；更粗 LOD 永不被采样，GPU clamp
+                                                       // 须与 Scripts/convert_textures.py 的 LEVELS 同步（改级数 = 重跑脚本 + 改此处）
+
     static func loadPlanetArray(device: MTLDevice, bundle: Bundle) throws -> MTLTexture {
-        let names = ["2k_mercury", "2k_venus_atmosphere", "2k_earth_daymap",
-                     "2k_earth_clouds", "2k_mars", "2k_jupiter", "2k_saturn",
-                     "2k_uranus", "2k_neptune", "2k_moon"]
-        var cgImages: [CGImage] = []
-        for n in names {
-            let url = try bundle.url(forResource: n, withExtension: "jpg").unwrap("缺贴图 \(n)")
-            cgImages.append(try loadImage(url))
+        guard device.supportsFamily(.apple1) else {
+            throw RenderError.unsupportedTarget("ASTC 6×6 需 Apple GPU（本机 GPU 不支持，rgba8 回退已随 v1.0.2 移除）")
         }
         let desc = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .rgba8Unorm, width: 2048, height: 1024, mipmapped: true)
+            pixelFormat: .astc_6x6_ldr, width: planetTexW, height: planetTexH, mipmapped: true)
         desc.textureType = .type2DArray
-        desc.arrayLength = cgImages.count
-        desc.usage = [.shaderRead, .shaderWrite]   // blit generateMipmaps 需要
+        desc.arrayLength = planetLayers.count
+        desc.mipmapLevelCount = planetMipLevels
+        desc.usage = .shaderRead               // mip 预编码，无需 blit 生成
         desc.storageMode = device.recommendedTextureStorage
         guard let tex = device.makeTexture(descriptor: desc) else { throw RenderError.metalSetup }
-        for (i, img) in cgImages.enumerated() {
-            try blit(img, to: tex, layer: i)
+        for (layer, name) in planetLayers.enumerated() {
+            for level in 0..<planetMipLevels {
+                let w = max(planetTexW >> level, 1), h = max(planetTexH >> level, 1)
+                let bw = (w + 5) / 6, bh = (h + 5) / 6        // 块数（ceil）；每块 16 字节
+                guard let url = bundle.url(forResource: "\(name)_mip\(level)", withExtension: "astc") else {
+                    throw RenderError.missing("缺贴图 \(name)_mip\(level).astc")
+                }
+                let data = try Data(contentsOf: url)
+                precondition(data.count == bw * bh * 16,
+                             "\(name) mip\(level) 字节数 \(data.count) ≠ \(bw * bh * 16)（脚本/加载器布局漂移）")
+                data.withUnsafeBytes { raw in
+                    tex.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: level, slice: layer,
+                                withBytes: raw.baseAddress!, bytesPerRow: bw * 16,
+                                bytesPerImage: bw * bh * 16)
+                }
+            }
         }
         return tex
     }
@@ -44,18 +65,6 @@ enum TextureLoader {
         let src = try CGImageSourceCreateWithURL(url as CFURL, nil).unwrap("CGImageSource")
         guard let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { throw RenderError.textureDecode }
         return img
-    }
-
-    static func blit(_ img: CGImage, to tex: MTLTexture, layer: Int) throws {
-        // 统一缩放到 2048×1024 后上传（源图本身即 2K 尺寸，等价 1:1 拷贝）
-        let w = 2048, h = 1024
-        guard let ctx = makeContext(width: w, height: h) else { throw RenderError.textureDecode }
-        ctx.interpolationQuality = .high
-        ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
-        guard let data = ctx.data else { throw RenderError.textureDecode }
-        tex.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, slice: layer,
-                    withBytes: data, bytesPerRow: w * 4, bytesPerImage: w * h * 4)
-        // mipmap 不在此生成：renderer init 里用 blit encoder 统一生成一次
     }
 
     static func toTexture(_ img: CGImage, device: MTLDevice) throws -> MTLTexture {
