@@ -272,9 +272,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Task { @MainActor in
             do {
                 if on {
+                    // 智能联动：空闲触发为「永不」（0）时顺带设 5 分钟——否则设置成功
+                    // 但屏保永不自动启动，用户会以为按钮没生效；用户已有的自定义值不动
+                    if ps.getIdleTime() == 0 {
+                        try? ps.setIdleTime(seconds: 300)
+                    }
                     try await ps.setScreensaverEverywhere(module: "SolarSaver")
                 } else {
-                    // 清除 = 屏保槽设回系统默认
+                    // 清除 = 屏保槽设回系统默认（触发配置不动，归用户管）
                     try await ps.clearWallpaperExtension(slot: .screensaver)
                 }
             } catch {
