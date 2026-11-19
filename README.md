@@ -1,10 +1,10 @@
 # Solar Wallpaper（太阳系动态壁纸）
 
-macOS 实时太阳系壁纸：真实天文历算（JPL/Standish 行星根数 + Meeus 月球）+ Metal 单着色器渲染，天体按**真实速度**运行（地球一年公转一圈），初始位置按当天日期计算。
+macOS 实时太阳系壁纸 + 屏保：真实天文历算（JPL/Standish 行星根数 + Meeus 月球）+ Metal 渲染，天体按**真实速度**运行（地球一年公转一圈），初始位置按当天日期计算。壁纸与屏保共享同一渲染核心——内容升级两边同步生效。
 
 ## 环境要求
 
-- macOS 13+
+- macOS 14+（屏保功能；壁纸部分支持 macOS 13+）
 - Swift 6.0+ 工具链（含 swift-testing）：若系统工具链不含 swift-testing，需安装用户级 Swift 6 工具链后用 `TOOLCHAINS=swift` 前缀
 
 ## 构建 / 测试
@@ -28,9 +28,17 @@ TOOLCHAINS=swift swift test   # 47 个测试（历算物理真值 + 渲染 golde
 
 菜单栏控制：暂停 · 性能档（省电=按需帧，默认最长 60s 一帧 / 流畅=24fps 观赏）· 时间流速 · 登录时启动 · 退出。无 Dock 图标。
 
+## 屏保
+
+菜单栏「**设置为屏保**」一键把太阳系设为系统屏保（含智能联动：空闲触发为「永不」时顺带设为 5 分钟；「取消设置为屏保」还原系统默认）。屏保默认流畅档 24fps，时间流速与壁纸共享（菜单栏改流速，屏保同步）；实测 CPU 平均 0.7%。
+
+手动构建安装屏保：`./Scripts/make-saver.sh`（构建 `.saver` bundle 并装入 `~/Library/Screen Savers/`，需 ad-hoc 签名——未签名 bundle 会被系统屏保面板静默过滤）。
+
+屏保的设置/取消依赖 [PaperSaverKit](Sources/PaperSaverKit/)（[AerialScreensaver/PaperSaver](https://github.com/AerialScreensaver/PaperSaver)，MIT，源码内置）——macOS 14+ 上系统屏保选择的编程通道。
+
 ## 功耗
 
-空闲 CPU≈0 / GPU≈0（省电档约 1 帧/分钟）；显示器睡眠自动暂停、Space 切换自动刷新帧。流畅档持续渲染约 1–3% CPU（含被全屏 App 盖住期间——遮挡暂停已移除）。
+壁纸：空闲 CPU≈0 / GPU≈0（省电档约 1 帧/分钟）；显示器睡眠自动暂停、Space 切换自动刷新帧。流畅档持续渲染约 1–3% CPU。屏保：IOSurface 零拷贝渲染，实测平均 0.7% / 峰值 3.1%。
 
 ## 手工验收清单
 
