@@ -1,4 +1,5 @@
 import AppKit
+import PaperSaverKit
 import ServiceManagement
 import SceneMapper
 import WallpaperRenderer
@@ -51,6 +52,39 @@ enum TimeScale: Double {
     }
 }
 
+// MARK: - 共享配置域（壁纸 App 与屏保两进程共用）
+
+/// 壁纸 App 与 SolarSaver 屏保是两个进程，配置分两条通道：
+/// - sharedDefaults（paused/mode/timeScale）：普通 suite 域（壁纸侧读写）
+/// - 屏保模块域（timeScale）：屏保跑在沙盒 appex 里，UserDefaults(suiteName:) 解析到
+///   容器路径读不到全局值——必须走 ScreenSaverDefaults（系统为屏保开的豁免通道，
+///   落盘 ~/Library/Preferences/ByHost/SolarSaver.<UUID>.plist）。Swift 26 SDK 无直导名，
+///   经 ObjC 运行时调 defaultsForModuleWithName:。壁纸写流速时双写此域（setTimeScale）。
+let sharedDefaults: UserDefaults = {
+    // suite 在 launchd（看门狗）环境下可能初始化失败返回 nil——强解包启动即崩
+    // （实测 23:29 崩溃报告：Unexpectedly found nil in sharedDefaults init）。
+    // 回退 standard：壁纸功能如旧；屏保配置走 bundle 文件不受影响。
+    let d = UserDefaults(suiteName: "com.zoyanhui.solarwallpaper") ?? .standard
+    for key in ["paused", "mode", "timeScale"] where d.object(forKey: key) == nil {
+        if let v = UserDefaults.standard.object(forKey: key) { d.set(v, forKey: key) }
+    }
+    writeSaverConfig(timeScale: d.string(forKey: "timeScale") ?? "real")
+    return d
+}()
+
+/// 屏保配置通道（appex 实测三连败后定案）：屏保跑在沙盒 appex 里读不到任何
+/// 全局 defaults 域（suite 解析到容器、ScreenSaverDefaults 读不到 ByHost 值）——
+/// 唯一实证可读的是 **.saver bundle 内文件**（贴图即证据）。壁纸写 config.json
+/// 进已安装的 SolarSaver.saver/Contents/Resources/，屏保读之；make-saver.sh
+/// 重装时保留该文件。
+func writeSaverConfig(timeScale: String) {
+    let url = FileManager.default
+        .homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Screen Savers/SolarSaver.saver/Contents/Resources/config.json")
+    guard let data = try? JSONSerialization.data(withJSONObject: ["timeScale": timeScale]) else { return }
+    try? data.write(to: url)
+}
+
 // MARK: - AppDelegate：状态栏 + 窗口 + 调度 + 系统事件
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -63,6 +97,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
     /// 登录项菜单项：开菜单时回读真实状态（用户可能从系统设置里移除登录项，UI 需自愈）
     private var loginMenuItem: NSMenuItem?
+    /// 屏保开关项引用：menuNeedsUpdate 时刷新动态标题（设置/取消设置为屏保）
+    private var saverMenuItem: NSMenuItem?
     /// 性能档两项引用：程序化切档（时间流速自动升流畅）时同步勾选态
     private var saverItem: NSMenuItem?
     private var smoothItem: NSMenuItem?
@@ -95,12 +131,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // 菜单持久值同步（NSMenu 的勾选态在 makeMenu 时已回显；此处同步调度器——
         // 持久值加载不触发任何回调）。先同步再打日志：否则启动日志恒报 saver
         // （持久 smooth 档被晚到的 setMode 覆盖前就输出了）。
-        if UserDefaults.standard.bool(forKey: "paused") { scheduler.pause(reason: .manual) }
-        if UserDefaults.standard.object(forKey: "mode") as? String == "smooth" { scheduler.setMode(.smooth) }
+        if sharedDefaults.bool(forKey: "paused") { scheduler.pause(reason: .manual) }
+        if sharedDefaults.object(forKey: "mode") as? String == "smooth" { scheduler.setMode(.smooth) }
         // 时间流速启动恢复：只持久化倍率不持久化模拟时钟 → 锚点在此校准为「现在」，
         // 模拟时钟每次启动从真实时刻起跑（上次快进到的日期不跨启动保留）。
         // 此处在首帧（下方 renderOnce）之前 → 首帧即按恢复的倍率出图。
-        timeScale = TimeScale.from(UserDefaults.standard.string(forKey: "timeScale") ?? "real")
+        timeScale = TimeScale.from(sharedDefaults.string(forKey: "timeScale") ?? "real")
         simAnchor = Date()
         realAnchor = Date()
         #if DEBUG
@@ -154,7 +190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let pauseItem = NSMenuItem(title: "暂停", action: #selector(togglePaused(_:)), keyEquivalent: "p")
         pauseItem.target = self
-        pauseItem.state = UserDefaults.standard.bool(forKey: "paused") ? .on : .off
+        pauseItem.state = sharedDefaults.bool(forKey: "paused") ? .on : .off
         m.addItem(pauseItem)
 
         let modeMenu = NSMenu()
@@ -165,7 +201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let smooth = NSMenuItem(title: "流畅（24fps 观赏）", action: #selector(pickMode(_:)), keyEquivalent: "")
         smooth.target = self
         smooth.tag = 1
-        let cur = UserDefaults.standard.string(forKey: "mode") ?? "saver"
+        let cur = sharedDefaults.string(forKey: "mode") ?? "saver"
         saver.state = (cur == "saver") ? .on : .off
         smooth.state = (cur == "smooth") ? .on : .off
         modeMenu.addItem(saver)
@@ -180,7 +216,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // 初始勾选回显持久值（启动恢复只改 self.timeScale 不走回调，同 mode 的处理方式）。
         let scaleMenu = NSMenu()
         scaleMenu.title = "时间流速"
-        let savedScale = TimeScale.from(UserDefaults.standard.string(forKey: "timeScale") ?? "real")
+        let savedScale = TimeScale.from(sharedDefaults.string(forKey: "timeScale") ?? "real")
         for s in [TimeScale.real, .hour, .day, .week] {
             let it = NSMenuItem(title: s.label, action: #selector(pickTimeScale(_:)), keyEquivalent: "")
             it.target = self
@@ -200,6 +236,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         m.addItem(loginItem)
         loginMenuItem = loginItem
 
+        let saverItem = NSMenuItem(
+            title: Self.isSaverActive() ? "取消设置为屏保" : "设置为屏保",
+            action: #selector(toggleScreenSaver(_:)), keyEquivalent: "")
+        saverItem.target = self
+        m.addItem(saverItem)
+        saverMenuItem = saverItem
+
         m.addItem(.separator())
 
         let quit = NSMenuItem(title: "退出", action: #selector(quitApp(_:)), keyEquivalent: "q")
@@ -208,17 +251,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return m
     }
 
-    /// 开菜单时刷新登录项勾选态（等价旧 SwiftUI 版 .task 每次开面板重读：
-    /// 用户可能从系统设置移除登录项，makeMenu 时的一次性快照会过期）。
+    /// 开菜单时刷新登录项勾选态与屏保项标题（用户可能从系统设置改过，
+    /// makeMenu 时的一次性快照会过期）。
     func menuNeedsUpdate(_ menu: NSMenu) {
         loginMenuItem?.state = (SMAppService.mainApp.status == .enabled) ? .on : .off
+        saverMenuItem?.title = AppDelegate.isSaverActive() ? "取消设置为屏保" : "设置为屏保"
+    }
+
+    // MARK: - 屏保开关（26 定案：走 PaperSaverKit 改壁纸统一存储 + 重启 WallpaperAgent；
+    // ByHost moduleDict 写入对引擎无效——26 引擎读 ~/Library/Application Support/
+    // com.apple.wallpaper/Store/Index.plist，且 WallpaperAgent 仅启动时读取）
+
+    private static func isSaverActive() -> Bool {
+        PaperSaver().getActiveScreensavers().contains("SolarSaver")
+    }
+
+    @objc private func toggleScreenSaver(_ sender: NSMenuItem) {
+        let on = !Self.isSaverActive()
+        let ps = PaperSaver()
+        Task { @MainActor in
+            do {
+                if on {
+                    // 智能联动：空闲触发为「永不」（0）时顺带设 5 分钟——否则设置成功
+                    // 但屏保永不自动启动，用户会以为按钮没生效；用户已有的自定义值不动
+                    if ps.getIdleTime() == 0 {
+                        try? ps.setIdleTime(seconds: 300)
+                    }
+                    try await ps.setScreensaverEverywhere(module: "SolarSaver")
+                } else {
+                    // 清除 = 屏保槽设回系统默认（触发配置不动，归用户管）
+                    try await ps.clearWallpaperExtension(slot: .screensaver)
+                }
+            } catch {
+                print("屏保设置失败: \(error)")
+            }
+            sender.title = Self.isSaverActive() ? "取消设置为屏保" : "设置为屏保"
+        }
     }
 
     // MARK: - 菜单动作
 
     @objc private func togglePaused(_ sender: NSMenuItem) {
-        let p = !UserDefaults.standard.bool(forKey: "paused")
-        UserDefaults.standard.set(p, forKey: "paused")
+        let p = !sharedDefaults.bool(forKey: "paused")
+        sharedDefaults.set(p, forKey: "paused")
         sender.state = p ? .on : .off
         setPaused(p)
     }
@@ -315,7 +390,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 切性能档：持久化 + 同步子菜单勾选 + 重臂。持久化收敛到此（pickMode 原地写
     /// UserDefaults 已移入）：时间流速的「自动升流畅」复用同一入口，跨启动行为一致。
     func setMode(_ m: String) {
-        UserDefaults.standard.set(m, forKey: "mode")
+        sharedDefaults.set(m, forKey: "mode")
         scheduler.setMode(m == "smooth" ? .smooth : .saver)
         syncModeChecks()
         scheduleNextRender()
@@ -346,7 +421,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         simAnchor = cur
         realAnchor = Date()
         timeScale = s
-        UserDefaults.standard.set(s.raw, forKey: "timeScale")
+        sharedDefaults.set(s.raw, forKey: "timeScale")
+        writeSaverConfig(timeScale: s.raw)   // bundle 内 config.json（appex 沙盒唯一实证可读通道）
         if s != .real && scheduler.mode == .saver { setMode("smooth") }  // 自动流畅（持久化 mode + 同步勾选）
         scheduleNextRender()
     }
