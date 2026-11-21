@@ -286,15 +286,23 @@ fragment float4 gg_ocean_fragment(OceanVOut in [[stage_in]],
     float wakeShear = exp(-pow((sdfFrag.w - 0.68) / 0.18, 2.0)) * smoothstep(-0.5, 1.5, sdfFrag.x) * (1.0 - smoothstep(4.0, 12.0, sdfFrag.x));
     float wakeEddyFoam = wakeShear * organicWeb * 0.72;
 
-    float shipX = -1450.0 + fract(t * 5.8 / 2400.0 + 0.44) * 2400.0;
-    float trailDX = shipX - 75.0 - in.worldPos.x; // 货轮船尾后方距离
+    // 货轮船首破浪白沫（Bow Wave）+ 船尾螺旋桨 V 形 Kelvin 航迹波（与 shipX 轨迹严格同步！）
+    float shipX = -1500.0 + fract(t * 5.4 / 2500.0 + 0.46) * 2500.0;
+    float trailDX = shipX - 94.0 - in.worldPos.x;
+    float bowDX   = shipX + 94.0 - in.worldPos.x;
     float kelvinWake = 0.0;
-    if (trailDX > 0.0 && trailDX < 480.0 && abs(in.worldPos.z - 560.0) < 160.0) {
-        float wakeHalfZ = 6.0 + trailDX * 0.24; // ~19.5° Kelvin V 字形扩散角
-        float zOff = abs(in.worldPos.z - 560.0);
+    if (bowDX > -6.0 && bowDX < 48.0 && abs(in.worldPos.z - 580.0) < 28.0) {
+        // 船首劈开海水激起的两翼雪白首波！
+        float bowArmZ = 2.0 + max(bowDX, 0.0) * 0.34;
+        float bowWave = exp(-pow((abs(in.worldPos.z - 580.0) - bowArmZ) / 3.2, 2.0)) * (1.0 - clamp(bowDX / 48.0, 0.0, 1.0));
+        kelvinWake = max(kelvinWake, bowWave * 0.92);
+    }
+    if (trailDX > 0.0 && trailDX < 520.0 && abs(in.worldPos.z - 580.0) < 170.0) {
+        float wakeHalfZ = 6.5 + trailDX * 0.23;
+        float zOff = abs(in.worldPos.z - 580.0);
         float vArm = exp(-pow((zOff - wakeHalfZ) / 5.5, 2.0));
-        float centerProp = exp(-pow(zOff / 6.5, 2.0));
-        kelvinWake = (vArm * 0.65 + centerProp * 0.75) * (1.0 - trailDX / 480.0) * (0.5 + 0.5 * turbFine);
+        float centerProp = exp(-pow(zOff / 6.2, 2.0));
+        kelvinWake = max(kelvinWake, (vArm * 0.60 + centerProp * 0.78) * (1.0 - trailDX / 520.0) * (0.5 + 0.5 * turbFine));
     }
 
     float totalFoam = clamp(max(max(max(splashCrown * 1.15, breakerFoam * 1.12), swashLace * 0.92), max(wakeEddyFoam, kelvinWake * 0.78)), 0.0, 0.96);

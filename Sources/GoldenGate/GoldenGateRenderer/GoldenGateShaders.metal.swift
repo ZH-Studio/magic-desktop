@@ -456,10 +456,44 @@ fragment float4 gg_opaque_fragment(GGVOut in [[stage_in]],
 struct SolidActorVOut {
     float4 pos [[position]];
     float3 worldPos;
+    float3 localPos;
     float3 normal;
     float  kind;
     float  colorID;
+    float  tierID;
 };
+
+// 计算第 birdID 只海鸥在时刻 t 的三维空间轨迹（分近景低空掠浪 0..1、中景巡航 2..6、远景山前逆光群 7..16 三层独立生态！）
+float3 gg_birdWorldCenter(float birdID, float t, float tideY) {
+    float h1 = fract(sin(birdID * 91.7 + 3.1) * 43758.5453);
+    float h2 = fract(sin(birdID * 47.3 + 8.9) * 28461.7123);
+
+    if (birdID < 2.5) {
+        // 近景层（3 只独立低空掠浪海鸥，距相机 26m~55m，贴着近景礁石与碎浪上空优雅弧线滑翔，立体白腹灰背黑翼尖清晰可辨！）
+        float cyc = fract(t / (36.0 + birdID * 7.5) + birdID * 0.34 + 0.12);
+        float x = mix(-88.0, -148.0, cyc) + sin(cyc * 6.28318 + birdID * 2.1) * 9.5;
+        float z = mix(-732.0, -682.0, cyc) + cos(cyc * 6.28318 + birdID * 1.4) * 8.0;
+        float y = tideY + 5.0 + birdID * 1.35 + sin(t * 0.62 + birdID * 2.7) * 0.85;
+        return float3(x, y, z);
+    } else if (birdID < 7.5) {
+        // 中景层（距相机 125m~230m，海湾上空舒缓大半径盘旋）
+        float idx = birdID - 2.0;
+        float cyc = fract(t / (68.0 + h1 * 22.0) + h2);
+        float baseZ = -635.0 + idx * 28.0;
+        float x = mix(-68.0, -295.0, cyc) + sin(t * 0.24 + idx * 1.7) * 18.0;
+        float z = baseZ + cos(t * 0.21 + idx * 2.1) * 16.0;
+        float y = tideY + 11.5 + idx * 2.6 + sin(t * 0.42 + h1 * 6.28) * 1.8;
+        return float3(x, y, z);
+    } else {
+        // 远景层（距相机 340m~620m，Marin 暗山前与海峡远空逆光飘移的小海鸥群！）
+        float idx = birdID - 7.0;
+        float cyc = fract(t / (115.0 + h1 * 35.0) + h2);
+        float x = mix(-140.0, -620.0, cyc) + sin(t * 0.15 + idx) * 24.0;
+        float z = -390.0 + idx * 26.0 + cos(t * 0.13 + idx * 1.4) * 20.0;
+        float y = tideY + 22.0 + h1 * 24.0 + sin(t * 0.30 + idx) * 2.4;
+        return float3(x, y, z);
+    }
+}
 
 vertex SolidActorVOut gg_solid_actor_vertex(GGActorVertexIn in [[stage_in]], constant GGFrameUniforms &u [[buffer(0)]]) {
     SolidActorVOut o;
@@ -467,52 +501,106 @@ vertex SolidActorVOut gg_solid_actor_vertex(GGActorVertexIn in [[stage_in]], con
     float tideY = u.timeNightGolden.w;
     float kind  = in.localPosAndKind.w;
     o.kind = kind;
+    o.tierID = 0.0;
 
-    if (kind > 2.5) {
-        // kind == 3.0: 金门海峡主航道慢速远航集装箱货轮（沿 z=560 从西 -1450m 向东 +950m 驶入旧金山湾）
-        float shipX = -1450.0 + fract(t * 5.8 / 2400.0 + 0.44) * 2400.0;
-        float pitchRock = sin(t * 0.65) * 0.008;
-        float heave = sin(t * 0.82) * 0.25;
+    if (abs(kind - 3.0) < 0.2) {
+        // kind == 3.0: 196m 工业级流线远洋集装箱巨轮（沿 z=580 从西 -1500m 稳健驶入海湾 +1000m）
+        float shipX = -1500.0 + fract(t * 5.4 / 2500.0 + 0.46) * 2500.0;
+        float pitchRock = sin(t * 0.42) * 0.0045;
+        float rollRock  = cos(t * 0.35) * 0.008;
+        float heave     = sin(t * 0.55) * 0.18;
         float3 lp = in.localPosAndKind.xyz;
-        float3 wp = float3(shipX + lp.x, tideY + heave + lp.y + lp.x * pitchRock, 560.0 + lp.z);
+        float3 tilted = float3(
+            lp.x,
+            lp.y + lp.x * pitchRock - lp.z * rollRock,
+            lp.z + lp.y * rollRock
+        );
+        float3 wp = float3(shipX + tilted.x, tideY + heave + tilted.y, 580.0 + tilted.z);
         o.worldPos = wp;
+        o.localPos = lp;
         o.normal = normalize(in.params.xyz);
         o.colorID = in.params.w;
         o.pos = u.viewProj * float4(wp, 1.0);
-    } else {
-        // kind == 2.0: 贴海迎风滑翔海鸟编队（两段式铰接拍翅 + 间歇展翅滑翔！）
-        float seed = in.localPosAndKind.y;
-        float uSpan = in.params.w; // -1 .. +1 翼展坐标
-        float absU = abs(uSpan);
+    } else if (kind > 4.5) {
+        // kind == 5.0: 旧金山湾迎风倾斜白帆游艇（错开航道与相位，一艘在主跨桥下 880m，一艘在湾区外侧 340m，绝不与货轮重叠！）
+        float yID = floor(in.params.w);
+        float part = fract(in.params.w);
+        float laneZ = (yID < 0.5) ? 340.0 : 880.0;
+        float dirSign = (yID < 0.5) ? -1.0 : 1.0;
+        float prog = fract(t * (2.4 / 1600.0) + (yID < 0.5 ? 0.18 : 0.68));
+        float yachtX = (dirSign < 0.0) ? mix(180.0, -780.0, prog) : mix(-650.0, 260.0, prog);
 
-        // 扇翅步态：约 40% 时间优雅展翅滑翔，60% 时间轻快拍动双翼
-        float gaitCycle = fract(t * 0.14 + seed * 3.7);
-        float flapAmp = smoothstep(0.0, 0.18, gaitCycle) * (1.0 - smoothstep(0.55, 0.72, gaitCycle));
-        float flapPhase = t * 5.6 + seed * 25.0;
-        float innerLift = sin(flapPhase) * 0.26 * flapAmp + 0.08 * (1.0 - flapAmp);
-        float outerBend = sin(flapPhase - 0.85) * 0.42 * flapAmp - 0.06;
-        float wingY = (absU < 0.45)
-            ? (absU * innerLift)
-            : (0.45 * innerLift + (absU - 0.45) * outerBend);
-
-        // 编队飞行路径：贴近近中景礁石海面上空向西北迎着霞光优雅滑翔掠过（周期 68s）
-        float flightT = fract(t / 68.0 + 0.18);
-        float3 flockOrigin = float3(
-            mix(-72.0, -245.0, flightT) + sin(t * 0.28) * 5.0,
-            9.2 + sin(t * 0.35 + seed * 6.0) * 1.6,
-            mix(-695.0, -520.0, flightT)
-        );
-        // 飞行朝向 (-0.75, 0, +0.66)
-        float2 fwdXZ = normalize(float2(-0.75, 0.66));
-        float2 rgtXZ = float2(fwdXZ.y, -fwdXZ.x);
-        float lx = in.localPosAndKind.x;
-        float lz = in.localPosAndKind.z;
-        float2 rotXZ = rgtXZ * lx + fwdXZ * lz;
-
-        float3 wp = flockOrigin + in.params.xyz + float3(rotXZ.x, wingY + sin(flapPhase + 3.14) * 0.05 * flapAmp, rotXZ.y);
+        float3 lp = in.localPosAndKind.xyz;
+        lp.x *= dirSign;
+        float bob = sin(t * 1.15 + yID * 3.1) * 0.16;
+        float3 wp = float3(yachtX + lp.x, tideY + bob + lp.y, laneZ + lp.z * dirSign);
         o.worldPos = wp;
-        o.normal = normalize(float3(-uSpan * outerBend * 0.6, 1.0, 0.1));
-        o.colorID = absU;
+        o.localPos = lp;
+        o.normal = normalize(float3(in.params.x * dirSign, in.params.y, in.params.z * dirSign));
+        o.colorID = part;
+        o.pos = u.viewProj * float4(wp, 1.0);
+    } else {
+        // kind == 2.0: 远、中、近三层解剖级真 3D 海鸥（轨迹切线自动对齐 + 转弯侧倾 Banking + 非对称双关节扇翅！）
+        float birdID = in.params.x;
+        float uSpan  = in.params.y; // 躯干为 0，双翼为 -1..+1
+        float sideY  = in.params.z;
+        float zone   = in.params.w;
+        float absU   = abs(uSpan);
+        float seed   = fract(sin(birdID * 73.1 + 1.9) * 43758.5453);
+
+        // 差分求真实飞行速度切线与水平转弯加速度 -> 自动计算自然机身侧倾角（Banking Roll）！
+        float3 c0 = gg_birdWorldCenter(birdID, t, tideY);
+        float3 c1 = gg_birdWorldCenter(birdID, t + 0.15, tideY);
+        float3 c2 = gg_birdWorldCenter(birdID, t + 0.30, tideY);
+        float3 v1 = normalize(c1 - c0 + float3(1e-4, 0, 1e-4));
+        float3 v2 = normalize(c2 - c1 + float3(1e-4, 0, 1e-4));
+        float turnRate = clamp(cross(v1, v2).y * 18.0, -0.48, 0.48);
+
+        // 非对称真实鸟类振翅运动学：近景掠浪鸥滑翔占比更高（65% 展翅滑翔），远中景间歇轻快扇动
+        float glidePref = (birdID < 1.5) ? 0.42 : 0.62;
+        float gaitCycle = fract(t * (0.11 + seed * 0.05) + seed * 5.1);
+        float flapAmp   = smoothstep(0.0, 0.14, gaitCycle) * (1.0 - smoothstep(glidePref - 0.14, glidePref, gaitCycle));
+
+        // 下压快而有力、上抬腕部微折（滞后相位 -0.95 rad 形成真实海鸥 M 形柔韧翼波！）
+        float flapFreq = 4.6 + seed * 1.1;
+        float ph = t * flapFreq + birdID * 4.3;
+        float stroke = sin(ph) + 0.22 * sin(2.0 * ph - 0.6);
+
+        float3 lp = in.localPosAndKind.xyz;
+        float wingSlope = 0.0;
+        if (absU > 0.01) {
+            // 滑翔基准上反角（Gull Dihedral：内翼微上扬 +0.11m，腕部外翼优雅微垂 -0.05m，正宗海鸥 M 形剪影！）
+            float glideInner = 0.11 * min(absU / 0.40, 1.0);
+            float glideOuter = -0.06 * max((absU - 0.40) / 0.60, 0.0);
+            float flapInner  = stroke * 0.19 * flapAmp * min(absU / 0.40, 1.0);
+            float flapOuter  = sin(ph - 0.95) * 0.32 * flapAmp * max((absU - 0.40) / 0.60, 0.0);
+            float dy = glideInner + glideOuter + flapInner + flapOuter;
+            lp.y += dy;
+            // 拍翅时翼尖圆弧收拢微缩 X 宽度，保持翼展弧长守恒！
+            lp.x *= (1.0 - 0.12 * dy * dy * 4.0);
+            wingSlope = (flapInner + flapOuter) * (uSpan >= 0.0 ? 1.0 : -1.0);
+        } else {
+            // 躯干随下扑产生微弱反冲起伏
+            lp.y -= stroke * 0.025 * flapAmp;
+        }
+
+        // 施加机身转弯侧倾旋转（Roll around local Z）并变换到世界飞行切线坐标系
+        float cr = cos(turnRate), sr = sin(turnRate);
+        float3 rolled = float3(lp.x * cr - lp.y * sr, lp.x * sr + lp.y * cr, lp.z);
+
+        float3 fwd = v1;
+        float3 rgt = normalize(cross(float3(0.0, 1.0, 0.0), fwd));
+        float3 upB = cross(fwd, rgt);
+
+        float3 wp = c0 + rgt * rolled.x + upB * rolled.y + fwd * rolled.z;
+        float3 localN = normalize(float3(-wingSlope * 0.8, sideY, 0.08));
+        float3 worldN = normalize(rgt * (localN.x * cr - localN.y * sr) + upB * (localN.x * sr + localN.y * cr) + fwd * localN.z);
+
+        o.worldPos = wp;
+        o.localPos = lp;
+        o.normal = worldN;
+        o.colorID = zone;
+        o.tierID = (birdID < 2.5) ? 0.0 : ((birdID < 7.5) ? 1.0 : 2.0);
         o.pos = u.viewProj * float4(wp, 1.0);
     }
     return o;
@@ -520,37 +608,174 @@ vertex SolidActorVOut gg_solid_actor_vertex(GGActorVertexIn in [[stage_in]], con
 
 fragment float4 gg_solid_actor_fragment(SolidActorVOut in [[stage_in]], constant GGFrameUniforms &u [[buffer(0)]]) {
     float3 sunDir = normalize(u.sunDirAndEl.xyz);
-    float3 v = normalize(u.camPos.xyz - in.worldPos);
-    float dist = length(u.camPos.xyz - in.worldPos);
-    float3 n = normalize(in.normal);
+    float3 toCam = u.camPos.xyz - in.worldPos;
+    float  dist  = sqrt(max(dot(toCam, toCam), 1e-4));
+    float3 v     = toCam / dist;
+    float3 n     = normalize(in.normal);
+    float  sunAlign = max(dot(-v, sunDir), 0.0);
 
-    if (in.kind > 2.5) {
-        // 货轮材质着色与夜间航行灯
-        if (in.colorID > 3.5) {
-            float nightOn = smoothstep(0.05, 0.50, u.timeNightGolden.y + u.timeNightGolden.z * 0.25);
-            return float4(mix(float3(0.4), float3(3.2, 2.3, 1.2), nightOn), 1.0);
+    if (abs(in.kind - 3.0) < 0.2) {
+        // ==================== 远洋集装箱巨轮精细材质系统 ====================
+        float3 lp = in.localPos;
+        float cid = in.colorID;
+
+        if (cid > 5.5) {
+            // 航海桅灯与夜航灯
+            float nightOn = smoothstep(0.02, 0.45, u.timeNightGolden.y + u.timeNightGolden.z * 0.25);
+            return float4(mix(float3(0.45), float3(3.6, 2.5, 1.25), nightOn), 1.0);
         }
-        float3 alb;
-        if (in.colorID < 0.5)      { alb = (in.worldPos.y - u.timeNightGolden.w < 2.2) ? float3(0.28, 0.08, 0.06) : float3(0.08, 0.11, 0.15); }
-        else if (in.colorID < 1.5) { alb = float3(0.36, 0.14, 0.09); }
-        else if (in.colorID < 2.5) { alb = float3(0.12, 0.20, 0.28); }
-        else                       { alb = float3(0.72, 0.70, 0.66); }
+
+        float3 alb = float3(0.2);
+        float  ao  = 1.0;
+        float  specPow = 36.0;
+        float  specAmt = 0.14;
+        float3 emissive = float3(0.0);
+
+        if (cid < 0.5) {
+            // 0: 曲面放样钢船壳 —— 水下暗红防污漆 + 白色吃水载重线 + 深海蓝灰干舷钢板 + 焊缝肋骨凹凸 + 船首白锚标！
+            float hWater = in.worldPos.y - u.timeNightGolden.w;
+            float3 antiFoulingRed = float3(0.32, 0.075, 0.055);
+            float3 bootTopWhite   = float3(0.76, 0.75, 0.72);
+            float3 hullNavySteel  = float3(0.065, 0.095, 0.135);
+
+            float redMask   = 1.0 - smoothstep(1.95, 2.25, hWater);
+            float whiteLine = smoothstep(2.05, 2.22, hWater) * (1.0 - smoothstep(2.45, 2.62, hWater));
+            alb = mix(hullNavySteel, antiFoulingRed, redMask);
+            alb = mix(alb, bootTopWhite, whiteLine * 0.88);
+
+            // 钢壳板水平焊缝与海水锈水垂痕
+            float plateSeam = 0.92 + 0.12 * sin(lp.y * 5.2);
+            float streak    = 0.88 + 0.20 * gg_noise(float2(lp.x * 0.65, lp.y * 0.18));
+            alb *= plateSeam * streak;
+
+            // 船首锚链孔暗穴与白色球鼻首吃水标
+            if (lp.x > 79.0 && lp.x < 84.5 && lp.y > 6.8 && lp.y < 9.2) {
+                float hawse = exp(-pow((lp.x - 81.8) / 1.1, 2.0) - pow((lp.y - 8.0) / 0.7, 2.0));
+                ao *= (1.0 - 0.75 * hawse);
+            }
+            specAmt = 0.24;
+        } else if (cid < 1.5) {
+            // 1: 主甲板防滑钢面、绑扎桥钢架与烟囱黑烟罩
+            alb = (lp.y > 30.5) ? float3(0.05, 0.05, 0.055) : float3(0.18, 0.19, 0.20);
+            ao  = 0.82;
+        } else if (cid < 2.5) {
+            // 2: 几百个独立 40 英尺标准集装箱（12.2m × 2.59m × 2.44m）多色船运涂装 + 竖向波纹钢肋法线 + 箱缝深 AO！
+            float3 cellIdx = floor(float3((lp.x + 120.0) / 12.2, (lp.y - 8.8) / 2.59, (lp.z + 24.0) / 2.44));
+            float3 cellF   = fract(float3((lp.x + 120.0) / 12.2, (lp.y - 8.8) / 2.59, (lp.z + 24.0) / 2.44));
+
+            float hBox = fract(sin(dot(cellIdx, float3(12.9898, 78.233, 37.719))) * 43758.5453);
+            if (hBox < 0.22)      { alb = float3(0.16, 0.38, 0.52); } // 马士基天蓝
+            else if (hBox < 0.42) { alb = float3(0.42, 0.13, 0.08); } // 铁锈砖红柜
+            else if (hBox < 0.58) { alb = float3(0.08, 0.26, 0.18); } // 长荣深翠绿
+            else if (hBox < 0.74) { alb = float3(0.09, 0.16, 0.32); } // 中远深海蓝
+            else if (hBox < 0.88) { alb = float3(0.54, 0.36, 0.12); } // 风化赭黄柜
+            else                  { alb = float3(0.58, 0.57, 0.55); } // 冷灰白冷藏柜
+
+            // 集装箱工业风化压沉色调（逆光海面上呈现真实厚重的远洋钢铁质感，不过饱和！）
+            alb *= (0.64 + 0.28 * fract(hBox * 19.7));
+
+            // 竖向波纹钢板凹凸（Corrugated Ribs：每 0.32m 一道棱线调制法线 X 分量！）
+            float corrug = sin(lp.x * 20.0);
+            if (abs(n.y) < 0.5) {
+                n = normalize(n + float3(corrug * 0.26, 0.0, 0.0));
+            }
+            // 独立箱体四周边框凹槽暗缝（使远看也能清晰分辨一层层一列列集装箱！）
+            float seamY = smoothstep(0.0, 0.09, cellF.y) * (1.0 - smoothstep(0.91, 1.0, cellF.y));
+            float seamX = smoothstep(0.0, 0.04, cellF.x) * (1.0 - smoothstep(0.96, 1.0, cellF.x));
+            float seamZ = smoothstep(0.0, 0.08, cellF.z) * (1.0 - smoothstep(0.92, 1.0, cellF.z));
+            ao = 0.38 + 0.62 * seamY * seamX * seamZ;
+        } else if (cid < 3.5) {
+            // 3: 5 层白色舰桥上层建筑 —— 暖白船漆 + 每层深蓝反光驾驶室横向舷窗带 + 外挑甲板下檐阴影！
+            alb = float3(0.78, 0.76, 0.72);
+            float floorFrac = fract((lp.y - 9.2) / 4.8);
+            // 每层上部 0.52..0.76 为深墨蓝舷窗玻璃带（驾驶台层 25.4..28.6 为全宽全景落地驾驶窗！）
+            bool isBridgeDeck = (lp.y > 26.2 && lp.y < 28.1);
+            bool isCabinWin   = (floorFrac > 0.52 && floorFrac < 0.74) && (fract(lp.x * 0.55 + lp.z * 0.55) > 0.22);
+            if ((isBridgeDeck || isCabinWin) && abs(n.y) < 0.4) {
+                alb = float3(0.05, 0.08, 0.13);
+                specAmt = 0.65;
+                specPow = 120.0;
+                // 黄昏与夜晚点亮温暖的船舱灯与海图室微光
+                float cabinGlow = smoothstep(0.15, 0.65, u.timeNightGolden.y + u.timeNightGolden.z * 0.22);
+                emissive = float3(1.6, 1.1, 0.55) * cabinGlow * (isBridgeDeck ? 0.45 : 0.85);
+            }
+            // 层间挑檐下阴影线
+            ao = 0.62 + 0.38 * smoothstep(0.0, 0.16, floorFrac);
+        } else if (cid < 4.5) {
+            // 4: 斜削流线烟囱（国际航运朱红橙企业色带）
+            alb = float3(0.68, 0.20, 0.08);
+        } else {
+            // 5: 雷达桅杆钢架
+            alb = float3(0.65, 0.64, 0.62);
+        }
 
         float ndl = max(dot(n, sunDir), 0.0);
-        float3 col = alb * (u.sunColor.xyz * ndl * (1.0 - u.timeNightGolden.y * 0.9) + u.ambientSky.xyz * 0.95);
-        float fogT = 1.0 - exp(-max(dist - 120.0, 0.0) * 0.00032);
-        float sunAlign = max(dot(-v, sunDir), 0.0);
-        float3 airHaze = mix(u.hazeCool.xyz * 0.85, u.hazeWarm.xyz * 0.78, pow(sunAlign, 4.0));
-        col = mix(col, airHaze, clamp(fogT * 0.65, 0.0, 0.75));
+        float3 hVec = normalize(sunDir + v);
+        float spec = pow(max(dot(n, hVec), 1e-4), specPow) * specAmt;
+        float3 col = alb * (u.sunColor.xyz * ndl * (1.0 - u.timeNightGolden.y * 0.88) + u.ambientSky.xyz * 1.05) * ao
+                   + u.sunColor.xyz * spec * ndl + emissive;
+
+        // 真实海面大气霞雾融合（船在 1.3km 外，必须裹上一层柔和的金橙/暮蓝海雾才能完全融入远海不突兀！）
+        float fogT = 1.0 - exp(-max(dist - 140.0, 0.0) * 0.00038);
+        float3 airHaze = mix(u.hazeCool.xyz * 0.82, u.hazeWarm.xyz * 0.80, pow(sunAlign, 3.6));
+        col = mix(col, airHaze, clamp(fogT * 0.72, 0.0, 0.82));
         return float4(clamp(col, 0.0, 12.0), 1.0);
+
+    } else if (in.kind > 4.5) {
+        // ==================== 旧金山湾迎风白帆游艇（帆面夕阳半透明逆光透射！）====================
+        bool isSail = (in.colorID > 0.25);
+        float3 alb  = isSail ? float3(0.86, 0.83, 0.78) : float3(0.75, 0.74, 0.72);
+        float ndl   = abs(dot(n, sunDir)); // 帆布双面受光与透射
+        float sailTrans = isSail ? (pow(sunAlign, 2.2) * 0.55) : 0.0;
+        float3 col = alb * (u.sunColor.xyz * (ndl * 0.75 + sailTrans) * (1.0 - u.timeNightGolden.y * 0.88) + u.ambientSky.xyz * 1.0);
+        float fogT = 1.0 - exp(-max(dist - 120.0, 0.0) * 0.00036);
+        float3 airHaze = mix(u.hazeCool.xyz * 0.82, u.hazeWarm.xyz * 0.80, pow(sunAlign, 3.6));
+        col = mix(col, airHaze, clamp(fogT * 0.68, 0.0, 0.80));
+        return float4(clamp(col, 0.0, 12.0), 1.0);
+
     } else {
-        // 海鸟逆光剪影与翼尖暖金透射光泽
-        float3 featherAlb = mix(float3(0.14, 0.13, 0.13), float3(0.06, 0.06, 0.07), smoothstep(0.55, 0.95, in.colorID));
+        // ==================== 解剖级真 3D 远、中、近三层海鸥真实羽毛光学 ====================
+        // zone: 0.0=雪白头颈胸腹, 0.25=橙黄鸟喙, 0.55=银灰蓝背翼(Western Gull 标志性石板灰蓝背羽！), 1.0=炭黑翼尖飞羽
+        float zone = in.colorID;
+        float3 featherAlb;
+        if (zone < 0.18) {
+            featherAlb = float3(0.84, 0.83, 0.80); // 洁白胸腹与头尾
+        } else if (zone < 0.35) {
+            featherAlb = float3(0.78, 0.52, 0.14); // 橙黄色海鸥喙
+        } else if (zone < 0.75) {
+            featherAlb = float3(0.32, 0.36, 0.41); // 加州西鸥银石板灰背翼
+        } else {
+            featherAlb = float3(0.055, 0.055, 0.065); // 黑色初级飞羽翼尖
+        }
+
+        // 近景海鸥展现细腻立体明暗：上方天光 + 太阳直射 + 下方金色海面漫反射照亮洁白鸟腹（Under-wing Sea Bounce）！
         float ndl = max(dot(n, sunDir), 0.0);
-        float rim = pow(max(1.0 - abs(dot(n, v)), 1e-4), 2.5) * max(dot(-v, sunDir), 0.0);
-        float3 col = featherAlb * (u.sunColor.xyz * ndl * 0.8 + u.ambientSky.xyz * 0.9) + u.sunColor.xyz * (0.28 * rim);
-        float fogT = 1.0 - exp(-max(dist - 80.0, 0.0) * 0.0003);
-        col = mix(col, u.hazeWarm.xyz * 0.5, clamp(fogT * 0.4, 0.0, 0.5));
+        float skyLight = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+        float seaBounce = clamp(-n.y * 0.6 + 0.4, 0.0, 1.0) * (0.35 + 0.65 * u.timeNightGolden.z);
+        // 羽毛边缘逆光半透明银金镶边（Subsurface Feather Translucency）
+        float featherTrans = pow(max(1.0 - abs(dot(n, v)), 1e-4), 1.8) * (0.35 + 0.85 * sunAlign);
+
+        float3 direct = featherAlb * (
+            u.sunColor.xyz * ndl * 0.85 * (1.0 - u.timeNightGolden.y * 0.9)
+            + u.ambientSky.xyz * (0.75 + 0.85 * skyLight)
+            + u.hazeWarm.xyz * (0.28 * seaBounce)
+        );
+        float3 rimGlow = u.sunColor.xyz * (0.32 * featherTrans) * (1.0 - zone * 0.55);
+        float3 col = direct + rimGlow;
+
+        // 远近飞鸟的关键光学差异：
+        // - 近景鸟 (tierID=0, dist 40~75m)：清晰锐利，白腹、灰背、黑翼尖分明；
+        // - 中景鸟 (tierID=1, dist 130~220m)：柔和融入海面空气感；
+        // - 远景山前鸟 (tierID=2, dist 350~620m)：在 Marin 暗山前受夕阳散射照亮，呈现原片中晶莹灵动的暖白反光微影！
+        if (in.tierID > 1.5) {
+            float3 farBacklit = mix(float3(0.65, 0.64, 0.66), float3(1.15, 0.92, 0.72), clamp(sunAlign * 1.2 + u.timeNightGolden.z * 0.4, 0.0, 1.0));
+            col = mix(col, farBacklit * (1.0 - u.timeNightGolden.y * 0.8), 0.62);
+        } else {
+            float fogT = 1.0 - exp(-max(dist - 65.0, 0.0) * 0.00045);
+            float3 airHaze = mix(u.hazeCool.xyz * 0.85, u.hazeWarm.xyz * 0.78, pow(sunAlign, 3.5));
+            col = mix(col, airHaze, clamp(fogT * 0.58, 0.0, 0.68));
+        }
+
         return float4(clamp(col, 0.0, 10.0), 1.0);
     }
 }

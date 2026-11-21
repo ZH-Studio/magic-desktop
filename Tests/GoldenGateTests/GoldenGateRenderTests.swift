@@ -64,7 +64,7 @@ struct GoldenGateRenderTests {
         let w = 960, h = 540
         let snap = GoldenGateSceneBuilder.makeSnapshot(
             simDate: GoldenGateSceneBuilder.canonicalSunsetDate,
-            realElapsed: 14.5,
+            realElapsed: 16.0,
             aspect: Float(w) / Float(h),
             enableDolly: false
         )
