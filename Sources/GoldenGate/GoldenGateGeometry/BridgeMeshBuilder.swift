@@ -68,30 +68,34 @@ public enum BridgeMeshBuilder {
             }
         }
 
-        // 门式横梁（双肢间）：真实金门塔面 4 道横撑（桥面上 3 道 + 塔顶下 1 道）
-        let struts: [Float] = [85, 125, 165, 205]
+        // 门式横梁（双肢间）：真实金门塔面水上 4 道宽厚门式横梁（y = 98, 138, 178, 217 紧贴塔冠，形成经典四格门框！）
+        let struts: [Float] = [98, 138, 178, 217.5]
         for (i, sy) in struts.enumerated() {
-            let halfH: Float = i == 3 ? 2.4 : 3.2
-            let zHalf: Float = 5.6 - Float(i) * 0.55
+            let halfH: Float = (i == 3) ? 4.8 : 4.2
+            let zHalf: Float = 5.4 - Float(i) * 0.45
             m.addTaperedBox(
                 centerBottom: SIMD3<Float>(0, sy - halfH, towerZ),
-                bottomHalfExtent: SIMD2<Float>(13.5, zHalf + 0.6),
+                bottomHalfExtent: SIMD2<Float>(13.2, zHalf + 0.4),
                 topY: sy + halfH,
                 topHalfExtent: SIMD2<Float>(12.8, zHalf),
                 material: .steelOrange,
                 uvScale: 0.05,
-                bottomAO: 0.7, topAO: 0.95
+                bottomAO: 0.76, topAO: 0.98
             )
         }
 
-        // 桥面下巨型斜交叉钢支撑（X-Bracing，两层）
-        let braceY0: Float = 12
-        let braceY1: Float = deckTopY - deckTrussDepth - 1.5
-        for legX in [-13.5, 13.5] as [Float] {
-            m.addBeam(from: SIMD3<Float>(legX, braceY0, towerZ - 7.4), to: SIMD3<Float>(legX, braceY1, towerZ + 7.0),
-                      width: 2.4, depth: 1.6, material: .steelOrange, ao: 0.6)
-            m.addBeam(from: SIMD3<Float>(legX, braceY0, towerZ + 7.4), to: SIMD3<Float>(legX, braceY1, towerZ - 7.0),
-                      width: 2.4, depth: 1.6, material: .steelOrange, ao: 0.6)
+        // 桥面下巨型双层斜交叉钢支撑（连接东西双肢 x=-13.5 ↔ +13.5，金门大桥标志性的塔下双 X 结构！）
+        let midBraceY: Float = 34.5
+        let topBraceY: Float = deckTopY - deckTrussDepth - 0.8
+        for (yA, yB) in [(Float(9.5), midBraceY), (midBraceY, topBraceY)] {
+            // 横隔梁
+            m.addBeam(from: SIMD3<Float>(-13.5, yB, towerZ), to: SIMD3<Float>(13.5, yB, towerZ),
+                      width: 1.8, depth: 2.0, material: .steelOrange, ao: 0.82)
+            // 双斜交叉 X 撑
+            m.addBeam(from: SIMD3<Float>(-13.2, yA, towerZ), to: SIMD3<Float>(13.2, yB, towerZ),
+                      width: 2.1, depth: 2.2, material: .steelOrange, ao: 0.85)
+            m.addBeam(from: SIMD3<Float>(13.2, yA, towerZ), to: SIMD3<Float>(-13.2, yB, towerZ),
+                      width: 2.1, depth: 2.2, material: .steelOrange, ao: 0.85)
         }
 
         // 塔顶航标灯（红色小盒）
@@ -188,30 +192,39 @@ public enum BridgeMeshBuilder {
 
     // MARK: - 悬链主缆 + 吊索
 
-    /// 主缆高度（世界 y）随 z 的抛物悬链（三跨），东西双管。
+    /// 主缆高度（世界 y）随 z 的真实物理悬链曲线（三跨下凹抛物线，塔顶处呈陡峭负斜率，绝无上凸驼峰！）
     public static func cableY(atZ z: Float) -> Float {
         if z >= 0 && z <= northTowerZ {
-            // 主跨：塔顶 227 → 跨中 77（10m 桥面上方）→ 塔顶 227
+            // 主跨（0..1280m）：塔顶 227m → 跨中 72m → 北塔顶 227m
             let u = z / northTowerZ
-            return 227.0 - 150.0 * 4.0 * u * (1.0 - u)
+            return 227.0 - 155.0 * 4.0 * u * (1.0 - u)
         }
         if z < 0 {
-            // 南边跨：塔顶 227 → 过 S1 顶(90 @ -343) → 过 S2 顶(84 @ -462) → 锚碇 30 @ -580
-            let t = min(-z / 580.0, 1.0)
-            return 227.0 + (30.0 - 227.0) * (t * t * (3.0 - 2.0 * t))   // smoothstep 形下降
+            // 南边跨（0..-343m 挂吊索至 Pylon S1 鞍座 79m，再向南直插南锚碇）：
+            // 采用真实单边跨下凹二次悬链：z=0 时 y=227 且 dy/dz > 0（向南陡降），z=-343 时切至 y=79m
+            if z >= -343.0 {
+                let u = (-z) / 343.0    // 0 at South Tower -> 1 at Pylon S1
+                let oneMinusU = 1.0 - u
+                return 79.0 + (227.0 - 79.0) * pow(oneMinusU, 1.75)
+            } else {
+                // Pylon S1 (-343m, y=79) 斜拉背索直入南锚碇混凝土体 (-510m, y=38)
+                let t = min((-z - 343.0) / 167.0, 1.0)
+                return 79.0 - 41.0 * t
+            }
         }
-        // 北边跨：塔顶 227 → 北锚碇 45 @ 1980
-        let t = min((z - northTowerZ) / (northDeckEndZ - northTowerZ), 1.0)
-        return 227.0 + (45.0 - 227.0) * (t * t * (3.0 - 2.0 * t))
+        // 北边跨（1280..1980m）：北塔顶 227m 下凹悬链至北锚碇 76m
+        let u = min((z - northTowerZ) / (northDeckEndZ - northTowerZ), 1.0)
+        let oneMinusU = 1.0 - u
+        return 76.0 + (227.0 - 76.0) * pow(oneMinusU, 1.75)
     }
 
     private static func buildCablesAndSuspenders(_ m: inout MeshAccumulator) {
-        let cableXs: [Float] = [-11.6, 11.6]   // 双缆位于双肢内侧
-        let seg: Float = 10.0
+        let cableXs: [Float] = [-12.2, 12.2]
+        let seg: Float = 12.0
 
-        // 三段主缆管
+        // 三段主缆管（南背索在 z=-490 锚入混凝土体）
         let spans: [(z0: Float, z1: Float)] = [
-            (-580, 0), (0, northTowerZ), (northTowerZ, northDeckEndZ)
+            (-490, 0), (0, northTowerZ), (northTowerZ, northDeckEndZ)
         ]
         for (z0, z1) in spans {
             var z = z0
@@ -222,35 +235,30 @@ public enum BridgeMeshBuilder {
                     m.addTube(
                         from: SIMD3<Float>(cx, cableY(atZ: za), za),
                         to: SIMD3<Float>(cx, cableY(atZ: zb), zb),
-                        radius: 0.46, sides: 6, material: .cableSteel, ao: 1.0
+                        radius: 0.52, sides: 6, material: .cableSteel, ao: 1.0
                     )
                 }
                 z = zb
             }
         }
 
-        // 吊索（每 15.24m 一组双股；南拱区 [-565,-375] 无吊索）
-        var z: Float = -565 + 15.24
-        while z < northDeckEndZ {
-            if z >= -375.0 || z > 0 {
+        // 吊索：仅存在于南边跨 [-335, -8]、主跨 [8, 1272]、北边跨 [1288, 1960]（Fort Point 钢拱段无主缆吊索！）
+        let suspenderRanges: [(Float, Float)] = [(-332.0, -10.0), (10.0, northTowerZ - 10.0), (northTowerZ + 12.0, northDeckEndZ - 20.0)]
+        for (s0, s1) in suspenderRanges {
+            var z = s0
+            while z <= s1 {
                 let cy = cableY(atZ: z)
-                let dy = cy - (deckTopY + 1.5)
-                if dy > 1.0 {
-                    for (cx, dx) in [(-11.6, -10.5), (11.6, 10.5)] as [(Float, Float)] {
+                if cy > deckTopY + 2.0 {
+                    for cx in cableXs {
                         m.addTube(
                             from: SIMD3<Float>(cx, cy, z),
-                            to: SIMD3<Float>(dx, deckTopY + 1.4, z),
-                            radius: 0.08, sides: 4, material: .cableSteel, ao: 0.95
-                        )
-                        m.addTube(
-                            from: SIMD3<Float>(cx, cy, z),
-                            to: SIMD3<Float>(dx + 2.4, deckTopY + 1.4, z),
-                            radius: 0.08, sides: 4, material: .cableSteel, ao: 0.9
+                            to: SIMD3<Float>(cx, deckTopY + 0.6, z),
+                            radius: 0.11, sides: 4, material: .cableSteel, ao: 0.95
                         )
                     }
                 }
+                z += 15.24
             }
-            z += 15.24
         }
     }
 }

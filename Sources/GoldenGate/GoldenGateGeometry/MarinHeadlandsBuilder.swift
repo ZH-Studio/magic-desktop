@@ -67,42 +67,39 @@ public enum MarinHeadlandsBuilder {
     /// 鞍口 (u≈0.375, yf≈0.46)；中右山岭 (u≈0.49, yf≈0.41) → (-950, 235, 3200)；
     /// 北塔脚下岬角沉入海面。
     public static func terrainHeight(x: Float, z: Float) -> Float {
-        // 三条平行山脊的宏观轮廓（沿 z 向延伸、随 x 变化）
-        var h: Float = 0
-
-        // 主脊 1（西侧 Hawk Hill 圆润双峰）
-        let ridge1 = ridgeProfile(x, center: -2350.0, width: 1500.0, height: 255.0)
-        // 主脊 2（中右崎岖山岭）
-        let ridge2 = ridgeProfile(x, center: -950.0, width: 1100.0, height: 240.0)
-        // 主脊 3（东侧向海岸下降）
-        let ridge3 = ridgeProfile(x, center: 150.0, width: 900.0, height: 150.0)
-
-        // 山脊高度沿 z 的变化（北端向海下降 + 波动）
-        let zFade = 1.0 - smoothstep(4200.0, 5100.0, z)          // 北端入海
-        let southFade = smoothstep(2100.0, 2450.0, z)            // 南端海崖起步
-        let zMod = zFade * southFade * (0.82 + 0.18 * sin(z * 0.0016))
-
-        h = max(ridge1, ridge2) * zMod
-        h = max(h, ridge3 * zMod * 0.9)
-
-        // 鞍口（u≈0.375 处凹下）——x ≈ -1650 一带削低
-        let saddle = 1.0 - 0.42 * exp(-pow((x + 1650) / 420.0, 2))
-        h *= saddle
-
-        // fbm 侵蚀细节（山脊破碎感 + 山谷沟壑）
-        let erosion = fbm(x * 0.0012, z * 0.0012, seed: 31)
-        let valleys = fbm(x * 0.0035, z * 0.0035, seed: 77)
-        h += (erosion - 0.5) * 85.0 * clamp01(h / 120.0)         // 只在高处加破碎
-        h -= pow(valleys, 2.0) * 55.0 * clamp01(h / 100.0)       // 沟壑下切
-
-        // 西缘海崖跌入太平洋
-        h *= smoothstep(-4100.0, -3450.0, x)
-        // 东缘（Sausalito 一侧）降至远岸低山
-        if x > 350 {
-            h = min(h, 95.0 * smoothstep(350.0, 900.0, 350.0 + 600.0 - x))
+        // 精确复刻 Apple 原片 Marin Headlands 的有机高斯连绵山峰轮廓（彻底消除平顶台地感与中间断口）：
+        // 相机在 (-107, 4.2, -760)，yaw=-12°，z≈3100m 处屏幕 x ∈ [0..0.69] 对应世界 x ∈ [-3150 .. +120]
+        func gauss(_ center: Float, _ sigma: Float, _ peak: Float) -> Float {
+            let d = (x - center) / sigma
+            return peak * exp(-0.5 * d * d)
         }
-        // 海岸线下方裁剪（网格保留到 y<0 一小段，被海面遮住）
-        return max(h, -6.0)
+
+        // 精确校准 Apple 原片左侧双主峰、中间深马鞍谷与右侧次双峰起伏轮廓
+        var profile: Float = 0
+        profile += gauss(-3300.0, 480.0,  95.0)
+        profile += gauss(-2380.0, 390.0, 340.0) // 左侧第一高峰（圆润威严）
+        profile += gauss(-1820.0, 220.0, 215.0) // 左峰东侧肩峰
+        profile += gauss(-1420.0, 210.0, 110.0) // 中部明显下凹的马鞍山口！
+        profile += gauss( -940.0, 290.0, 310.0) // 中右崎岖主峰
+        profile += gauss( -410.0, 210.0, 195.0) // 右侧次峰（Battery Spencer 高地）
+        profile += gauss(  -40.0, 190.0,  85.0) // 向北塔脚下延伸的海岬
+
+        // 前后多层景深脊线调制（产生真实的前山暗、后山亮霞雾层次）
+        let frontLayer = exp(-pow((z - 2750.0) / 550.0, 2))
+        let backLayer  = exp(-pow((z - 3750.0) / 750.0, 2))
+        let zEnvelope  = max(frontLayer * 0.88, backLayer * 1.04) * smoothstep(2050.0, 2350.0, z) * (1.0 - smoothstep(4500.0, 5180.0, z))
+
+        var h = profile * zEnvelope
+
+        // 自然山脊侵蚀与山坡横向冲沟（赋予山体在斜射夕阳下的立体阴阳坡面！）
+        let ridgeNoise = fbm(x * 0.0014, z * 0.0014, seed: 31, octaves: 4)
+        let gullyNoise = abs(fbm(x * 0.0042, z * 0.0026, seed: 77, octaves: 4) - 0.5) * 2.0
+        h *= (0.86 + 0.28 * ridgeNoise)
+        h -= (1.0 - gullyNoise) * 34.0 * clamp01(h / 140.0)
+
+        // 东侧入海海峡（金门海峡主航道 x > 140 处降入海面以下，北塔立于东岸浅滩）
+        h *= (1.0 - smoothstep(110.0, 290.0, x))
+        return max(h, -8.0)
     }
 
     // MARK: - 远岸低山（桥拱/桥面下方透过可见的湾区岸线）

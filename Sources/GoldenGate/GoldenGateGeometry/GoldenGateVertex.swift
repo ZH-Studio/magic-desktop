@@ -106,14 +106,15 @@ public struct MeshAccumulator {
         let t11 = SIMD3<Float>(cx + t.x, topY, cz + t.y)
         let t01 = SIMD3<Float>(cx - t.x, topY, cz + t.y)
 
-        // 西侧面 (-X，正对相机与落日！)
-        addQuad(b01, b00, t00, t01, uvScale: uvScale, material: material, ao0: bottomAO, ao1: bottomAO, ao2: topAO, ao3: topAO)
-        // 南侧面 (-Z，正对相机！)
-        addQuad(b00, b10, t10, t00, uvScale: uvScale, material: material, ao0: bottomAO, ao1: bottomAO, ao2: topAO, ao3: topAO)
-        // 东侧面 (+X)
-        addQuad(b10, b11, t11, t10, uvScale: uvScale, material: material, ao0: bottomAO, ao1: bottomAO, ao2: topAO, ao3: topAO)
-        // 北侧面 (+Z)
-        addQuad(b11, b01, t01, t11, uvScale: uvScale, material: material, ao0: bottomAO, ao1: bottomAO, ao2: topAO, ao3: topAO)
+        // 严格保证四个侧面外法线全部朝外（p1-p0 × p3-p0 指向盒体外侧）！
+        // 西侧面 (-X，法线 (-1,0,0) 正对太平洋落日！)
+        addQuad(b00, b01, t01, t00, normal: SIMD3<Float>(-1, 0, 0), uvScale: uvScale, material: material, ao0: bottomAO, ao1: bottomAO, ao2: topAO, ao3: topAO)
+        // 南侧面 (-Z，法线 (0,0,-1) 正对海滩相机！)
+        addQuad(b10, b00, t00, t10, normal: SIMD3<Float>(0, 0, -1), uvScale: uvScale, material: material, ao0: bottomAO, ao1: bottomAO, ao2: topAO, ao3: topAO)
+        // 东侧面 (+X，法线 (+1,0,0) 背光面)
+        addQuad(b11, b10, t10, t11, normal: SIMD3<Float>(1, 0, 0), uvScale: uvScale, material: material, ao0: bottomAO, ao1: bottomAO, ao2: topAO, ao3: topAO)
+        // 北侧面 (+Z，法线 (0,0,+1))
+        addQuad(b01, b11, t11, t01, normal: SIMD3<Float>(0, 0, 1), uvScale: uvScale, material: material, ao0: bottomAO, ao1: bottomAO, ao2: topAO, ao3: topAO)
 
         if includeTopCap {
             addQuad(t00, t10, t11, t01, normal: SIMD3<Float>(0, 1, 0), uvScale: uvScale, material: material, ao0: topAO, ao1: topAO, ao2: topAO, ao3: topAO)

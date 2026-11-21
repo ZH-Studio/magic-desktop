@@ -90,15 +90,15 @@ public enum GoldenGateSceneBuilder {
         let phase = enableDolly ? (0.5 - 0.5 * cos(2.0 * .pi * realElapsed / cyclePeriod)) : 0.0
         let s = Float(phase)
 
-        // 高斯牛顿 8 地标精确解算机位：(-101.8, 10.3, -760.2) yaw -11.97° fov 41.7°
-        let camStart = SIMD3<Float>(-101.8, 10.3, -760.2)
-        let camEnd   = SIMD3<Float>( -94.0, 9.6, -712.0)
+        // 低空贴滩缓速推进机位（高度 4.2m，精确对标 Apple GG_A_SUNSET_MarshallsBeach 8 个地标）
+        let camStart = SIMD3<Float>(-107.0, 4.25, -760.6)
+        let camEnd   = SIMD3<Float>( -99.5, 3.95, -716.0)
         let camPos   = simd_mix(camStart, camEnd, SIMD3<Float>(repeating: s))
 
         // 镜头朝向随推进微调偏航，使金门南塔稳固锚定在画面右侧黄金分割位 x ≈ 0.76
-        let yawDeg: Float = -11.97 + s * 0.42
-        let pitchDeg: Float = 0.60 + Float(sin(realElapsed * 0.07)) * 0.05
-        let fovYDeg: Float = 41.7
+        let yawDeg: Float = -12.01 + s * 0.48
+        let pitchDeg: Float = 0.83 + Float(sin(realElapsed * 0.06)) * 0.04
+        let fovYDeg: Float = 42.67
 
         let yaw = yawDeg * .pi / 180.0
         let pitch = pitchDeg * .pi / 180.0
@@ -214,14 +214,14 @@ public enum GoldenGateSceneBuilder {
     private static func computeAtmospherePalette(sunElevationDeg el: Float) -> AtmospherePalette {
         // 黄金日落核心色板（直接对标 Apple 原片线性反推值）
         let sunset = AtmospherePalette(
-            sunColor:     SIMD3<Float>(3.60, 1.48, 0.42),   // 强烈低角琥珀暖阳直射
-            zenithWest:   SIMD3<Float>(0.60, 0.48, 0.46),   // 左上方暖灰粉紫天顶
-            zenithEast:   SIMD3<Float>(0.13, 0.19, 0.36),   // 右上方深邃暮色钢蓝
-            horizonWest:  SIMD3<Float>(1.90, 0.76, 0.18),   // 左下方炽烈琥珀金霞光
-            horizonEast:  SIMD3<Float>(0.30, 0.31, 0.38),   // 右侧海平线冷紫灰蓝暮带
-            hazeWarm:     SIMD3<Float>(1.35, 0.56, 0.15),   // Marin 山前浓金色丁达尔散射雾
-            hazeCool:     SIMD3<Float>(0.15, 0.16, 0.22),   // 湾区暗部冷雾
-            ambientSky:   SIMD3<Float>(0.16, 0.22, 0.34),   // 上方天光（照亮礁石顶面呈冷蓝灰）
+            sunColor:     SIMD3<Float>(3.85, 1.42, 0.34),   // 浓郁琥珀金夕阳直射
+            zenithWest:   SIMD3<Float>(0.42, 0.34, 0.38),   // 左上方柔和暖灰紫
+            zenithEast:   SIMD3<Float>(0.055, 0.115, 0.265),// 右上方深邃电影钢蓝
+            horizonWest:  SIMD3<Float>(1.95, 0.72, 0.14),   // 左下方炽烈琥珀金霞光
+            horizonEast:  SIMD3<Float>(0.18, 0.21, 0.30),   // 右侧海平线冷钢蓝灰暮带
+            hazeWarm:     SIMD3<Float>(1.45, 0.54, 0.12),   // Marin 山前浓金色丁达尔散射雾
+            hazeCool:     SIMD3<Float>(0.12, 0.15, 0.22),   // 湾区暗部冷雾
+            ambientSky:   SIMD3<Float>(0.19, 0.26, 0.38),   // 上方冷蓝天光（清晰照亮礁石顶面折面）
             nightFactor:  0.0,
             goldenFactor: 1.0
         )

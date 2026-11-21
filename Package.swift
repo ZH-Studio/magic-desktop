@@ -63,15 +63,15 @@ let package = Package(
             path: "Sources/PaperSaverKit"
         ),
 
-        // MARK: - 双宿主壳层（菜单栏壁纸 App + 系统屏保 Saver）
+        // MARK: - 双宿主壳层（仅依赖公用 WallpaperKit 与插件入口，与各壁纸内部模块完全解耦）
         .executableTarget(
             name: "SolarWallpaperApp",
-            dependencies: ["WallpaperKit", "SolarSystemPlugin", "SceneMapper", "WallpaperRenderer", "PaperSaverKit"],
+            dependencies: ["WallpaperKit", "SolarSystemPlugin", "GoldenGatePlugin", "PaperSaverKit"],
             path: "Sources/SolarWallpaperApp"
         ),
         .target(
             name: "SolarSaver",
-            dependencies: ["WallpaperKit", "SolarSystemPlugin", "SceneMapper", "WallpaperRenderer"],
+            dependencies: ["WallpaperKit", "SolarSystemPlugin", "GoldenGatePlugin"],
             path: "Sources/SolarSaver"
         ),
 
@@ -79,7 +79,7 @@ let package = Package(
         .testTarget(name: "WallpaperKitTests", dependencies: ["WallpaperKit", "SolarSystemPlugin"]),
         .testTarget(
             name: "GoldenGateTests",
-            dependencies: ["GoldenGateCore", "GoldenGateGeometry", "GoldenGateRenderer"]
+            dependencies: ["GoldenGateCore", "GoldenGateGeometry", "GoldenGateRenderer", "GoldenGatePlugin"]
         ),
         .testTarget(name: "EphemerisKitTests", dependencies: ["EphemerisKit"]),
         .testTarget(name: "SceneMapperTests", dependencies: ["SceneMapper"]),
