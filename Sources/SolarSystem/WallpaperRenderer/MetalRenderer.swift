@@ -91,13 +91,19 @@ public final class MetalRenderer {
     /// Task 11 已按真实像素断言验证：带上点 (557,102) 与对侧暗角落差 0.177（FullSceneTests）。
     static let milkyAngle: Double = 21.3 * .pi / 180
 
-    public init?() {
-        guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
+    public convenience init?() {
+        self.init(device: nil, resourceBundle: nil)
+    }
+
+    public init?(device explicitDevice: MTLDevice?, resourceBundle: Bundle? = nil) {
+        guard let device = explicitDevice ?? MTLCreateSystemDefaultDevice(),
+              let queue = device.makeCommandQueue() else {
             MetalRenderer.lastInitError = RenderError.noDevice
             return nil
         }
         do {
-            let stack = try Self.setup(device: device, queue: queue)
+            let resolvedBundle = resourceBundle ?? Self.defaultResourceBundle()
+            let stack = try Self.setup(device: device, queue: queue, bundle: resolvedBundle)
             // 类可失败 init 规则：存储属性赋值后不得再 return nil → 全部在 setup 成功后统一赋值
             self.device = device
             self.queue = queue
@@ -121,7 +127,28 @@ public final class MetalRenderer {
         #endif
     }
 
-    private static func setup(device: MTLDevice, queue: MTLCommandQueue) throws
+    private static func defaultResourceBundle() -> Bundle {
+        let hostBundle = Bundle(for: MetalRenderer.self)
+        if hostBundle.url(forResource: "2k_mercury_mip0", withExtension: "astc") != nil {
+            return hostBundle
+        }
+        let bundleName = "SolarWallpaper_WallpaperRenderer.bundle"
+        let candidates: [URL?] = [
+            hostBundle.resourceURL?.appendingPathComponent(bundleName),
+            hostBundle.bundleURL.appendingPathComponent(bundleName),
+            Bundle.main.bundleURL.appendingPathComponent(bundleName),
+            Bundle.main.resourceURL?.appendingPathComponent(bundleName),
+        ]
+        for urlOpt in candidates {
+            if let url = urlOpt, let b = Bundle(url: url),
+               b.url(forResource: "2k_mercury_mip0", withExtension: "astc") != nil {
+                return b
+            }
+        }
+        return Bundle.module
+    }
+
+    private static func setup(device: MTLDevice, queue: MTLCommandQueue, bundle: Bundle) throws
         -> (backgroundPipeline: MTLRenderPipelineState, planetsPipeline: MTLRenderPipelineState,
             orbitPipeline: MTLRenderPipelineState, beltPipeline: MTLRenderPipelineState,
             sampler: MTLSamplerState, planetArray: MTLTexture, ringTexture: MTLTexture) {
@@ -165,7 +192,6 @@ public final class MetalRenderer {
         sdesc.tAddressMode = .clampToEdge   // 纬度夹边
         guard let smp = device.makeSamplerState(descriptor: sdesc) else { throw RenderError.metalSetup }
 
-        let bundle = Bundle.module
         let planetArray = try TextureLoader.loadPlanetArray(device: device, bundle: bundle)
         // mip 链已随 ASTC 预编码（TextureLoader 注释），无需 blit 生成
         let ringTexture = try TextureLoader.loadRing(device: device, bundle: bundle)

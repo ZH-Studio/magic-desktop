@@ -53,7 +53,7 @@ def main() -> None:
     ap.add_argument("--src", default="textures-src")
     args = ap.parse_args()
     W, H = (int(x) for x in args.dims.split("x"))
-    src, dst = Path(args.src), Path("Sources/WallpaperRenderer/Resources/textures")
+    src, dst = Path(args.src), Path("Sources/SolarSystem/WallpaperRenderer/Resources/textures")
     tmp = Path("/tmp/solar-mip")
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)

@@ -5,39 +5,88 @@ let package = Package(
     name: "SolarWallpaper",
     platforms: [.macOS(.v13)],
     targets: [
-        .target(name: "EphemerisKit"),
-        .target(name: "SceneMapper", dependencies: ["EphemerisKit"]),
+        // MARK: - 公用壁纸基础设施层（与具体壁纸内容零耦合）
+        .target(
+            name: "WallpaperKit",
+            dependencies: [],
+            path: "Sources/WallpaperKit"
+        ),
+
+        // MARK: - 壁纸包 1：太阳系（独立目录层次 Sources/SolarSystem/）
+        .target(
+            name: "EphemerisKit",
+            path: "Sources/SolarSystem/EphemerisKit"
+        ),
+        .target(
+            name: "SceneMapper",
+            dependencies: ["EphemerisKit"],
+            path: "Sources/SolarSystem/SceneMapper"
+        ),
         .target(
             name: "WallpaperRenderer",
             dependencies: ["SceneMapper"],
+            path: "Sources/SolarSystem/WallpaperRenderer",
             resources: [.process("Resources/textures")]
         ),
-        // PaperSaverKit：macOS 14+ 的屏保/壁纸选择控制（改 com.apple.wallpaper 的
-        // Index.plist 存储 + 重启 WallpaperAgent——26 上屏保选择的唯一真实通道，
-        // ByHost moduleDict 已失效）。源码拷贝自 AerialScreensaver/PaperSaver（MIT，
-        // 见目录内 LICENSE），语言模式随本包 Swift 5。
+        .target(
+            name: "SolarSystemPlugin",
+            dependencies: ["WallpaperKit", "SceneMapper", "WallpaperRenderer"],
+            path: "Sources/SolarSystem/SolarSystemPlugin"
+        ),
+
+        // MARK: - 壁纸包 2：金门日落（独立目录层次 Sources/GoldenGate/）
+        .target(
+            name: "GoldenGateCore",
+            path: "Sources/GoldenGate/GoldenGateCore"
+        ),
+        .target(
+            name: "GoldenGateGeometry",
+            dependencies: [],
+            path: "Sources/GoldenGate/GoldenGateGeometry"
+        ),
+        .target(
+            name: "GoldenGateRenderer",
+            dependencies: ["GoldenGateCore", "GoldenGateGeometry"],
+            path: "Sources/GoldenGate/GoldenGateRenderer",
+            resources: [.process("Resources/textures")]
+        ),
+        .target(
+            name: "GoldenGatePlugin",
+            dependencies: ["WallpaperKit", "GoldenGateCore", "GoldenGateRenderer"],
+            path: "Sources/GoldenGate/GoldenGatePlugin"
+        ),
+
+        // MARK: - 系统屏保设置通道（PaperSaverKit，MIT）
         .target(
             name: "PaperSaverKit",
             dependencies: [],
             path: "Sources/PaperSaverKit"
         ),
+
+        // MARK: - 双宿主壳层（菜单栏壁纸 App + 系统屏保 Saver）
         .executableTarget(
             name: "SolarWallpaperApp",
-            dependencies: ["SceneMapper", "WallpaperRenderer", "PaperSaverKit"],
+            dependencies: ["WallpaperKit", "SolarSystemPlugin", "SceneMapper", "WallpaperRenderer", "PaperSaverKit"],
             path: "Sources/SolarWallpaperApp"
         ),
-        // 屏保壳：随 swift build/test 编译做类型检查；.saver bundle 由
-        // Scripts/make-saver.sh 链接本 target 与三模块的对象文件产出（MH_BUNDLE）。
-        // 本 target 无资源 → SwiftPM 不生成 Bundle.module accessor，
-        // SolarSaverView.swift 里的自定义扩展（指向 .saver 主 bundle）不冲突。
         .target(
             name: "SolarSaver",
-            dependencies: ["SceneMapper", "WallpaperRenderer"],
+            dependencies: ["WallpaperKit", "SolarSystemPlugin", "SceneMapper", "WallpaperRenderer"],
             path: "Sources/SolarSaver"
+        ),
+
+        // MARK: - 测试
+        .testTarget(name: "WallpaperKitTests", dependencies: ["WallpaperKit", "SolarSystemPlugin"]),
+        .testTarget(
+            name: "GoldenGateTests",
+            dependencies: ["GoldenGateCore", "GoldenGateGeometry", "GoldenGateRenderer"]
         ),
         .testTarget(name: "EphemerisKitTests", dependencies: ["EphemerisKit"]),
         .testTarget(name: "SceneMapperTests", dependencies: ["SceneMapper"]),
-        .testTarget(name: "WallpaperRendererTests", dependencies: ["WallpaperRenderer"],
-                    resources: [.process("Fixtures")]),
+        .testTarget(
+            name: "WallpaperRendererTests",
+            dependencies: ["WallpaperRenderer"],
+            resources: [.process("Fixtures")]
+        ),
     ]
 )
