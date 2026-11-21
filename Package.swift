@@ -61,6 +61,11 @@ let package = Package(
             name: "SonomaHorizonCore",
             path: "Sources/SonomaHorizon/SonomaHorizonCore"
         ),
+        .target(
+            name: "SonomaHorizonGeometry",
+            dependencies: [],
+            path: "Sources/SonomaHorizon/SonomaHorizonGeometry"
+        ),
 
         // MARK: - 系统屏保设置通道（PaperSaverKit，MIT）
         .target(
@@ -89,7 +94,7 @@ let package = Package(
         ),
         .testTarget(
             name: "SonomaHorizonTests",
-            dependencies: ["SonomaHorizonCore", "WallpaperKit"]
+            dependencies: ["SonomaHorizonCore", "SonomaHorizonGeometry", "WallpaperKit"]
         ),
         .testTarget(name: "EphemerisKitTests", dependencies: ["EphemerisKit"]),
         .testTarget(name: "SceneMapperTests", dependencies: ["SceneMapper"]),
