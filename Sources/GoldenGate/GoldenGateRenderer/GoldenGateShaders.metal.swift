@@ -8,6 +8,7 @@ using namespace metal;
 struct GGFrameUniforms {
     float4x4 viewProj;
     float4x4 invViewProj;
+    float4x4 lightViewProj; // 2048² 太阳平行光正交阴影投影矩阵
     float4 camPos;
     float4 camFwd;
     float4 camRight;
@@ -15,6 +16,7 @@ struct GGFrameUniforms {
     float4 resAndTan;       // res.x, res.y, tanHalfFovY, aspect
     float4 timeNightGolden; // x=waveTime, y=nightFactor, z=goldenFactor, w=tideHeight
     float4 sunDirAndEl;     // xyz=sunDir, w=tideEnergy
+    float4 sdfBounds;       // minX, maxX, minZ, maxZ（海岸礁石 2D SDF 范围）
     float4 sunColor;
     float4 skyZenithWest;
     float4 skyZenithEast;
@@ -43,6 +45,49 @@ struct GGSplashVertexIn {
     float4 anchorAndScale [[attribute(0)]]; // xyz=anchor, w=scale
     float4 uvAndParams    [[attribute(1)]]; // x=u(-1..1), y=v(0..1), z=azimuth, w=seed
 };
+
+struct GGActorVertexIn {
+    float4 localPosAndKind [[attribute(0)]]; // xyz=localPos, w=actorKind
+    float4 params          [[attribute(1)]]; // custom params
+};
+
+// 5-tap 柔和太阳平行光阴影贴图采样（近中景 2048² 高精度投影，边界处平滑淡出无硬切！）
+float gg_sampleShadow(float3 worldPos, float3 normal, constant GGFrameUniforms &u, depth2d<float> shadowMap) {
+    float3 sunDir = normalize(u.sunDirAndEl.xyz);
+    // 沿表面法线与光线微偏移消除低角度自阴影条纹（Shadow Acne）
+    float ndl = clamp(dot(normal, sunDir), 0.0, 1.0);
+    float3 biasedPos = worldPos + normal * (0.14 + 0.22 * (1.0 - ndl)) + sunDir * 0.08;
+    float4 lClip = u.lightViewProj * float4(biasedPos, 1.0);
+    float3 lNDC  = lClip.xyz / max(lClip.w, 1e-5);
+    float2 suv   = float2(lNDC.x * 0.5 + 0.5, 0.5 - lNDC.y * 0.5);
+
+    // 超出阴影正交盒边界时平滑过渡到 1.0
+    float edgeFade = smoothstep(0.0, 0.08, suv.x) * (1.0 - smoothstep(0.92, 1.0, suv.x))
+                   * smoothstep(0.0, 0.08, suv.y) * (1.0 - smoothstep(0.92, 1.0, suv.y))
+                   * step(0.001, lNDC.z) * step(lNDC.z, 0.999);
+    if (edgeFade <= 0.001) { return 1.0; }
+
+    constexpr sampler shSmp(coord::normalized, address::clamp_to_edge, filter::nearest);
+    float texel = 1.0 / 2048.0;
+    float2 offsets[5] = {
+        float2(0.0, 0.0),
+        float2(-0.85, -0.35) * texel,
+        float2( 0.85,  0.35) * texel,
+        float2(-0.35,  0.85) * texel,
+        float2( 0.35, -0.85) * texel
+    };
+    float lit = 0.0;
+    for (int i = 0; i < 5; i++) {
+        float sd = shadowMap.sample(shSmp, suv + offsets[i]);
+        lit += (lNDC.z <= sd + 0.0008) ? 1.0 : 0.0;
+    }
+    lit *= 0.2;
+    return mix(1.0, lit, edgeFade * (1.0 - u.timeNightGolden.y * 0.65));
+}
+
+vertex float4 gg_shadow_vertex(GGVertexIn in [[stage_in]], constant GGFrameUniforms &u [[buffer(0)]]) {
+    return u.lightViewProj * float4(in.position, 1.0);
+}
 
 float gg_hash(float2 p) {
     return fract(sin(dot(p, float2(127.1, 311.7))) * 43758.5453123);
@@ -157,6 +202,7 @@ fragment float4 gg_opaque_fragment(GGVOut in [[stage_in]],
                                    texture2d<float> cobbleAlbedo [[texture(2)]],
                                    texture2d<float> cobbleNormal [[texture(3)]],
                                    texture2d<float> concreteAlb  [[texture(4)]],
+                                   depth2d<float>   shadowMap    [[texture(5)]],
                                    sampler smp [[sampler(0)]]) {
     float3 n = in.normal * rsqrt(max(dot(in.normal, in.normal), 1e-8));
     float3 toCamVec = u.camPos.xyz - in.worldPos;
@@ -262,7 +308,8 @@ fragment float4 gg_opaque_fragment(GGVOut in [[stage_in]],
         cavityShadow = mix(1.0, safeCobAO * safeCobAO, cobbleMix);
 
         float3 sunDir = normalize(u.sunDirAndEl.xyz);
-        float ndl = max(dot(n, sunDir), 0.0) * cavityShadow;
+        float shSand = gg_sampleShadow(in.worldPos, N, u, shadowMap);
+        float ndl = max(dot(n, sunDir), 0.0) * cavityShadow * shSand;
         float3 hSand = normalize(sunDir + v + float3(0, 1e-4, 0));
         float sandSparkle = pow(max(dot(n, hSand), 1e-4), mix(28.0, 160.0, wetFilm)) * (0.05 + 0.28 * wetFilm) * (0.5 + 0.7 * grainMicro);
         float3 direct = albedo * (u.sunColor.xyz * ndl * (1.0 - u.timeNightGolden.y * 0.85) + u.ambientSky.xyz * 0.98 * ao)
@@ -351,10 +398,10 @@ fragment float4 gg_opaque_fragment(GGVOut in [[stage_in]],
 
     // 立体双光源系统：太阳/月光主方向直射 + 半球清冷天光（赋予岩石顶面/背阴面纯正的青蓝灰质感！）
     float3 sunDir = normalize(u.sunDirAndEl.xyz);
+    float shadowVis = (mat == 6) ? 1.0 : gg_sampleShadow(in.worldPos, n, u, shadowMap);
     float rawDot = dot(n, sunDir);
-    float ndl = max(rawDot, 0.0) * cavityShadow;
-    // 钢桥采用轻包裹(0.05)保留强烈的西亮南暗立体棱面反差！
-    float bridgeNdl = clamp((rawDot + 0.05) / 1.05, 0.0, 1.0);
+    float ndl = max(rawDot, 0.0) * cavityShadow * shadowVis;
+    float bridgeNdl = clamp((rawDot + 0.05) / 1.05, 0.0, 1.0) * (0.25 + 0.75 * shadowVis);
     float3 sunDirect = u.sunColor.xyz * ((mat == 1 || mat == 2) ? bridgeNdl : ndl);
 
     float skyUp = clamp(n.y * 0.55 + 0.45, 0.0, 1.0);
@@ -402,6 +449,110 @@ fragment float4 gg_opaque_fragment(GGVOut in [[stage_in]],
 
     col = select(float3(0.12, 0.12, 0.14), clamp(col, 0.0, 16.0), isfinite(col));
     return float4(col, 1.0);
+}
+
+// MARK: - 实体动态演员通道：海峡远航货轮（kind=3）与贴海振翅滑翔海鸟编队（kind=2）
+
+struct SolidActorVOut {
+    float4 pos [[position]];
+    float3 worldPos;
+    float3 normal;
+    float  kind;
+    float  colorID;
+};
+
+vertex SolidActorVOut gg_solid_actor_vertex(GGActorVertexIn in [[stage_in]], constant GGFrameUniforms &u [[buffer(0)]]) {
+    SolidActorVOut o;
+    float t     = u.timeNightGolden.x;
+    float tideY = u.timeNightGolden.w;
+    float kind  = in.localPosAndKind.w;
+    o.kind = kind;
+
+    if (kind > 2.5) {
+        // kind == 3.0: 金门海峡主航道慢速远航集装箱货轮（沿 z=560 从西 -1450m 向东 +950m 驶入旧金山湾）
+        float shipX = -1450.0 + fract(t * 5.8 / 2400.0 + 0.44) * 2400.0;
+        float pitchRock = sin(t * 0.65) * 0.008;
+        float heave = sin(t * 0.82) * 0.25;
+        float3 lp = in.localPosAndKind.xyz;
+        float3 wp = float3(shipX + lp.x, tideY + heave + lp.y + lp.x * pitchRock, 560.0 + lp.z);
+        o.worldPos = wp;
+        o.normal = normalize(in.params.xyz);
+        o.colorID = in.params.w;
+        o.pos = u.viewProj * float4(wp, 1.0);
+    } else {
+        // kind == 2.0: 贴海迎风滑翔海鸟编队（两段式铰接拍翅 + 间歇展翅滑翔！）
+        float seed = in.localPosAndKind.y;
+        float uSpan = in.params.w; // -1 .. +1 翼展坐标
+        float absU = abs(uSpan);
+
+        // 扇翅步态：约 40% 时间优雅展翅滑翔，60% 时间轻快拍动双翼
+        float gaitCycle = fract(t * 0.14 + seed * 3.7);
+        float flapAmp = smoothstep(0.0, 0.18, gaitCycle) * (1.0 - smoothstep(0.55, 0.72, gaitCycle));
+        float flapPhase = t * 5.6 + seed * 25.0;
+        float innerLift = sin(flapPhase) * 0.26 * flapAmp + 0.08 * (1.0 - flapAmp);
+        float outerBend = sin(flapPhase - 0.85) * 0.42 * flapAmp - 0.06;
+        float wingY = (absU < 0.45)
+            ? (absU * innerLift)
+            : (0.45 * innerLift + (absU - 0.45) * outerBend);
+
+        // 编队飞行路径：贴近近中景礁石海面上空向西北迎着霞光优雅滑翔掠过（周期 68s）
+        float flightT = fract(t / 68.0 + 0.18);
+        float3 flockOrigin = float3(
+            mix(-72.0, -245.0, flightT) + sin(t * 0.28) * 5.0,
+            9.2 + sin(t * 0.35 + seed * 6.0) * 1.6,
+            mix(-695.0, -520.0, flightT)
+        );
+        // 飞行朝向 (-0.75, 0, +0.66)
+        float2 fwdXZ = normalize(float2(-0.75, 0.66));
+        float2 rgtXZ = float2(fwdXZ.y, -fwdXZ.x);
+        float lx = in.localPosAndKind.x;
+        float lz = in.localPosAndKind.z;
+        float2 rotXZ = rgtXZ * lx + fwdXZ * lz;
+
+        float3 wp = flockOrigin + in.params.xyz + float3(rotXZ.x, wingY + sin(flapPhase + 3.14) * 0.05 * flapAmp, rotXZ.y);
+        o.worldPos = wp;
+        o.normal = normalize(float3(-uSpan * outerBend * 0.6, 1.0, 0.1));
+        o.colorID = absU;
+        o.pos = u.viewProj * float4(wp, 1.0);
+    }
+    return o;
+}
+
+fragment float4 gg_solid_actor_fragment(SolidActorVOut in [[stage_in]], constant GGFrameUniforms &u [[buffer(0)]]) {
+    float3 sunDir = normalize(u.sunDirAndEl.xyz);
+    float3 v = normalize(u.camPos.xyz - in.worldPos);
+    float dist = length(u.camPos.xyz - in.worldPos);
+    float3 n = normalize(in.normal);
+
+    if (in.kind > 2.5) {
+        // 货轮材质着色与夜间航行灯
+        if (in.colorID > 3.5) {
+            float nightOn = smoothstep(0.05, 0.50, u.timeNightGolden.y + u.timeNightGolden.z * 0.25);
+            return float4(mix(float3(0.4), float3(3.2, 2.3, 1.2), nightOn), 1.0);
+        }
+        float3 alb;
+        if (in.colorID < 0.5)      { alb = (in.worldPos.y - u.timeNightGolden.w < 2.2) ? float3(0.28, 0.08, 0.06) : float3(0.08, 0.11, 0.15); }
+        else if (in.colorID < 1.5) { alb = float3(0.36, 0.14, 0.09); }
+        else if (in.colorID < 2.5) { alb = float3(0.12, 0.20, 0.28); }
+        else                       { alb = float3(0.72, 0.70, 0.66); }
+
+        float ndl = max(dot(n, sunDir), 0.0);
+        float3 col = alb * (u.sunColor.xyz * ndl * (1.0 - u.timeNightGolden.y * 0.9) + u.ambientSky.xyz * 0.95);
+        float fogT = 1.0 - exp(-max(dist - 120.0, 0.0) * 0.00032);
+        float sunAlign = max(dot(-v, sunDir), 0.0);
+        float3 airHaze = mix(u.hazeCool.xyz * 0.85, u.hazeWarm.xyz * 0.78, pow(sunAlign, 4.0));
+        col = mix(col, airHaze, clamp(fogT * 0.65, 0.0, 0.75));
+        return float4(clamp(col, 0.0, 12.0), 1.0);
+    } else {
+        // 海鸟逆光剪影与翼尖暖金透射光泽
+        float3 featherAlb = mix(float3(0.14, 0.13, 0.13), float3(0.06, 0.06, 0.07), smoothstep(0.55, 0.95, in.colorID));
+        float ndl = max(dot(n, sunDir), 0.0);
+        float rim = pow(max(1.0 - abs(dot(n, v)), 1e-4), 2.5) * max(dot(-v, sunDir), 0.0);
+        float3 col = featherAlb * (u.sunColor.xyz * ndl * 0.8 + u.ambientSky.xyz * 0.9) + u.sunColor.xyz * (0.28 * rim);
+        float fogT = 1.0 - exp(-max(dist - 80.0, 0.0) * 0.0003);
+        col = mix(col, u.hazeWarm.xyz * 0.5, clamp(fogT * 0.4, 0.0, 0.5));
+        return float4(clamp(col, 0.0, 10.0), 1.0);
+    }
 }
 """
 }

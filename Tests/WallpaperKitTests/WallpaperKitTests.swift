@@ -141,4 +141,31 @@ struct WallpaperKitTests {
         cmd.waitUntilCompleted()
         #expect(cmd.status == .completed)
     }
+
+    @Test("DesktopOcclusionMonitor 精确判定单屏与多屏全屏窗口遮挡休眠条件")
+    func desktopOcclusionDetection() {
+        let mainScreen = CGRect(x: 0, y: 25, width: 1728, height: 1092)
+        let extScreen  = CGRect(x: 1728, y: 0, width: 2560, height: 1440)
+
+        // 小窗口未遮满屏幕 -> 不休眠
+        #expect(!DesktopOcclusionMonitor.areAllScreensCovered(
+            screenVisibleFrames: [mainScreen],
+            onScreenWindowBounds: [CGRect(x: 100, y: 100, width: 1200, height: 800)]
+        ))
+
+        // 全屏窗口覆盖主屏，但副屏桌面仍裸露 -> 不休眠
+        #expect(!DesktopOcclusionMonitor.areAllScreensCovered(
+            screenVisibleFrames: [mainScreen, extScreen],
+            onScreenWindowBounds: [CGRect(x: 0, y: 0, width: 1728, height: 1117)]
+        ))
+
+        // 所有显示器均被全屏/最大化窗口覆盖 -> 触发 0fps 零功耗休眠
+        #expect(DesktopOcclusionMonitor.areAllScreensCovered(
+            screenVisibleFrames: [mainScreen, extScreen],
+            onScreenWindowBounds: [
+                CGRect(x: 0, y: 0, width: 1728, height: 1117),
+                CGRect(x: 1728, y: 0, width: 2560, height: 1440)
+            ]
+        ))
+    }
 }

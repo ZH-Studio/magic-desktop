@@ -64,7 +64,7 @@ struct GoldenGateRenderTests {
         let w = 960, h = 540
         let snap = GoldenGateSceneBuilder.makeSnapshot(
             simDate: GoldenGateSceneBuilder.canonicalSunsetDate,
-            realElapsed: 8.2,
+            realElapsed: 14.5,
             aspect: Float(w) / Float(h),
             enableDolly: false
         )
@@ -167,7 +167,13 @@ struct GoldenGateRenderTests {
             #expect(mesh.vertices.allSatisfy { !$0.position.x.isNaN && !$0.position.y.isNaN && !$0.position.z.isNaN })
         }
         let splash = MarshallsBeachBuilder.buildSplashPlumes()
+        let solidActors = DynamicActorsBuilder.buildSolidActors()
+        let transActors = DynamicActorsBuilder.buildTranslucentActors()
+        let sdfData = ReefSDFBuilder.buildRGBA8()
         #expect(splash.vertices.count > 1_000, "迎浪礁石 3D 飞溅水花发射器网格已生成")
+        #expect(solidActors.vertices.count > 100, "远航货轮与海鸟编队网格已生成")
+        #expect(transActors.vertices.count > 200, "桥面双向微车流与平流海雾网格已生成")
+        #expect(sdfData.count == ReefSDFBuilder.width * ReefSDFBuilder.height * 4, "256x256 海岸礁石 SDF 距离场已生成")
         #expect(rocks.vertices.count > 90_000, "幂律母子礁石聚落 + 多尺度五彩鹅卵石群网格")
         #expect(beach.vertices.count > 65_000, "高分辨率海滩/鹅卵石床/褶皱海崖网格")
         #expect(ocean.vertices.count > 12_000)

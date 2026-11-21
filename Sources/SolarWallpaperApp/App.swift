@@ -42,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
     private let statusMenu = NSMenu()
     private var renderTimer: Timer?
+    private var occlusionTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppDelegate.shared = self
@@ -98,14 +99,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wsnc.addObserver(self, selector: #selector(screensWake), name: NSWorkspace.screensDidWakeNotification, object: nil)
         wsnc.addObserver(self, selector: #selector(sessionWake), name: NSWorkspace.didWakeNotification, object: nil)
         wsnc.addObserver(self, selector: #selector(spaceChanged), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        wsnc.addObserver(self, selector: #selector(activeAppChanged), name: NSWorkspace.didActivateApplicationNotification, object: nil)
         NotificationCenter.default.addObserver(
             self, selector: #selector(screensParametersChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil
         )
 
+        // 启动轻量全屏遮挡轮询（每 3.0s 检查一次：当桌面被全屏窗口严密覆盖时自动 0fps 休眠省电）
+        let occTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
+            self?.refreshOcclusionState()
+        }
+        occTimer.tolerance = 0.8
+        occlusionTimer = occTimer
+
         // 首帧立即上屏 + 1.2s 补帧防冷启动窗口合成延迟
         renderOnce()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.renderOnce() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            self?.renderOnce()
+            self?.refreshOcclusionState()
+        }
         scheduleNextRender()
     }
 
@@ -288,8 +300,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func sessionWake() { exitPause(.screenSleep) }
 
     @objc func spaceChanged() {
-        guard !clock.isPaused else { return }
-        renderOnce()
+        // Space 切换瞬间先解除遮挡挂起立即绘出一帧，使滑回桌面 Space 时画面零延迟就绪，随后异步重检遮挡
+        if clock.pauseReasons.contains(.occluded) {
+            exitPause(.occluded)
+        }
+        if !clock.isPaused {
+            renderOnce()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+            self?.refreshOcclusionState()
+        }
+    }
+
+    @objc func activeAppChanged() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            self?.refreshOcclusionState()
+        }
+    }
+
+    private func refreshOcclusionState() {
+        guard !clock.pauseReasons.contains(.screenSleep),
+              !clock.pauseReasons.contains(.hidden) else { return }
+        let occluded = DesktopOcclusionMonitor.isDesktopCompletelyOccluded()
+        let wasOccluded = clock.pauseReasons.contains(.occluded)
+        if occluded && !wasOccluded {
+            enterPause(.occluded)
+        } else if !occluded && wasOccluded {
+            exitPause(.occluded)
+            renderOnce()
+        }
     }
 
     @objc func screensParametersChanged() {

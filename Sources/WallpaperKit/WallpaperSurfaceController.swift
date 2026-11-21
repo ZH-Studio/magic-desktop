@@ -47,6 +47,9 @@ public final class WallpaperSurfaceController: NSObject, NSWindowDelegate {
             window.isOpaque = true
             window.backgroundColor = .black
             window.hasShadow = false
+            if screen.canRepresent(.p3) {
+                window.colorSpace = .displayP3
+            }
             window.delegate = self
 
             let view = WallpaperSurfaceView(
@@ -93,6 +96,9 @@ public final class WallpaperSurfaceView: NSView {
         super.init(frame: frame)
         metalLayer.device = device
         metalLayer.pixelFormat = .rgba8Unorm       // 坑 1：统一要求 rgba8Unorm
+        if screen.canRepresent(.p3), let p3 = CGColorSpace(name: CGColorSpace.displayP3) {
+            metalLayer.colorspace = p3             // 开启 Apple Display P3 广色域输出
+        }
         let scale = screen.backingScaleFactor
         metalLayer.contentsScale = scale
         metalLayer.drawableSize = CGSize(width: frame.width * scale, height: frame.height * scale) // 坑 2
