@@ -32,6 +32,14 @@ public final class GoldenGatePlugin: WallpaperPlugin {
     private var renderer: GoldenGateMetalRenderer?
     private let explicitResourceBundle: Bundle?
 
+    // 帧增量连续相位积分器：确保切换时间流速时海浪、船只、海雾零跳变，并平滑过渡延时摄影快门美学
+    private var lastRealElapsed: TimeInterval?
+    private var wavePhaseTime: Double = 0
+    private var maritimePhaseTime: Double = 0
+    private var smoothedBirdVis: Float = 1.0
+    private var smoothedShipVis: Float = 1.0
+    private var smoothedTrafficTrail: Float = 0.0
+
     public struct InitError: LocalizedError {
         public let message: String
         public var errorDescription: String? { message }
@@ -54,16 +62,77 @@ public final class GoldenGatePlugin: WallpaperPlugin {
         return 4.0
     }
 
-    public func encodeFrame(simDate: Date, realElapsed: TimeInterval, to target: MTLTexture) throws -> MTLCommandBuffer {
+    /// 根据当前模拟时钟倍率返回延时摄影分级运动目标参数（对数解耦 + 物理快门美学）
+    public static func motionTargets(forRate rate: Double) -> (
+        waveSpeed: Double,
+        maritimeSpeed: Double,
+        birdVisibility: Float,
+        shipVisibility: Float,
+        trafficTrail: Float
+    ) {
+        if rate >= 40_000 {
+            // 1秒 = 1天（86400x 昼夜交替长曝光延时）：海浪沉稳舒缓，船鸟完全退场，海雾流淌，大桥化作双向红白光带
+            return (1.12, 6.5, 0.0, 0.0, 1.0)
+        } else if rate >= 100 {
+            // 1秒 = 1小时（3600x 观潮延时）：海浪微提速，货轮/帆船 ~110s 横越海峡，飞鸟退场免乱闪，车灯拉出流光拖尾
+            return (1.28, 3.8, 0.0, 1.0, 0.65)
+        } else {
+            // 真实时间 / 黄金日落定格（1x 实拍电影态）：全部演员按真实物理速度运动
+            return (1.0, 1.0, 1.0, 1.0, 0.0)
+        }
+    }
+
+    public func encodeFrame(simDate: Date, realElapsed: TimeInterval, rate: Double, to target: MTLTexture) throws -> MTLCommandBuffer {
         if renderer == nil {
             try prepare(device: target.device)
         }
         guard let renderer else { throw InitError(message: "金门渲染器未就绪") }
+
+        let targets = Self.motionTargets(forRate: rate)
+        if let prev = lastRealElapsed {
+            let rawDt = realElapsed - prev
+            if rawDt >= 0 && rawDt < 5.0 {
+                wavePhaseTime += rawDt * targets.waveSpeed
+                maritimePhaseTime += rawDt * targets.maritimeSpeed
+                let blend = Float(1.0 - exp(-rawDt * 3.2))
+                smoothedBirdVis += (targets.birdVisibility - smoothedBirdVis) * blend
+                smoothedShipVis += (targets.shipVisibility - smoothedShipVis) * blend
+                smoothedTrafficTrail += (targets.trafficTrail - smoothedTrafficTrail) * blend
+            } else if rawDt < 0 {
+                // 壁纸重新激活重置时钟
+                wavePhaseTime = realElapsed * targets.waveSpeed
+                maritimePhaseTime = realElapsed * targets.maritimeSpeed
+                smoothedBirdVis = targets.birdVisibility
+                smoothedShipVis = targets.shipVisibility
+                smoothedTrafficTrail = targets.trafficTrail
+            } else {
+                // 休眠或长间隔恢复：前推小步避免剧烈跳变
+                let cappedDt = min(rawDt, 0.25)
+                wavePhaseTime += cappedDt * targets.waveSpeed
+                maritimePhaseTime += cappedDt * targets.maritimeSpeed
+                smoothedBirdVis = targets.birdVisibility
+                smoothedShipVis = targets.shipVisibility
+                smoothedTrafficTrail = targets.trafficTrail
+            }
+        } else {
+            wavePhaseTime = realElapsed * targets.waveSpeed
+            maritimePhaseTime = realElapsed * targets.maritimeSpeed
+            smoothedBirdVis = targets.birdVisibility
+            smoothedShipVis = targets.shipVisibility
+            smoothedTrafficTrail = targets.trafficTrail
+        }
+        lastRealElapsed = realElapsed
+
         let aspect = Float(target.width) / Float(max(target.height, 1))
         let snap = GoldenGateSceneBuilder.makeSnapshot(
             simDate: simDate,
             realElapsed: realElapsed,
-            aspect: aspect
+            aspect: aspect,
+            waveTimeOverride: Float(wavePhaseTime),
+            maritimeTimeOverride: Float(maritimePhaseTime),
+            birdVisibility: smoothedBirdVis,
+            shipVisibility: smoothedShipVis,
+            trafficTrailFactor: smoothedTrafficTrail
         )
         return try renderer.encode(snapshot: snap, to: target)
     }

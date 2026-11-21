@@ -101,12 +101,19 @@ public protocol WallpaperPlugin: AnyObject {
     /// 省电档下的下一帧等待秒数（`aspect` 为主窗口宽高比）
     func saverFrameInterval(simDate: Date, rate: Double, aspect: Double) -> TimeInterval
 
-    /// 编码一帧画面到目标 `.rgba8Unorm` 纹理（不调用 present/commit，由上层壁纸窗或屏保 IOSurface 决定提交方式）
+    /// 编码一帧画面到目标 `.rgba8Unorm` 纹理
     /// - Parameters:
-    ///   - simDate: 当前模拟日历时刻（驱动太阳/天体角度）
-    ///   - realElapsed: 自启动以来的单调真实秒数（驱动海浪、碎浪、飞鸟与 3D 运镜，即使定格日落也保持自然流动）
+    ///   - simDate: 当前模拟日历时刻（驱动太阳/天体/潮汐角度）
+    ///   - realElapsed: 自启动以来的单调真实秒数
+    ///   - rate: 当前模拟时钟倍率（1 = 真实/定格，3600 = 1s/1h，86400 = 1s/1d，供壁纸做延时摄影分级运动适配）
     ///   - target: 目标 `.rgba8Unorm` 渲染纹理
-    func encodeFrame(simDate: Date, realElapsed: TimeInterval, to target: MTLTexture) throws -> MTLCommandBuffer
+    func encodeFrame(simDate: Date, realElapsed: TimeInterval, rate: Double, to target: MTLTexture) throws -> MTLCommandBuffer
+}
+
+public extension WallpaperPlugin {
+    func encodeFrame(simDate: Date, realElapsed: TimeInterval, to target: MTLTexture) throws -> MTLCommandBuffer {
+        try encodeFrame(simDate: simDate, realElapsed: realElapsed, rate: 1.0, to: target)
+    }
 }
 
 // MARK: - 跨进程屏保共享配置（config.json）

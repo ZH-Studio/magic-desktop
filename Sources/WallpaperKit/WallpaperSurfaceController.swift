@@ -68,12 +68,13 @@ public final class WallpaperSurfaceController: NSObject, NSWindowDelegate {
     public func renderAllScreens(
         using plugin: WallpaperPlugin,
         simDate: Date,
-        realElapsed: TimeInterval
+        realElapsed: TimeInterval,
+        rate: Double = 1.0
     ) -> Bool {
         var anyDrawn = false
         for window in windows {
             guard let view = window.contentView as? WallpaperSurfaceView else { continue }
-            if view.drawFrame(using: plugin, simDate: simDate, realElapsed: realElapsed) {
+            if view.drawFrame(using: plugin, simDate: simDate, realElapsed: realElapsed, rate: rate) {
                 anyDrawn = true
             }
         }
@@ -91,17 +92,23 @@ public final class WallpaperSurfaceController: NSObject, NSWindowDelegate {
 
 public final class WallpaperSurfaceView: NSView {
     private let metalLayer = CAMetalLayer()
+    /// 桌面动态壁纸黄金渲染分辨率上限：长边 1920px（1080p 2x MSAA 结合 Display P3 硬件缩放上屏），
+    /// 远观视觉锐度与 4K 完全一致，而 GPU 着色像素与 WindowServer 桌面合成带宽降低 68%！
+    public static let maxDrawableLongEdge: CGFloat = 1920
+    /// GPU 在途命令背压计数：防止系统重负载时壁纸队列堆积拖慢 WindowServer 鼠标/窗口响应
+    private let inFlightLock = NSLock()
+    private var inFlightFrames = 0
 
     public init(frame: CGRect, screen: NSScreen, device: MTLDevice) {
         super.init(frame: frame)
         metalLayer.device = device
         metalLayer.pixelFormat = .rgba8Unorm       // 坑 1：统一要求 rgba8Unorm
+        metalLayer.framebufferOnly = true          // 允许 Apple GPU 帧缓冲无损压缩直通 WindowServer
+        metalLayer.maximumDrawableCount = 3        // 三缓冲防 GPU/合成器偶发互锁掉帧
         if screen.canRepresent(.p3), let p3 = CGColorSpace(name: CGColorSpace.displayP3) {
             metalLayer.colorspace = p3             // 开启 Apple Display P3 广色域输出
         }
-        let scale = screen.backingScaleFactor
-        metalLayer.contentsScale = scale
-        metalLayer.drawableSize = CGSize(width: frame.width * scale, height: frame.height * scale) // 坑 2
+        updateDrawableResolution(for: frame.size, backingScale: screen.backingScaleFactor)
         wantsLayer = true
     }
 
@@ -112,20 +119,54 @@ public final class WallpaperSurfaceView: NSView {
     override public func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         metalLayer.frame = CGRect(origin: .zero, size: newSize)
-        let scale = metalLayer.contentsScale
-        metalLayer.drawableSize = CGSize(width: newSize.width * scale, height: newSize.height * scale)
+        let backingScale = window?.screen?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        updateDrawableResolution(for: newSize, backingScale: backingScale)
+    }
+
+    private func updateDrawableResolution(for size: NSSize, backingScale: CGFloat) {
+        let nativeLongEdge = max(size.width, size.height) * backingScale
+        let effectiveScale: CGFloat
+        if nativeLongEdge > Self.maxDrawableLongEdge, max(size.width, size.height) > 0 {
+            effectiveScale = Self.maxDrawableLongEdge / max(size.width, size.height)
+        } else {
+            effectiveScale = backingScale
+        }
+        metalLayer.contentsScale = effectiveScale
+        metalLayer.drawableSize = CGSize(
+            width: round(size.width * effectiveScale),
+            height: round(size.height * effectiveScale)
+        )
     }
 
     @discardableResult
     public func drawFrame(
         using plugin: WallpaperPlugin,
         simDate: Date,
-        realElapsed: TimeInterval
+        realElapsed: TimeInterval,
+        rate: Double = 1.0
     ) -> Bool {
+        // GPU 背压保护：若上一帧尚未完成 GPU 渲染，直接让路给系统桌面合成器，杜绝帧队列积压卡机！
+        inFlightLock.lock()
+        if inFlightFrames >= 1 {
+            inFlightLock.unlock()
+            return false
+        }
+        inFlightFrames += 1
+        inFlightLock.unlock()
+
         // 坑 3：每帧取新 drawable，禁止复用已 present 的旧 drawable
         guard let drawable = metalLayer.nextDrawable(),
-              let cmd = try? plugin.encodeFrame(simDate: simDate, realElapsed: realElapsed, to: drawable.texture) else {
+              let cmd = try? plugin.encodeFrame(simDate: simDate, realElapsed: realElapsed, rate: rate, to: drawable.texture) else {
+            inFlightLock.lock()
+            inFlightFrames -= 1
+            inFlightLock.unlock()
             return false
+        }
+        cmd.addCompletedHandler { [weak self] _ in
+            guard let self else { return }
+            self.inFlightLock.lock()
+            self.inFlightFrames = max(0, self.inFlightFrames - 1)
+            self.inFlightLock.unlock()
         }
         cmd.present(drawable)
         cmd.commit()

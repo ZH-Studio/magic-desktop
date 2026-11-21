@@ -257,29 +257,43 @@ def build_concrete_texture(n: int):
 
 
 def build_foam_lace_texture(n: int):
-    print("正在烘焙高反差海浪气泡丝网与飞溅水珠贴图...")
-    _, edge_big, _, _, _ = periodic_voronoi_full(n, 11, seed=2101)
-    _, edge_mid, _, _, _ = periodic_voronoi_full(n, 26, seed=2202)
-    d1_sml, edge_sml, cid_sml, _, _ = periodic_voronoi_full(n, 64, seed=2303)
-    turb = periodic_fbm(n, 8, 5, seed=2404)
-    micro = periodic_fbm(n, 64, 3, seed=2505)
+    print("正在烘焙 v3 照片级多级蜂窝气泡蕾丝网与蓬松浪冠高度贴图...")
+    # 三级尺度嵌套 Voronoi 气泡细胞网：大泡孔 (16x16) + 中泡孔 (38x38) + 细密微泡群 (88x88)
+    d1_big, edge_big, cid_big, _, _ = periodic_voronoi_full(n, 16, seed=2101)
+    d1_mid, edge_mid, cid_mid, _, _ = periodic_voronoi_full(n, 38, seed=2202)
+    d1_sml, edge_sml, cid_sml, _, _ = periodic_voronoi_full(n, 88, seed=2303)
+    turb_low = periodic_fbm(n, 6, 4, seed=2404)
+    turb_med = periodic_fbm(n, 20, 4, seed=2455)
+    micro    = periodic_fbm(n, 72, 3, seed=2505)
 
-    thick_core = np.clip((turb - 0.34) * 2.3, 0.0, 1.0) * (0.72 + 0.28 * micro)
-    web_big = np.exp(-edge_big * 18.0)
-    web_mid = np.exp(-edge_mid * 24.0)
-    web_sml = np.exp(-edge_sml * 30.0)
-    lace = np.clip(web_big * 0.90 + web_mid * 0.68 + web_sml * 0.42, 0.0, 1.0) * np.clip(0.30 + 1.05 * turb, 0.0, 1.0)
+    # R 通道：浓密蓬松的菜花状翻滚浪冠泡沫簇（边缘呈细碎气泡颗粒阶跃，拒绝平滑烟雾感！）
+    clump_field = turb_low * 0.52 + turb_med * 0.34 + micro * 0.24 - d1_mid * 0.18
+    thick_core  = np.clip((clump_field - 0.42) * 3.4, 0.0, 1.0)
+    thick_core  = (thick_core ** 0.75) * (0.78 + 0.22 * (cid_sml > 0.25))
 
-    # B: 撞击礁石飞溅的独立水珠与细沫颗粒
-    droplet = np.exp(-(d1_sml * d1_sml) * 22.0) * (cid_sml > 0.45)
-    spray = np.clip(droplet * 0.85 + np.clip((micro - 0.55) * 2.8, 0.0, 1.0) * 0.45, 0.0, 1.0)
-    alpha = np.clip(thick_core * 0.60 + lace * 0.80 + spray * 0.35, 0.0, 1.0)
+    # G 通道：高锐度海面拉伸气泡蕾丝网（网眼中心 0.0 完全透出清澈海水，网丝锋利洁白，交汇节点微加粗！）
+    strand_big = np.exp(-edge_big * 32.0)
+    strand_mid = np.exp(-edge_mid * 36.0) * np.clip((edge_big - 0.02) * 14.0, 0.25, 1.0)
+    strand_sml = np.exp(-edge_sml * 40.0) * np.clip(turb_med * 1.4 - 0.25, 0.0, 1.0)
+    raw_web    = np.maximum(strand_big * 0.96, np.maximum(strand_mid * 0.82, strand_sml * 0.65))
+    # 斑块调制使气泡网自然成片聚集而非全海面均匀铁丝网
+    patch_mask = np.clip((turb_low * 0.7 + turb_med * 0.4 - 0.26) * 2.2, 0.0, 1.0)
+    lace       = np.clip(raw_web * patch_mask * (0.75 + 0.35 * micro), 0.0, 1.0)
+
+    # B 通道：离散针尖级微气泡与飞溅水珠星群
+    droplet1 = np.exp(-(d1_sml * d1_sml) * 38.0) * (cid_sml > 0.52)
+    droplet2 = np.clip((micro - 0.66) * 3.8, 0.0, 1.0) ** 1.4
+    spray    = np.clip(droplet1 * 0.95 + droplet2 * 0.65, 0.0, 1.0)
+
+    # A 通道：三维蓬松泡沫团微高度场（用于 Shader 法线凹凸，赋予厚白沫真实积雪/蛋白霜立体颗粒阴影！）
+    dome_mid = np.sqrt(np.maximum(0.0, 1.0 - np.clip(d1_mid * 2.2, 0.0, 1.0) ** 2))
+    foam_height = np.clip(thick_core * 0.55 + dome_mid * thick_core * 0.28 + lace * 0.22 + micro * 0.15, 0.0, 1.0)
 
     rgba = np.zeros((n, n, 4), dtype=np.uint8)
     rgba[:, :, 0] = np.round(thick_core * 255.0).astype(np.uint8)
     rgba[:, :, 1] = np.round(lace * 255.0).astype(np.uint8)
     rgba[:, :, 2] = np.round(spray * 255.0).astype(np.uint8)
-    rgba[:, :, 3] = np.round(alpha * 255.0).astype(np.uint8)
+    rgba[:, :, 3] = np.round(foam_height * 255.0).astype(np.uint8)
     return Image.fromarray(rgba, "RGBA")
 
 

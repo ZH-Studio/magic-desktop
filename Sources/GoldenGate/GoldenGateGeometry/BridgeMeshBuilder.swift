@@ -82,9 +82,9 @@ public enum BridgeMeshBuilder {
                     topHalfExtent: SIMD2<Float>(t.coreX * 0.97, t.coreZ * 0.96),
                     material: .steelOrange,
                     uvScale: 0.06,
-                    bottomAO: 0.82, topAO: 0.98
+                    bottomAO: 0.68, topAO: 0.96
                 )
-                // 南北两侧退台翼箱（比核心箱窄，形成鲜明的内外阶梯凹槽立体折面！）
+                // 南北两侧退台翼箱（比核心箱窄，交界退台凹槽处压深 AO 塑造厚重钢铁折面阴影！）
                 m.addTaperedBox(
                     centerBottom: SIMD3<Float>(lx, t.y0, towerZ),
                     bottomHalfExtent: SIMD2<Float>(t.wingX, t.wingZ),
@@ -92,7 +92,17 @@ public enum BridgeMeshBuilder {
                     topHalfExtent: SIMD2<Float>(t.wingX * 0.96, t.wingZ * 0.94),
                     material: .steelOrange,
                     uvScale: 0.06,
-                    bottomAO: 0.76, topAO: 0.95
+                    bottomAO: 0.56, topAO: 0.88
+                )
+                // 每级退台顶部的重型水平钢压檐法兰（Horizontal Strut Cap Flange）
+                m.addTaperedBox(
+                    centerBottom: SIMD3<Float>(lx, t.y1 - 0.85, towerZ),
+                    bottomHalfExtent: SIMD2<Float>(t.coreX + 0.22, t.wingZ * 0.95),
+                    topY: t.y1,
+                    topHalfExtent: SIMD2<Float>(t.coreX + 0.16, t.wingZ * 0.93),
+                    material: .steelOrange,
+                    uvScale: 0.08,
+                    bottomAO: 0.52, topAO: 0.98
                 )
                 if detailed {
                     // 西立面竖向 Art Deco 凸肋条
@@ -221,39 +231,66 @@ public enum BridgeMeshBuilder {
             let ybBot = ybTop - deckTrussDepth
 
             for sideX in [-deckHalfWidth, deckHalfWidth] as [Float] {
+                // 西侧外立面受天光与海面反光更通透，东侧内弦杆与桥底深藏在桥面板阴影笼中（消除塑料透亮感！）
+                let sideCavity: Float = sideX < 0 ? 1.0 : 0.62
                 let a = SIMD3<Float>(sideX, yaTop - 0.9, za)
                 let b = SIMD3<Float>(sideX, ybTop - 0.9, zb)
                 let c = SIMD3<Float>(sideX, ybBot, zb)
                 let d = SIMD3<Float>(sideX, yaBot, za)
 
-                // 纤细精密弦杆与腹杆（0.42m..0.68m 真实钢梁比例！）
-                m.addBeam(from: a, to: b, width: 0.65, depth: 0.72, material: .steelOrange, ao: 0.94)
-                m.addBeam(from: d, to: c, width: 0.58, depth: 0.65, material: .steelOrange, ao: 0.68)
-                m.addBeam(from: d, to: a, width: 0.44, depth: 0.48, material: .steelOrange, ao: 0.78)
+                // 重工业工字钢弦杆与腹杆 + 桁架节点铆接连接钢板（Gusset Plates）
+                m.addBeam(from: a, to: b, width: 0.68, depth: 0.76, material: .steelOrange, ao: 0.82 * sideCavity)
+                m.addBeam(from: d, to: c, width: 0.62, depth: 0.68, material: .steelOrange, ao: 0.56 * sideCavity)
+                m.addBeam(from: d, to: a, width: 0.46, depth: 0.52, material: .steelOrange, ao: 0.62 * sideCavity)
                 if i % 2 == 0 {
-                    m.addBeam(from: a, to: c, width: 0.42, depth: 0.45, material: .steelOrange, ao: 0.74)
+                    m.addBeam(from: a, to: c, width: 0.44, depth: 0.48, material: .steelOrange, ao: 0.58 * sideCavity)
                 } else {
-                    m.addBeam(from: d, to: b, width: 0.42, depth: 0.45, material: .steelOrange, ao: 0.74)
+                    m.addBeam(from: d, to: b, width: 0.44, depth: 0.48, material: .steelOrange, ao: 0.58 * sideCavity)
+                }
+                // 真实钢桁架上下弦铆接节点板（Gusset Plate，打破细塑料棍感，赋予重型机械铆接体量！）
+                if za < 420.0 {
+                    m.addTaperedBox(
+                        centerBottom: SIMD3<Float>(sideX, yaBot - 0.12, za),
+                        bottomHalfExtent: SIMD2<Float>(0.36, 0.78),
+                        topY: yaBot + 1.05,
+                        topHalfExtent: SIMD2<Float>(0.36, 0.52),
+                        material: .steelOrange, uvScale: 0.12,
+                        bottomAO: 0.48 * sideCavity, topAO: 0.64 * sideCavity, includeTopCap: false
+                    )
+                    m.addTaperedBox(
+                        centerBottom: SIMD3<Float>(sideX, yaTop - 1.85, za),
+                        bottomHalfExtent: SIMD2<Float>(0.36, 0.55),
+                        topY: yaTop - 0.65,
+                        topHalfExtent: SIMD2<Float>(0.36, 0.82),
+                        material: .steelOrange, uvScale: 0.12,
+                        bottomAO: 0.58 * sideCavity, topAO: 0.78 * sideCavity, includeTopCap: false
+                    )
                 }
             }
 
-            // 底部横向联结梁与平面交叉斜撑（仰视桥底时可见的精密底网！）
+            // 底部横向联结梁与平面交叉斜撑（深藏桥底阴影内腔，压低 AO 形成真实深邃钢铁腹腔！）
             m.addBeam(
                 from: SIMD3<Float>(-deckHalfWidth, yaBot, za),
                 to:   SIMD3<Float>( deckHalfWidth, yaBot, za),
-                width: 0.45, depth: 0.50, material: .steelOrange, ao: 0.52
+                width: 0.48, depth: 0.55, material: .steelOrange, ao: 0.30
+            )
+            // 桥面板下紧贴的横向重型工字钢横梁（Floorbeams）
+            m.addBeam(
+                from: SIMD3<Float>(-deckHalfWidth, yaTop - 1.05, za),
+                to:   SIMD3<Float>( deckHalfWidth, yaTop - 1.05, za),
+                width: 0.52, depth: 0.75, material: .steelOrange, ao: 0.24
             )
             if i % 2 == 0 {
                 m.addBeam(
                     from: SIMD3<Float>(-deckHalfWidth, yaBot, za),
                     to:   SIMD3<Float>( deckHalfWidth, ybBot, zb),
-                    width: 0.32, depth: 0.32, material: .steelOrange, ao: 0.48
+                    width: 0.32, depth: 0.32, material: .steelOrange, ao: 0.26
                 )
             } else {
                 m.addBeam(
                     from: SIMD3<Float>( deckHalfWidth, yaBot, za),
                     to:   SIMD3<Float>(-deckHalfWidth, ybBot, zb),
-                    width: 0.32, depth: 0.32, material: .steelOrange, ao: 0.48
+                    width: 0.32, depth: 0.32, material: .steelOrange, ao: 0.26
                 )
             }
         }

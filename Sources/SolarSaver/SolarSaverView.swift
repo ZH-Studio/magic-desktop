@@ -110,10 +110,14 @@ final class SolarSaverView: ScreenSaverView {
 
     private func syncDrawableSize() {
         guard let layer = metalLayer else { return }
-        let scale = convertToBacking(NSRect(x: 0, y: 0, width: 1, height: 1)).width
+        let nativeScale = convertToBacking(NSRect(x: 0, y: 0, width: 1, height: 1)).width
+        let longEdge = max(frame.width, frame.height) * nativeScale
+        let scale = (longEdge > 1920 && max(frame.width, frame.height) > 0)
+            ? (1920.0 / max(frame.width, frame.height))
+            : nativeScale
         layer.contentsScale = scale
         layer.frame = CGRect(origin: .zero, size: frame.size)
-        layer.drawableSize = CGSize(width: frame.width * scale, height: frame.height * scale)
+        layer.drawableSize = CGSize(width: round(frame.width * scale), height: round(frame.height * scale))
         makeImageSublayer()
         imageSublayer?.frame = CGRect(origin: .zero, size: layer.bounds.size)
         renderOneFrame()
@@ -222,6 +226,7 @@ final class SolarSaverView: ScreenSaverView {
         guard let cmd = try? plugin.encodeFrame(
             simDate: clock.simulatedDate(at: now),
             realElapsed: clock.realElapsed(at: now),
+            rate: clock.effectiveRate,
             to: tex
         ) else {
             return

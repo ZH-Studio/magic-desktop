@@ -74,16 +74,18 @@ public enum ReefSDFBuilder {
                     }
 
                     // 计算礁石下游背浪尾迹遮蔽（Lee-side Wave Shadow）：
-                    // 顺着 waveDir 在礁石下游 (along > 0) 长度为 meanR * 5.5 的锥形尾流区内衰减波高
+                    // 关键：上游起点必须经 smoothstep 从 0 平滑渐升，严禁阶跃跳变在礁石前方海面切出 90° 垂直假水墙与死白块！
                     if obs.meanR > 0.85 {
                         let along = dx * waveDir.x + dz * waveDir.y
-                        if along > -obs.meanR * 0.3 && along < obs.meanR * 6.0 {
+                        if along > 0.0 && along < obs.meanR * 6.0 {
                             let cross = abs(dx * wavePerp.x + dz * wavePerp.y)
-                            let wakeHalfW = obs.meanR * (0.95 + 0.22 * max(along, 0.0) / obs.meanR)
+                            let wakeHalfW = obs.meanR * (1.05 + 0.24 * along / obs.meanR)
                             if cross < wakeHalfW {
                                 let crossFade = 1.0 - cross / wakeHalfW
-                                let alongFade = 1.0 - max(0.0, along) / (obs.meanR * 6.0)
-                                let atten = 1.0 - 0.68 * crossFade * crossFade * alongFade
+                                let tUp = min(max(along / (obs.meanR * 1.35), 0.0), 1.0)
+                                let upstreamRamp = tUp * tUp * (3.0 - 2.0 * tUp)
+                                let alongFade = (1.0 - along / (obs.meanR * 6.0)) * upstreamRamp
+                                let atten = 1.0 - 0.62 * crossFade * crossFade * alongFade
                                 shadow = min(shadow, atten)
                             }
                         }

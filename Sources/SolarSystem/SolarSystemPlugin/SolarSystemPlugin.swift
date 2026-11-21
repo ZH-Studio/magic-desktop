@@ -52,7 +52,7 @@ public final class SolarSystemPlugin: WallpaperPlugin {
         return FrameScheduler.renderInterval(maxVisualAngularSpeed: snap.maxVisualAngularSpeed * rate)
     }
 
-    public func encodeFrame(simDate: Date, realElapsed: TimeInterval, to target: MTLTexture) throws -> MTLCommandBuffer {
+    public func encodeFrame(simDate: Date, realElapsed: TimeInterval, rate: Double, to target: MTLTexture) throws -> MTLCommandBuffer {
         if renderer == nil {
             try prepare(device: target.device)
         }

@@ -332,6 +332,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let timer = Timer(timeInterval: 1.0 / 24.0, repeats: true) { [weak self] _ in
                 self?.renderOnce()
             }
+            timer.tolerance = 0.002 // 2ms 精确触发窗口，消除系统默认合并抖动导致海浪忽快忽慢
             RunLoop.main.add(timer, forMode: .common)
             renderTimer = timer
             return
@@ -364,7 +365,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         _ = sc.renderAllScreens(
             using: activePlugin,
             simDate: clock.simulatedDate(at: now),
-            realElapsed: clock.realElapsed(at: now)
+            realElapsed: clock.realElapsed(at: now),
+            rate: clock.effectiveRate
         )
     }
 }

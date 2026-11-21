@@ -58,7 +58,7 @@ struct WallpaperKitTests {
             }
             func prepare(device: MTLDevice) throws {}
             func saverFrameInterval(simDate: Date, rate: Double, aspect: Double) -> TimeInterval { 60 }
-            func encodeFrame(simDate: Date, realElapsed: TimeInterval, to target: MTLTexture) throws -> MTLCommandBuffer {
+            func encodeFrame(simDate: Date, realElapsed: TimeInterval, rate: Double, to target: MTLTexture) throws -> MTLCommandBuffer {
                 fatalError("unused in menu test")
             }
         }

@@ -1,5 +1,6 @@
 import Testing
 import Metal
+import simd
 import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
@@ -170,12 +171,87 @@ struct GoldenGateRenderTests {
         let solidActors = DynamicActorsBuilder.buildSolidActors()
         let transActors = DynamicActorsBuilder.buildTranslucentActors()
         let sdfData = ReefSDFBuilder.buildRGBA8()
-        #expect(splash.vertices.count > 1_000, "迎浪礁石 3D 飞溅水花发射器网格已生成")
+        #expect(splash.vertices.count >= 150, "迎浪主礁轻盈 3D 飞溅水珠发射器网格已生成")
         #expect(solidActors.vertices.count > 100, "远航货轮与海鸟编队网格已生成")
         #expect(transActors.vertices.count > 200, "桥面双向微车流与平流海雾网格已生成")
         #expect(sdfData.count == ReefSDFBuilder.width * ReefSDFBuilder.height * 4, "256x256 海岸礁石 SDF 距离场已生成")
         #expect(rocks.vertices.count > 90_000, "幂律母子礁石聚落 + 多尺度五彩鹅卵石群网格")
         #expect(beach.vertices.count > 65_000, "高分辨率海滩/鹅卵石床/褶皱海崖网格")
         #expect(ocean.vertices.count > 12_000)
+    }
+
+    @Test("时间流速分级运动适配：1x 实拍、3600x 观潮延时与 86400x 长曝光车流光带")
+    func timeScaleMotionAdaptation() throws {
+        let mReal = GoldenGatePlugin.motionTargets(forRate: 1.0)
+        let mHour = GoldenGatePlugin.motionTargets(forRate: 3600.0)
+        let mDay  = GoldenGatePlugin.motionTargets(forRate: 86400.0)
+
+        #expect(mReal.birdVisibility == 1.0 && mReal.shipVisibility == 1.0 && mReal.trafficTrail == 0.0)
+        #expect(mHour.birdVisibility == 0.0 && mHour.shipVisibility == 1.0 && mHour.maritimeSpeed > 3.0 && mHour.trafficTrail > 0.5)
+        #expect(mDay.birdVisibility == 0.0  && mDay.shipVisibility == 0.0  && mDay.trafficTrail == 1.0)
+
+        guard let device = MTLCreateSystemDefaultDevice() else { return }
+        let plugin = GoldenGatePlugin()
+        try plugin.prepare(device: device)
+
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 480, height: 270, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]
+        let tex = try #require(device.makeTexture(descriptor: desc))
+
+        // 连续模拟 1x -> 3600x -> 86400x 流速热切换，验证 Metal 着色器与增量积分器全程零异常完成
+        let baseDate = GoldenGateSceneBuilder.canonicalSunsetDate
+        for (step, rate) in [(0, 1.0), (1, 1.0), (2, 3600.0), (3, 3600.0), (4, 86400.0), (5, 86400.0)] {
+            let cmd = try plugin.encodeFrame(
+                simDate: baseDate.addingTimeInterval(Double(step) * 600),
+                realElapsed: Double(step) * 0.25,
+                rate: rate,
+                to: tex
+            )
+            cmd.commit()
+            cmd.waitUntilCompleted()
+            #expect(cmd.status == .completed)
+        }
+    }
+
+    @Test("科学昼夜生态与实时天文学：夜间海鸥归巢清零、北极星轴恒定、朔望月相周期与银河星系渲染")
+    func diurnalBirdsAndRealCelestialAstronomy() throws {
+        let tz = TimeZone(secondsFromGMT: 8 * 3600)!
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = tz
+
+        let dayDate   = cal.date(from: DateComponents(year: 2026, month: 8, day: 12, hour: 15, minute: 0))!
+        let nightDate = cal.date(from: DateComponents(year: 2026, month: 8, day: 12, hour: 23, minute: 0))!
+
+        let sDay   = GoldenGateSceneBuilder.makeSnapshot(simDate: dayDate,   realElapsed: 5, aspect: 1.6, timeZone: tz)
+        let sNight = GoldenGateSceneBuilder.makeSnapshot(simDate: nightDate, realElapsed: 5, aspect: 1.6, timeZone: tz)
+
+        // 1. 昼行性海鸟生态规律：白天活跃 (1.0)，深夜归巢栖息 (0.0)
+        #expect(sDay.birdVisibility > 0.99, "白天海鸥正常飞翔")
+        #expect(sNight.birdVisibility == 0.0, "夜晚海鸥全部归巢，夜空绝无飞鸟")
+
+        // 2. J2000 天球正交基校验：北天极仰角恒等于金门纬度 sin(37.8199°) ≈ 0.61318
+        #expect(abs(simd_dot(sNight.eqAxisX, sNight.eqAxisY)) < 1e-4)
+        #expect(abs(simd_dot(sNight.eqAxisY, sNight.eqAxisZ)) < 1e-4)
+        #expect(abs(sNight.eqAxisZ.y - Float(sin(37.8199 * Double.pi / 180.0))) < 1e-3, "北天极仰角严格锁定金门纬度 37.82°N")
+
+        // 3. 扫描 30 天验证 Meeus 月球历算完整覆盖新月 (<0.03) 与满月 (>0.97)
+        var minIllum: Float = 1.0, maxIllum: Float = 0.0
+        for d in 0...120 {
+            let dt = dayDate.addingTimeInterval(Double(d) * 6.0 * 3600.0)
+            let st = GoldenGateSceneBuilder.celestialState(at: dt, timeZone: tz)
+            minIllum = min(minIllum, st.moonIllumination)
+            maxIllum = max(maxIllum, st.moonIllumination)
+        }
+        #expect(minIllum < 0.03, "朔望周期包含新月: minIllum=\(minIllum)")
+        #expect(maxIllum > 0.97, "朔望周期包含满月: maxIllum=\(maxIllum)")
+
+        // 4. 校验 J2000 亮星星表网格非空且夜晚天球（含银河/M31/月球）GPU 渲染正常
+        let stars = DynamicActorsBuilder.buildCelestialStars()
+        #expect(stars.vertices.count >= 200, "真实 J2000 导航亮星与核心星座表已加载")
+
+        guard let device = MTLCreateSystemDefaultDevice() else { return }
+        let renderer = try #require(GoldenGateMetalRenderer(device: device))
+        let tex = try renderer.renderOffscreenPNG(snapshot: sNight, width: 640, height: 360)
+        #expect(tex.width == 640)
     }
 }

@@ -236,14 +236,16 @@ public enum MarshallsBeachBuilder {
 
             let groundY = terrainHeight(x: x, z: z)
             // 强烈幂律尺度分布：大量 10cm~24cm 精致小卵石 + 适量 28cm~58cm 中型圆卵石！
+            // 小卵石（<26cm）屏幕占比仅数像素，采用 1 级细分消除亚像素微三角光栅浪费，中型卵石保留 2 级圆润轮廓
             let sizeScale: Float = 0.09 + pow(rS, 2.2) * 0.52
             let rx = sizeScale * (1.12 + 0.25 * sin(fi * 2.1))
             let ry = sizeScale * 0.54 * (0.88 + 0.24 * cos(fi * 1.7))
             let rz = sizeScale * (0.94 + 0.24 * sin(fi * 2.9))
-            add(x, groundY + ry * 0.36 - 0.04, z, rx, ry, rz, fi * 1.53, 2, .roundedCobble, splash: 0.0, 2000 + i)
+            let cobSub = sizeScale > 0.26 ? 2 : 1
+            add(x, groundY + ry * 0.36 - 0.04, z, rx, ry, rz, fi * 1.53, cobSub, .roundedCobble, splash: 0.0, 2000 + i)
         }
 
-        // 5. 湿沙滩潮间带（sx - 0.8m .. sx + 2.8m）散落半埋在湿沙里的 160 颗扁平海滩碎砾石与中小湿卵石（打破光洁湿沙带，还原原片丰富岸线细节！）
+        // 5. 湿沙滩潮间带（sx - 0.8m .. sx + 2.8m）散落半埋在湿沙里的 160 颗扁平海滩碎砾石与中小湿卵石
         for i in 0..<160 {
             let fi = Float(i)
             let rZ = MarinHeadlandsBuilder.hash2(fi, 5.1, seed: 3100 + i)
@@ -251,13 +253,12 @@ public enum MarshallsBeachBuilder {
             let rS = MarinHeadlandsBuilder.hash2(fi, 15.3, seed: 3500 + i)
             let z: Float = -756.0 + pow(rZ, 0.82) * 92.0
             let sx = shorelineX(atZ: z)
-            // 按自然波浪堆积簇聚（Swash Cusps）散落在湿沙带上
             let cuspCluster = sin(z * 0.42 + rX * 1.5)
             if cuspCluster > -0.35 {
                 let x = sx - 0.65 + rX * 3.35
                 let groundY = terrainHeight(x: x, z: z)
                 let sz: Float = 0.07 + pow(rS, 2.4) * 0.38
-                add(x, groundY + sz * 0.16 - 0.02, z, sz * 1.18, sz * 0.42, sz * 0.95, fi * 2.1, 2, .roundedCobble, splash: 0.0, 3800 + i)
+                add(x, groundY + sz * 0.16 - 0.02, z, sz * 1.18, sz * 0.42, sz * 0.95, fi * 2.1, sz > 0.25 ? 2 : 1, .roundedCobble, splash: 0.0, 3800 + i)
             }
         }
 
@@ -344,17 +345,46 @@ public enum MarshallsBeachBuilder {
             }
             let n1 = MarinHeadlandsBuilder.fbm(dir.x * 2.1 + 3.1, dir.y * 2.1 + dir.z * 2.1, seed: 400 + spec.seed)
             let n2 = MarinHeadlandsBuilder.fbm(dir.x * 5.6, dir.z * 5.6 + dir.y * 4.2, seed: 800 + spec.seed)
+
+            let lx: Float
+            let ly: Float
+            let lz: Float
             if spec.style == .roundedCobble {
+                // 鹅卵石：下半部饱满平贴进湿沙砾床，不再底面悬空成小球
                 r *= (0.90 + 0.18 * n1 + 0.04 * (n2 - 0.5))
+                let flatBottomY = dir.y < 0 ? (dir.y * 0.62) : dir.y
+                let baseSpread: Float = dir.y < 0 ? (1.0 + (-dir.y) * 0.22) : 1.0
+                lx = dir.x * r * spec.radii.x * baseSpread
+                ly = flatBottomY * r * spec.radii.y
+                lz = dir.z * r * spec.radii.z * baseSpread
             } else {
-                let strata = floor(n1 * 5.0) / 5.0 * 0.10
-                r *= (0.82 + 0.22 * n1 + strata + 0.10 * (n2 - 0.5))
-                if dir.y < 0 { r *= (1.0 + (-dir.y) * 0.28) }
+                // 海岸巨礁与断层岩：
+                // 1) 地质倾斜沉积/变质节理台阶（Stepped Bedding Terraces），赋予沉重硬朗的大体块折面；
+                // 2) 关键实重感改造：消除球体下半截向中心收尖导致的“空心气球浮水感”！
+                //    下半截水平半径强制保持并向外扩张为宽厚沉海基座裙脚（Basal Gravity Plinth），深深扎入海底基岩！
+                let beddingCoord = dir.y * 3.4 + dir.x * 1.15 - dir.z * 0.65 + n1 * 0.85
+                let terrace = (floor(beddingCoord) + smoothstep(0.55, 0.92, beddingCoord - floor(beddingCoord)) - beddingCoord) * 0.085
+                r *= (0.84 + 0.22 * n1 + terrace + 0.11 * (n2 - 0.5))
+
+                let horizLen = sqrt(max(dir.x * dir.x + dir.z * dir.z, 1e-5))
+                let ux = dir.x / horizLen
+                let uz = dir.z / horizLen
+
+                if dir.y < 0.12 {
+                    // 从腰线往下陡峭扎入海床深处（避免贴水面处摊出水平缓坡台子产生掠射反光，同时消除底部收尖浮水感！）
+                    let rootT = clamp01((0.12 - dir.y) / 1.12)
+                    let blendW = smoothstep(0.0, 0.70, rootT)
+                    let skirtHoriz = horizLen + ((1.03 + 0.14 * rootT) - horizLen) * blendW
+                    lx = ux * skirtHoriz * r * spec.radii.x
+                    lz = uz * skirtHoriz * r * spec.radii.z
+                    ly = (dir.y - rootT * 0.75) * r * spec.radii.y
+                } else {
+                    lx = dir.x * r * spec.radii.x
+                    ly = dir.y * r * spec.radii.y
+                    lz = dir.z * r * spec.radii.z
+                }
             }
 
-            let lx = dir.x * r * spec.radii.x
-            let ly = dir.y * r * spec.radii.y
-            let lz = dir.z * r * spec.radii.z
             let wx = lx * cosY - lz * sinY
             let wz = lx * sinY + lz * cosY
             displaced.append(spec.pos + SIMD3<Float>(wx, ly, wz))
@@ -370,10 +400,10 @@ public enum MarshallsBeachBuilder {
 
         let flatWeight: Float
         switch spec.style {
-        case .roundedCobble: flatWeight = 0.08
-        case .cleavedSlab:   flatWeight = 0.56
-        case .flatTable:     flatWeight = 0.52
-        case .craggyPeak:    flatWeight = spec.subdivisions >= 3 ? 0.44 : 0.32
+        case .roundedCobble: flatWeight = 0.10
+        case .cleavedSlab:   flatWeight = 0.72
+        case .flatTable:     flatWeight = 0.68
+        case .craggyPeak:    flatWeight = spec.subdivisions >= 3 ? 0.62 : 0.48
         }
 
         let uvSeedOffset = SIMD2<Float>(
@@ -393,7 +423,9 @@ public enum MarshallsBeachBuilder {
                 let sN = simd_normalize(smoothNorm[idx] + SIMD3<Float>(0, 1e-4, 0))
                 let n = simd_normalize(faceN * flatWeight + sN * (1.0 - flatWeight))
                 let uv = SIMD2<Float>((wp.x * 0.75 + wp.z * 0.55) * 0.08, (wp.y * 0.85 + wp.z * 0.25) * 0.08) + uvSeedOffset
-                let ao = 0.56 + 0.44 * clamp01(n.y * 0.55 + 0.45)
+                // 压实岩体下部与朝下折面的重力环境光遮蔽（Basal Grounding AO），赋予百吨巨岩稳沉压地的实重感！
+                let relH = clamp01((wp.y - spec.pos.y) / max(spec.radii.y * 1.35, 0.15) * 0.5 + 0.45)
+                let ao = (0.34 + 0.66 * clamp01(n.y * 0.52 + 0.48)) * (0.52 + 0.48 * relH)
                 m.vertices.append(GGVertex(position: wp, normal: n, uv: uv, material: .coastalRock, variant: rockVariant, ao: ao))
             }
             m.indices.append(contentsOf: [base, base + 1, base + 2])
@@ -411,9 +443,9 @@ public enum MarshallsBeachBuilder {
         // 主涌浪来向为 (-0.90, -0.43) -> 礁石迎浪撞击面位于礁石中心的西偏南边缘！
         let incomingWaveNormal = simd_normalize(SIMD2<Float>(-0.90, -0.43))
 
-        for (rIdx, spec) in rocks.enumerated() where spec.splashScale > 0.05 {
-            // 每块迎浪礁石在其迎浪弧段布置 9 片交错角度的 3D 抛射水花羽流扇片（Plume Ribbons）
-            let plumeCount = 9
+        for (rIdx, spec) in rocks.enumerated() where spec.splashScale >= 1.65 {
+            // 仅在近中景主迎浪大礁挂载 3 片错开角度的轻盈抛射飞沫水珠扇（杜绝 9 层重叠糊成实心白膏药块！）
+            let plumeCount = 3
             for p in 0..<plumeCount {
                 let fp = Float(p)
                 let arcFrac = (fp / Float(plumeCount - 1)) * 2.0 - 1.0 // -1 .. +1 环绕迎浪面弧段
@@ -454,7 +486,7 @@ public enum MarshallsBeachBuilder {
         while z < 4800.0 {
             zRows.append(z)
             let d = max(0.0, z - (-745.0))
-            let step: Float = (z < -610.0) ? (0.50 + d * 0.010) : max(2.2, d * 0.048)
+            let step: Float = (z < -610.0) ? (0.68 + d * 0.015) : max(2.8, d * 0.062)
             z += step
         }
 
@@ -463,15 +495,15 @@ public enum MarshallsBeachBuilder {
         while x > -3400.0 {
             xCols.append(x)
             let d = abs(x - (-112.0))
-            let step: Float = (d < 85.0) ? (0.60 + d * 0.016) : max(3.0, d * 0.065)
+            let step: Float = (d < 85.0) ? (0.78 + d * 0.022) : max(3.8, d * 0.082)
             x -= step
         }
         xCols.reverse()
-        x = -112.0 + 0.60
+        x = -112.0 + 0.78
         while x < 950.0 {
             xCols.append(x)
             let d = abs(x - (-112.0))
-            let step: Float = (d < 95.0) ? (0.60 + d * 0.016) : max(3.0, d * 0.065)
+            let step: Float = (d < 95.0) ? (0.78 + d * 0.022) : max(3.8, d * 0.082)
             x += step
         }
 

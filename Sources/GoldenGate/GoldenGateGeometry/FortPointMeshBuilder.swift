@@ -116,8 +116,9 @@ public enum FortPointMeshBuilder {
         let zSpan = archNorthZ - archSouthZ
 
         for (rIdx, rx) in ribXs.enumerated() {
-            let isOuter = (rIdx == 0 || rIdx == 3)
-            let aoScale: Float = isOuter ? 0.94 : 0.68
+            let isWestOuter = (rIdx == 0)
+            // 西外肋直面太平洋天光，拱腹内侧三道钢肋层层递进压深内腔遮蔽 AO，塑造深邃厚重的三维钢铁拱笼！
+            let aoScale: Float = isWestOuter ? 0.92 : (rIdx == 1 ? 0.46 : (rIdx == 2 ? 0.38 : 0.52))
             var prevTop: SIMD3<Float>?
             var prevBot: SIMD3<Float>?
 
@@ -278,33 +279,69 @@ public enum FortPointMeshBuilder {
                       width: 0.48, depth: 0.50, material: .steelOrange, ao: 0.84)
         }
 
-        // 2. 南侧大型暖米色混凝土锚碇挡墙（精确复刻图 1 右下中景：北低 29m 向南阶梯抬升至 38m，留出上方 38..60m 钢排架通透视野！）
-        // 北段矮墙（紧邻 Pylon S2 南侧，z = -468..-512，顶高 29.5m）
+        // 2. 南侧大型混凝土锚碇挡墙（带 Art Deco 竖向扶壁柱、内凹壁龛与挑檐压顶，消除光秃大盒子积木感！）
         m.addTaperedBox(
             centerBottom: SIMD3<Float>(3.5, 0.0, -490.0),
             bottomHalfExtent: SIMD2<Float>(17.2, 22.5),
             topY: 29.5,
             topHalfExtent: SIMD2<Float>(16.8, 22.0),
             material: .concretePylon,
-            uvScale: 0.032, bottomAO: 0.76, topAO: 0.96
+            uvScale: 0.032, bottomAO: 0.68, topAO: 0.92
         )
-        // 南段主锚碇墙（z = -512..-610，顶高从 33m 缓升至 38.5m，带顶部挑檐阴影线！）
+        m.addTaperedBox(
+            centerBottom: SIMD3<Float>(3.3, 29.5, -490.0),
+            bottomHalfExtent: SIMD2<Float>(17.3, 22.6),
+            topY: 30.8,
+            topHalfExtent: SIMD2<Float>(17.3, 22.6),
+            material: .concretePylon,
+            uvScale: 0.05, bottomAO: 0.85, topAO: 0.98
+        )
+        for pz in stride(from: -506.0 as Float, through: -474.0, by: 10.5) {
+            m.addTaperedBox(
+                centerBottom: SIMD3<Float>(-13.6, 1.0, pz),
+                bottomHalfExtent: SIMD2<Float>(0.65, 1.6),
+                topY: 29.3,
+                topHalfExtent: SIMD2<Float>(0.52, 1.35),
+                material: .concretePylon,
+                uvScale: 0.045, bottomAO: 0.74, topAO: 0.96
+            )
+        }
+
+        // 南段主锚碇巨墙（z = -512..-610，西立面排布 7 道厚重 Art Deco 扶壁柱塑造强烈竖向阴影韵律！）
         m.addTaperedBox(
             centerBottom: SIMD3<Float>(3.5, 0.0, -561.0),
-            bottomHalfExtent: SIMD2<Float>(17.6, 49.5),
+            bottomHalfExtent: SIMD2<Float>(17.4, 49.5),
             topY: 36.5,
-            topHalfExtent: SIMD2<Float>(17.2, 49.0),
+            topHalfExtent: SIMD2<Float>(16.9, 49.0),
             material: .concretePylon,
-            uvScale: 0.030, bottomAO: 0.78, topAO: 0.98
+            uvScale: 0.030, bottomAO: 0.66, topAO: 0.92
         )
-        // 墙顶混凝土外挑压顶帽梁（Coping Ledge）
+        for pz in stride(from: -603.0 as Float, through: -519.0, by: 14.0) {
+            m.addTaperedBox(
+                centerBottom: SIMD3<Float>(-13.8, 0.0, pz),
+                bottomHalfExtent: SIMD2<Float>(0.85, 2.2),
+                topY: 36.4,
+                topHalfExtent: SIMD2<Float>(0.68, 1.85),
+                material: .concretePylon,
+                uvScale: 0.045, bottomAO: 0.72, topAO: 0.98
+            )
+        }
+        // 墙顶双阶梯外挑压顶帽梁与内凹阴影线（Coping Ledge & Frieze）
         m.addTaperedBox(
-            centerBottom: SIMD3<Float>(3.2, 36.5, -561.0),
-            bottomHalfExtent: SIMD2<Float>(17.9, 49.6),
-            topY: 38.0,
-            topHalfExtent: SIMD2<Float>(17.9, 49.6),
+            centerBottom: SIMD3<Float>(3.2, 35.4, -561.0),
+            bottomHalfExtent: SIMD2<Float>(17.5, 49.4),
+            topY: 36.5,
+            topHalfExtent: SIMD2<Float>(17.6, 49.5),
             material: .concretePylon,
-            uvScale: 0.05, bottomAO: 0.92, topAO: 1.0
+            uvScale: 0.05, bottomAO: 0.55, topAO: 0.85
+        )
+        m.addTaperedBox(
+            centerBottom: SIMD3<Float>(3.0, 36.5, -561.0),
+            bottomHalfExtent: SIMD2<Float>(18.0, 49.7),
+            topY: 38.0,
+            topHalfExtent: SIMD2<Float>(18.0, 49.7),
+            material: .concretePylon,
+            uvScale: 0.05, bottomAO: 0.90, topAO: 1.0
         )
     }
 }
