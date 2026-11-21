@@ -56,6 +56,12 @@ let package = Package(
             path: "Sources/GoldenGate/GoldenGatePlugin"
         ),
 
+        // MARK: - 壁纸包 3：索诺玛天际（独立目录层次 Sources/SonomaHorizon/）
+        .target(
+            name: "SonomaHorizonCore",
+            path: "Sources/SonomaHorizon/SonomaHorizonCore"
+        ),
+
         // MARK: - 系统屏保设置通道（PaperSaverKit，MIT）
         .target(
             name: "PaperSaverKit",
@@ -80,6 +86,10 @@ let package = Package(
         .testTarget(
             name: "GoldenGateTests",
             dependencies: ["GoldenGateCore", "GoldenGateGeometry", "GoldenGateRenderer", "GoldenGatePlugin"]
+        ),
+        .testTarget(
+            name: "SonomaHorizonTests",
+            dependencies: ["SonomaHorizonCore", "WallpaperKit"]
         ),
         .testTarget(name: "EphemerisKitTests", dependencies: ["EphemerisKit"]),
         .testTarget(name: "SceneMapperTests", dependencies: ["SceneMapper"]),
