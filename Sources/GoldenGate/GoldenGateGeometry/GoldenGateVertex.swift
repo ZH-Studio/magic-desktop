@@ -29,13 +29,25 @@ public struct GGVertex {
         normal: SIMD3<Float>,
         uv: SIMD2<Float>,
         material: GGMaterial,
+        variant: Float = 0.0,
         ao: Float = 1.0
     ) {
         self.position = position
         self.normal = normal
         self.uv = uv
-        self.materialID = Float(material.rawValue)
+        self.materialID = Float(material.rawValue) + min(max(variant, 0.0), 0.98)
         self.ao = ao
+    }
+}
+
+/// 3D 礁石迎浪飞溅水花（Splash Plume & Backlit Droplets）顶点（32 字节对齐）
+public struct GGSplashVertex {
+    public var anchorAndScale: SIMD4<Float> // xyz = 礁石迎浪面基点世界坐标, w = 水花高度尺度
+    public var uvAndParams: SIMD4<Float>    // xy = 扇面局部坐标(u ∈ [-1,1], v ∈ [0,1]), z = 喷射偏角, w = 随机种子
+
+    public init(anchor: SIMD3<Float>, scale: Float, u: Float, v: Float, azimuth: Float, seed: Float) {
+        self.anchorAndScale = SIMD4<Float>(anchor.x, anchor.y, anchor.z, scale)
+        self.uvAndParams = SIMD4<Float>(u, v, azimuth, seed)
     }
 }
 

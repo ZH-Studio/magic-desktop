@@ -39,6 +39,11 @@ struct GGOceanVertexIn {
     float  pad          [[attribute(2)]];
 };
 
+struct GGSplashVertexIn {
+    float4 anchorAndScale [[attribute(0)]]; // xyz=anchor, w=scale
+    float4 uvAndParams    [[attribute(1)]]; // x=u(-1..1), y=v(0..1), z=azimuth, w=seed
+};
+
 float gg_hash(float2 p) {
     return fract(sin(dot(p, float2(127.1, 311.7))) * 43758.5453123);
 }
@@ -153,12 +158,14 @@ fragment float4 gg_opaque_fragment(GGVOut in [[stage_in]],
                                    texture2d<float> cobbleNormal [[texture(3)]],
                                    texture2d<float> concreteAlb  [[texture(4)]],
                                    sampler smp [[sampler(0)]]) {
-    float3 n = normalize(in.normal);
-    float3 v = normalize(u.camPos.xyz - in.worldPos);
-    float dist = length(u.camPos.xyz - in.worldPos);
-    uint mat = uint(in.materialID + 0.5);
+    float3 n = in.normal * rsqrt(max(dot(in.normal, in.normal), 1e-8));
+    float3 toCamVec = u.camPos.xyz - in.worldPos;
+    float dist = sqrt(max(dot(toCamVec, toCamVec), 1e-6));
+    float3 v = toCamVec / dist;
+    uint mat = uint(floor(in.materialID + 1e-4));
+    float rockVar = fract(in.materialID);
     float tideY = u.timeNightGolden.w;
-    // 相对当前潮位的高差（驱动真实的涨退潮湿水线、海藻带与湿沙滩镜面区！）
+    float t = u.timeNightGolden.x;
     float heightAboveTide = in.worldPos.y - tideY;
 
     float3 albedo = float3(0.5);
@@ -206,82 +213,134 @@ fragment float4 gg_opaque_fragment(GGVOut in [[stage_in]],
         roughness = 0.98;
         specStrength = 0.01;
     } else if (mat == 7) {
-        // 潮间带湿润镜面沙滩 → 岸后多色鹅卵石床逐像素平滑自然过渡（彻底消除网格锯齿边界！）
+        // 4K 实拍级加州金褐细沙滩 + 动态冲滩湿水痕（Swash Run-up）+ 潮汐镜面小水洼（Tide Pools）+ 岸后多色鹅卵石床：
         float sInland = in.uv.x;
-        float grain = gg_fbm(in.worldPos.xz * 2.2);
-        float pebbleBlendNoise = (gg_fbm(in.worldPos.xz * 0.35) - 0.5) * 1.8;
-        float cobbleMix = smoothstep(1.6, 3.8, sInland + pebbleBlendNoise);
+        float grainMacro = gg_fbm(in.worldPos.xz * 2.4);
+        float grainMed   = gg_fbm(in.worldPos.xz * 9.5);
+        float grainMicro = gg_noise(in.worldPos.xz * 55.0);
+        // 斑块状鹅卵石簇从水线附近 (0.6m) 即开始与金沙交错穿插（对照 4K 图 6 石沙交织质感！）
+        float pebblePatch = (gg_fbm(in.worldPos.xz * 0.45) - 0.46) * 2.6;
+        float cobbleMix = smoothstep(0.65, 3.2, sInland + pebblePatch);
 
-        float3 drySand = float3(0.35, 0.27, 0.19) * (0.90 + 0.20 * grain);
-        float3 wetSand = float3(0.14, 0.11, 0.085) * (0.92 + 0.16 * grain);
-        float wetFilm = (1.0 - smoothstep(0.06, 0.85, heightAboveTide)) * (1.0 - cobbleMix * 0.75);
-        float3 sandAlb = mix(drySand, wetSand, wetFilm);
+        float swashWave = 0.5 + 0.5 * sin(t * 1.85 - in.worldPos.z * 0.14 + gg_fbm(in.worldPos.xz * 0.25) * 2.5);
+        float dynamicWetLimit = 0.34 + 0.44 * swashWave;
+        float wetFilm = (1.0 - smoothstep(0.04, dynamicWetLimit, heightAboveTide)) * (1.0 - cobbleMix * 0.72);
 
-        // 采样鹅卵石床 PBR 贴图（采用自然尺度 0.22/m，每颗卵石清晰圆润）
-        float2 cobUV = in.worldPos.xz * 0.22;
+        float puddleNoise = gg_fbm(in.worldPos.xz * 0.55 + 3.1);
+        float tidePool = smoothstep(0.56, 0.72, puddleNoise) * (1.0 - smoothstep(0.02, 0.22, heightAboveTide)) * (1.0 - cobbleMix);
+        wetFilm = max(wetFilm, tidePool * 0.96);
+
+        // 真实海滩退潮水痕波纹与砂砾肌理（消除平滑塑料感！）
+        float swashRipples = sin(sInland * 18.0 + grainMacro * 5.0) * 0.5 + 0.5;
+        float3 drySand = float3(0.43, 0.32, 0.20) * (0.84 + 0.24 * grainMacro) * (0.90 + 0.16 * grainMed) * (0.92 + 0.16 * grainMicro);
+        float3 wetSand = float3(0.17, 0.13, 0.09) * (0.86 + 0.20 * grainMacro) * (0.92 + 0.12 * swashRipples);
+        float3 sandAlb = mix(drySand, wetSand, clamp(wetFilm * 1.15, 0.0, 1.0));
+
+        float swashLip = exp(-pow((heightAboveTide - dynamicWetLimit * 0.65) / 0.035, 2.0)) * smoothstep(0.35, 0.75, grainMacro) * (1.0 - cobbleMix);
+        sandAlb = mix(sandAlb, float3(0.76, 0.71, 0.65), swashLip * 0.55);
+
+        float2 cobUV = in.worldPos.xz * 0.25;
         float4 cobAlb = cobbleAlbedo.sample(smp, cobUV);
         float4 cobNrm = cobbleNormal.sample(smp, cobUV);
-        albedo = mix(sandAlb, cobAlb.rgb * 1.25, cobbleMix);
+        albedo = mix(sandAlb, cobAlb.rgb * 1.28, cobbleMix);
 
-        float3 N = normalize(n);
-        float3 upRef = abs(N.y) < 0.95 ? float3(0, 1, 0) : float3(1, 0, 0);
-        float3 T = normalize(cross(upRef, N));
+        float3 N = n;
+        // 沙面真实细沙波痕凹凸法线
+        float sandRipX = ((gg_noise(in.worldPos.xz * 48.0 + float2(0.1, 0.0)) - 0.5) * 0.11 + (swashRipples - 0.5) * 0.07) * (1.0 - tidePool);
+        float sandRipZ = (gg_noise(in.worldPos.xz * 48.0 + float2(0.0, 0.1)) - 0.5) * 0.11 * (1.0 - tidePool);
+        float3 sandN = normalize(N + float3(sandRipX, 0.0, sandRipZ));
+
+        float3 upRef = abs(N.y) < 0.92 ? float3(0, 1, 0) : float3(1, 0, 0);
+        float3 TPre = cross(upRef, N);
+        float3 T = TPre * rsqrt(max(dot(TPre, TPre), 1e-8));
         float3 B = cross(N, T);
         float3 tn = cobNrm.xyz * 2.0 - 1.0;
         float3 cobWorldN = normalize(T * (tn.x * 0.95) + B * (tn.y * 0.95) + N * max(tn.z, 0.35));
-        n = normalize(mix(N, cobWorldN, cobbleMix));
-        ao *= mix(1.0, cobNrm.a, cobbleMix * 0.82);
-        cavityShadow = mix(1.0, pow(cobNrm.a, 2.0), cobbleMix);
+        n = normalize(mix(sandN, cobWorldN, cobbleMix));
+        float safeCobAO = clamp(cobNrm.a, 0.1, 1.0);
+        ao *= mix(1.0, safeCobAO, cobbleMix * 0.85);
+        cavityShadow = mix(1.0, safeCobAO * safeCobAO, cobbleMix);
 
         float3 sunDir = normalize(u.sunDirAndEl.xyz);
         float ndl = max(dot(n, sunDir), 0.0) * cavityShadow;
-        float3 direct = albedo * (u.sunColor.xyz * ndl * (1.0 - u.timeNightGolden.y * 0.85) + u.ambientSky.xyz * 0.95 * ao);
+        float3 hSand = normalize(sunDir + v + float3(0, 1e-4, 0));
+        float sandSparkle = pow(max(dot(n, hSand), 1e-4), mix(28.0, 160.0, wetFilm)) * (0.05 + 0.28 * wetFilm) * (0.5 + 0.7 * grainMicro);
+        float3 direct = albedo * (u.sunColor.xyz * ndl * (1.0 - u.timeNightGolden.y * 0.85) + u.ambientSky.xyz * 0.98 * ao)
+                      + u.sunColor.xyz * sandSparkle * ndl;
 
-        float3 reflDir = reflect(-v, normalize(n + float3((grain - 0.5) * 0.02, 0.0, (grain - 0.5) * 0.02)));
-        reflDir.y = max(reflDir.y, 0.03);
+        float3 reflN = normalize(mix(n, float3(0, 1, 0), tidePool * 0.92));
+        float3 reflDir = reflect(-v, reflN);
+        reflDir.y = max(reflDir.y, 0.04);
         float3 envRefl = gg_skyColor(normalize(reflDir), u);
         float bridgeReflMask = smoothstep(-98.0, -45.0, in.worldPos.x) * (1.0 - smoothstep(-480.0, -350.0, in.worldPos.z));
         envRefl = mix(envRefl, float3(0.76, 0.24, 0.08) * (0.35 + 0.65 * u.timeNightGolden.z), bridgeReflMask * 0.42 * (1.0 - u.timeNightGolden.y));
-        float fresnel = 0.02 + 0.98 * pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 4.0);
-        float3 outSand = mix(direct, envRefl * 0.76, clamp(wetFilm * fresnel * 0.88, 0.0, 0.82));
-        outSand = select(float3(0.15, 0.12, 0.10), clamp(outSand, 0.0, 16.0), isfinite(outSand));
-        return float4(outSand, 1.0);
+        float fresnel = 0.03 + 0.97 * pow(max(1.0 - clamp(dot(reflN, v), 0.0, 1.0), 1e-4), 3.8);
+        float reflWeight = clamp(max(wetFilm * fresnel * 0.88, tidePool * 0.82), 0.0, 0.88);
+        return float4(clamp(mix(direct, envRefl * 0.82, reflWeight), 0.0, 12.0), 1.0);
     } else if (mat == 8 || mat == 11) {
-        // 天然粗糙风化海岸岩石肌理：叠加高频三维岩石矿物砂砾凹凸与层状风化斑块，彻底消除光滑多边形砖块感！
-        float2 warp = float2(gg_fbm(in.worldPos.xz * 0.65), gg_fbm(in.worldPos.yx * 0.65 + 4.3)) - 0.5;
-        float2 rockUV = in.uv * 1.65 + warp * 0.38;
+        // 4K 1:1 真实海岸岩石与五彩石英脉鹅卵石细节：
+        // 每块石头由 rockVar 决定独特岩性（青绿蛇纹石 / 深炭玄武岩 / 暖赭砂岩 / 浅灰花岗岩 + 锐利纯白石英细脉）！
+        float2 warp = float2(gg_fbm(in.worldPos.xz * 0.55), gg_fbm(in.worldPos.yx * 0.55 + 4.3)) - 0.5;
+        float2 rockUV = in.uv * 1.35 + warp * 0.28;
         float4 alb = (mat == 11) ? cobbleAlbedo.sample(smp, rockUV) : rockAlbedo.sample(smp, rockUV);
         float4 nrm = (mat == 11) ? cobbleNormal.sample(smp, rockUV) : rockNormal.sample(smp, rockUV);
 
-        // 三尺度真实海岸岩石颗粒与风化色斑（青绿板岩 + 铁质暖褐 + 粗糙石英砂粒）
-        float cragMacro = gg_fbm(in.worldPos.xz * 0.95 + in.worldPos.y * 1.2);
-        float cragMed   = gg_fbm(in.worldPos.xz * 4.20 - in.worldPos.y * 3.6);
-        float cragFine  = gg_noise(in.worldPos.xz * 18.0 + in.worldPos.y * 14.0);
+        float cragMacro = gg_fbm(in.worldPos.xz * 0.85 + in.worldPos.y * 1.1 + rockVar * 13.0);
+        float cragMed   = gg_fbm(in.worldPos.xz * 3.80 - in.worldPos.y * 3.2);
+        float cragFine  = gg_noise(in.worldPos.xz * 24.0 + in.worldPos.y * 19.0);
 
-        float3 slateTint = mix(float3(0.16, 0.20, 0.20), float3(0.26, 0.21, 0.15), smoothstep(0.35, 0.75, cragMacro));
-        albedo = mix(alb.rgb * 1.25, slateTint * 1.35, 0.48) * (0.78 + 0.44 * cragMed) * (0.88 + 0.24 * cragFine);
+        // 按 rockVar 为不同石头赋予鲜明自然的地质岩性色彩差异（对照 4K 图 6 右下角五彩石滩！）
+        float3 lithoColor;
+        if (rockVar < 0.34) {
+            lithoColor = float3(0.16, 0.23, 0.22); // Franciscan 青灰绿蛇纹岩/绿岩
+        } else if (rockVar < 0.62) {
+            lithoColor = float3(0.11, 0.12, 0.135); // 深炭黑海蚀玄武岩
+        } else if (rockVar < 0.84) {
+            lithoColor = float3(0.26, 0.185, 0.13); // 铁锈暖褐杂砂岩
+        } else {
+            lithoColor = float3(0.30, 0.29, 0.27);  // 浅灰花岗岩卵石
+        }
 
-        float3 N = normalize(n);
-        float3 upRef = abs(N.y) < 0.94 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
-        float3 T = normalize(cross(upRef, N));
+        albedo = mix(alb.rgb * 1.18, lithoColor * (0.85 + 0.35 * cragMacro), 0.58)
+               * (0.80 + 0.38 * cragMed) * (0.88 + 0.24 * cragFine);
+
+        // 约 38% 的石头表面贯穿 1~2 道锐利纯白石英地质细脉（对照 4K 图 6 鹅卵石上的白细纹！）
+        if (rockVar > 0.58) {
+            float veinCoord = in.worldPos.x * (2.6 + rockVar) + in.worldPos.y * 1.9 - in.worldPos.z * 1.4 + cragMed * 0.85;
+            float veinLine = exp(-abs(sin(veinCoord * 3.14159)) * 42.0);
+            albedo = mix(albedo, float3(0.62, 0.60, 0.56), veinLine * 0.78);
+        }
+
+        // 潮间带水线根部暗橄榄绿海藻/藤壶附着带（heightAboveTide ∈ [-0.2, +0.42m]）
+        float algaeBand = (1.0 - smoothstep(0.05, 0.45, heightAboveTide)) * smoothstep(-0.35, -0.05, heightAboveTide);
+        albedo = mix(albedo, float3(0.08, 0.105, 0.065) * (0.7 + 0.6 * cragFine), algaeBand * 0.55);
+
+        float3 N = n;
+        float3 upRef = abs(N.y) < 0.92 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+        float3 TPre = cross(upRef, N);
+        float3 T = TPre * rsqrt(max(dot(TPre, TPre), 1e-8));
         float3 B = cross(N, T);
         float3 tn = nrm.xyz * 2.0 - 1.0;
 
-        // 计算高频粗糙岩石颗粒法线梯度，打碎平滑块面感！
-        float gx = (gg_fbm((in.worldPos.xz + float2(0.04, 0.0)) * 5.5 + in.worldPos.y * 4.0) - gg_fbm((in.worldPos.xz - float2(0.04, 0.0)) * 5.5 + in.worldPos.y * 4.0)) * 2.6
-                 + (gg_noise((in.worldPos.xz + float2(0.015, 0.0)) * 22.0) - 0.5) * 0.65;
-        float gy = (gg_fbm((in.worldPos.xz + float2(0.0, 0.04)) * 5.5 + in.worldPos.y * 4.0) - gg_fbm((in.worldPos.xz - float2(0.0, 0.04)) * 5.5 + in.worldPos.y * 4.0)) * 2.6
-                 + (gg_noise((in.worldPos.xz + float2(0.0, 0.015)) * 22.0) - 0.5) * 0.65;
+        float gx = (gg_fbm((in.worldPos.xz + float2(0.035, 0.0)) * 4.8 + in.worldPos.y * 3.5) - cragMed) * 2.1
+                 + (gg_noise((in.worldPos.xz + float2(0.012, 0.0)) * 28.0) - 0.5) * 0.55;
+        float gy = (gg_fbm((in.worldPos.xz + float2(0.0, 0.035)) * 4.8 + in.worldPos.y * 3.5) - cragMed) * 2.1
+                 + (gg_noise((in.worldPos.xz + float2(0.0, 0.012)) * 28.0) - 0.5) * 0.55;
 
-        n = normalize(T * (tn.x * 0.22 + gx * 0.48) + B * (tn.y * 0.22 + gy * 0.48) + N);
-        ao *= mix(1.0, nrm.a, 0.42) * (0.75 + 0.25 * cragMed);
-        cavityShadow = mix(1.0, pow(clamp(nrm.a, 0.1, 1.0), 1.8), 0.65);
-        roughness = clamp(0.62 + 0.28 * cragMed - 0.10 * cragFine, 0.35, 0.94);
+        n = normalize(T * (tn.x * 0.18 + gx * 0.42) + B * (tn.y * 0.18 + gy * 0.42) + N);
+        float safeRockAO = clamp(nrm.a, 0.12, 1.0);
+        ao *= mix(1.0, safeRockAO, 0.36) * (0.78 + 0.22 * cragMed);
+        cavityShadow = mix(1.0, pow(safeRockAO, 1.8), 0.55);
+        roughness = clamp(0.58 + 0.28 * cragMed - 0.10 * cragFine, 0.30, 0.92);
 
-        float wetZone = 1.0 - smoothstep(0.05, 0.90, heightAboveTide);
-        albedo *= mix(float3(1.0), float3(0.50, 0.54, 0.53), wetZone);
-        roughness = mix(roughness, 0.16, wetZone * 0.85);
-        specStrength = mix(0.06, 0.48, wetZone) * cavityShadow;
+        float wetZone = 1.0 - smoothstep(0.10, 1.35, heightAboveTide);
+        albedo *= mix(float3(1.0), float3(0.48, 0.52, 0.52), wetZone);
+        roughness = mix(roughness, 0.14, wetZone * 0.86);
+        specStrength = mix(0.07, 0.58, wetZone) * cavityShadow;
+
+        // 针尖级细腻湿岩面微闪点（频率 150/m，避免大圆斑！）
+        float dropSpark = smoothstep(0.84, 0.98, gg_noise(in.worldPos.xz * 150.0 + in.worldPos.y * 130.0));
+        specStrength += wetZone * dropSpark * 0.32;
     } else if (mat == 9) {
         float blink = 0.50 + 0.50 * sin(u.timeNightGolden.x * 2.5);
         return float4(float3(2.8, 0.16, 0.10) * blink * (0.28 + 0.72 * u.timeNightGolden.y), 1.0);
@@ -302,13 +361,13 @@ fragment float4 gg_opaque_fragment(GGVOut in [[stage_in]],
     float sunSideBounce = clamp(dot(n, normalize(float3(sunDir.x, 0.0, sunDir.z))) * 0.5 + 0.5, 0.0, 1.0) * u.timeNightGolden.z;
     float3 hemiAmbient = u.ambientSky.xyz * (0.48 + 1.05 * skyUp) + u.hazeWarm.xyz * (0.07 * sunSideBounce);
 
-    float3 hVec = normalize(sunDir + v);
-    float spec = pow(max(dot(n, hVec), 0.0), mix(14.0, 360.0, 1.0 - roughness)) * specStrength;
+    float3 hPre = sunDir + v;
+    float3 hVec = hPre * rsqrt(max(dot(hPre, hPre), 1e-8));
+    float spec = pow(max(dot(n, hVec), 1e-5), mix(14.0, 320.0, 1.0 - roughness)) * specStrength;
 
-    // 岩石与鹅卵石表面的天空菲涅尔微反射（对照 4K 图 2/图 3 青灰色岩面光泽！）
     float3 envSpec = float3(0.0);
     if (mat == 8 || mat == 11) {
-        float fres = pow(1.0 - max(dot(n, v), 0.0), 3.8);
+        float fres = pow(max(1.0 - clamp(dot(n, v), 0.0, 1.0), 1e-5), 3.8);
         float3 rDir = reflect(-v, n);
         rDir.y = max(rDir.y, 0.08);
         envSpec = gg_skyColor(normalize(rDir), u) * fres * (1.0 - roughness) * 0.48;

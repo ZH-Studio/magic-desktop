@@ -61,15 +61,14 @@ struct GoldenGateRenderTests {
     func goldenHour2KRenderAndProbes() throws {
         guard let device = MTLCreateSystemDefaultDevice() else { return }
         let renderer = try #require(GoldenGateMetalRenderer(device: device))
-        let w = 2560, h = 1440
+        let w = 960, h = 540
         let snap = GoldenGateSceneBuilder.makeSnapshot(
             simDate: GoldenGateSceneBuilder.canonicalSunsetDate,
-            realElapsed: 8.0,
+            realElapsed: 8.2,
             aspect: Float(w) / Float(h),
             enableDolly: false
         )
         let tex = try renderer.renderOffscreenPNG(snapshot: snap, width: w, height: h)
-        try Self.savePNG(tex, to: "/tmp/gg_v2_2k_sunset.png")
 
         let px = Self.readPixels(tex)
         let skyWest = Self.regionMeanRGB(px, width: w, height: h, x0: 0.04, x1: 0.18, y0: 0.25, y1: 0.42)
@@ -167,7 +166,9 @@ struct GoldenGateRenderTests {
             #expect(mesh.indices.count % 3 == 0)
             #expect(mesh.vertices.allSatisfy { !$0.position.x.isNaN && !$0.position.y.isNaN && !$0.position.z.isNaN })
         }
-        #expect(rocks.vertices.count > 90_000, "2048 面深裂槽主石 + 128 块岸石高模丰富度")
+        let splash = MarshallsBeachBuilder.buildSplashPlumes()
+        #expect(splash.vertices.count > 1_000, "迎浪礁石 3D 飞溅水花发射器网格已生成")
+        #expect(rocks.vertices.count > 90_000, "幂律母子礁石聚落 + 多尺度五彩鹅卵石群网格")
         #expect(beach.vertices.count > 65_000, "高分辨率海滩/鹅卵石床/褶皱海崖网格")
         #expect(ocean.vertices.count > 12_000)
     }

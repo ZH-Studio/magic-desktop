@@ -20,6 +20,7 @@ public final class GoldenGateMetalRenderer {
     let skyPipeline: MTLRenderPipelineState
     let opaquePipeline: MTLRenderPipelineState
     let oceanPipeline: MTLRenderPipelineState
+    let splashPipeline: MTLRenderPipelineState
     let brightPipeline: MTLRenderPipelineState
     let blurPipeline: MTLRenderPipelineState
     let compositePipeline: MTLRenderPipelineState
@@ -34,6 +35,9 @@ public final class GoldenGateMetalRenderer {
     let oceanVertexBuffer: MTLBuffer
     let oceanIndexBuffer: MTLBuffer
     let oceanIndexCount: Int
+    let splashVertexBuffer: MTLBuffer
+    let splashIndexBuffer: MTLBuffer
+    let splashIndexCount: Int
 
     let rockAlbedo: MTLTexture
     let rockNormal: MTLTexture
@@ -148,6 +152,15 @@ public final class GoldenGateMetalRenderer {
                 colorFormat: .rgba16Float, vertexDesc: vertexDescriptor(opaque: false), blending: true,
                 samples: sampleCount, depthFormat: .depth32Float
             )
+            let splashVD = MTLVertexDescriptor()
+            splashVD.attributes[0].format = .float4; splashVD.attributes[0].offset = 0;  splashVD.attributes[0].bufferIndex = 1
+            splashVD.attributes[1].format = .float4; splashVD.attributes[1].offset = 16; splashVD.attributes[1].bufferIndex = 1
+            splashVD.layouts[1].stride = 32
+            splashPipeline = try makePipeline(
+                vertex: "gg_splash_vertex", fragment: "gg_splash_fragment",
+                colorFormat: .rgba16Float, vertexDesc: splashVD, blending: true,
+                samples: sampleCount, depthFormat: .depth32Float
+            )
             brightPipeline = try makePipeline(
                 vertex: "gg_fs_vertex", fragment: "gg_bright_fragment",
                 colorFormat: .rgba16Float, vertexDesc: nil, blending: false
@@ -167,7 +180,8 @@ public final class GoldenGateMetalRenderer {
             sdesc.mipFilter = .linear
             sdesc.sAddressMode = .repeat
             sdesc.tAddressMode = .repeat
-            sdesc.maxAnisotropy = 8
+            sdesc.lodMaxClamp = 4.0
+            sdesc.maxAnisotropy = 4
             guard let smp = device.makeSamplerState(descriptor: sdesc) else { throw GGRenderError.metalSetup }
             sampler = smp
 
@@ -228,6 +242,15 @@ public final class GoldenGateMetalRenderer {
             oceanVertexBuffer = wvb
             oceanIndexBuffer = wib
             oceanIndexCount = ocean.indices.count
+
+            let splash = MarshallsBeachBuilder.buildSplashPlumes()
+            guard let svb = device.makeBuffer(bytes: splash.vertices, length: max(32, MemoryLayout<GGSplashVertex>.stride * splash.vertices.count)),
+                  let sib = device.makeBuffer(bytes: splash.indices, length: max(16, MemoryLayout<UInt32>.size * splash.indices.count)) else {
+                throw GGRenderError.metalSetup
+            }
+            splashVertexBuffer = svb
+            splashIndexBuffer = sib
+            splashIndexCount = splash.indices.count
 
             self.device = device
             self.queue = queue
@@ -425,6 +448,20 @@ public final class GoldenGateMetalRenderer {
             type: .triangle, indexCount: oceanIndexCount, indexType: .uint32,
             indexBuffer: oceanIndexBuffer, indexBufferOffset: 0
         )
+
+        // 同通道无缝绘制迎浪礁石 3D 飞溅水花与逆光水珠（复用 4x MSAA 与硬件深度遮挡！）
+        if splashIndexCount > 0 {
+            enc2.setRenderPipelineState(splashPipeline)
+            enc2.setDepthStencilState(oceanDepthState)
+            setUniforms(enc2)
+            enc2.setVertexBuffer(splashVertexBuffer, offset: 0, index: 1)
+            enc2.setFragmentTexture(foamLace, index: 0)
+            enc2.setFragmentSamplerState(sampler, index: 0)
+            enc2.drawIndexedPrimitives(
+                type: .triangle, indexCount: splashIndexCount, indexType: .uint32,
+                indexBuffer: splashIndexBuffer, indexBufferOffset: 0
+            )
+        }
         enc2.endEncoding()
 
         // ---- Pass 3-6：泛光链 ----

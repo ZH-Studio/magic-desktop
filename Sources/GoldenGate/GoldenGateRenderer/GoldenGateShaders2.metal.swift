@@ -258,6 +258,135 @@ fragment float4 gg_ocean_fragment(OceanVOut in [[stage_in]],
     return float4(col, edgeAlpha);
 }
 
+// MARK: - 迎浪礁石真 3D 飞溅水花幕与逆光金色水珠通道（对照 4K 原片连续帧 t=1.6s -> 2.8s -> 3.4s！）
+
+struct SplashVOut {
+    float4 pos [[position]];
+    float2 uv;           // x ∈ [-1, 1], y ∈ [0, 1] (0=根部, 1=飞溅顶端)
+    float  lifeProgress; // 0..1 当前拍岸喷溅生命周期进度
+    float  intensity;    // 本次浪击强度
+    float  seed;
+    float3 worldPos;
+};
+
+vertex SplashVOut gg_splash_vertex(GGSplashVertexIn in [[stage_in]], constant GGFrameUniforms &u [[buffer(0)]]) {
+    SplashVOut o;
+    float t          = u.timeNightGolden.x;
+    float tideY      = u.timeNightGolden.w;
+    float tideEnergy = u.sunDirAndEl.w;
+
+    float3 anchor = in.anchorAndScale.xyz;
+    float  scale  = in.anchorAndScale.w;
+    float  uCoord = in.uvAndParams.x;
+    float  vCoord = in.uvAndParams.y;
+    float  az     = in.uvAndParams.z;
+    float  seed   = in.uvAndParams.w;
+
+    // 校验该礁石当前潮位下是否处于有效迎浪水深（干滩上不喷水花！）
+    float localDepth = gg_approxWaterDepth(anchor.xz, tideY);
+    float depthValid = smoothstep(0.06, 0.38, localDepth);
+
+    // 与海洋主涌浪 1 完全同源的波峰到达相位：dir1=(0.90, 0.43), k1=2π/15.5, w1=2.15
+    float2 dir1 = normalize(float2(0.90, 0.43));
+    float k1 = 6.2831853 / 15.5;
+    float crestWarp = (gg_fbm(anchor.xz * 0.045 + float2(0.0, t * 0.04)) - 0.5) * 3.6;
+    float groupEnv  = (0.68 + 0.46 * gg_noise(anchor.xz * 0.018 - float2(t * 0.08, t * 0.03))) * tideEnergy;
+
+    // waveCycle ∈ [0, 1)：0 对应波峰前沿撞上礁石迎浪面的瞬间！
+    float rawPhase  = (2.15 * t - dot(dir1, anchor.xz) * k1 - crestWarp + seed * 0.55) / 6.2831853;
+    float waveCycle = fract(rawPhase);
+
+    // 精巧克制的飞溅周期与尺度（避免整片遮天白雾，还原 4K 原片灵动通透的金色水舌与细碎水珠星群！）
+    float activeSpan = 0.46;
+    float p = clamp(waveCycle / activeSpan, 0.0, 1.0);
+    float isImpact = (waveCycle < activeSpan) ? 1.0 : 0.0;
+
+    float riseCurve   = pow(max(p, 1e-4), 0.55) * pow(max(1.0 - p, 1e-4), 0.92) * 2.85;
+    float spreadCurve = 0.40 + 0.85 * pow(max(p, 1e-4), 0.72);
+    float burstStrength = isImpact * depthValid * clamp((groupEnv - 0.56) * 1.35, 0.0, 1.05);
+
+    float3 toCam = normalize(u.camPos.xyz - float3(anchor.x, tideY, anchor.z));
+    float3 billRight = normalize(cross(float3(0.0, 1.0, 0.0), toCam));
+    float2 sprayHoriz = normalize(float2(cos(az), sin(az)) * -0.45 + dir1 * 0.85);
+
+    float width  = scale * (0.52 + 0.58 * vCoord) * spreadCurve;
+    float height = scale * 0.86 * vCoord * riseCurve * (0.70 + 0.40 * burstStrength);
+    float archForward = scale * 0.52 * (vCoord * vCoord) * pow(max(p, 1e-4), 0.85);
+
+    float3 wp = float3(anchor.x, tideY - 0.12, anchor.z)
+              + billRight * (uCoord * width)
+              + float3(0.0, height, 0.0)
+              + float3(sprayHoriz.x, 0.0, sprayHoriz.y) * archForward;
+
+    if (burstStrength <= 0.005) {
+        wp = float3(anchor.x, tideY - 5.0, anchor.z); // 潜伏期移至水下裁剪，零像素开销
+    }
+
+    o.pos = u.viewProj * float4(wp, 1.0);
+    o.uv = float2(uCoord, vCoord);
+    o.lifeProgress = p;
+    o.intensity = burstStrength;
+    o.seed = seed;
+    o.worldPos = wp;
+    return o;
+}
+
+fragment float4 gg_splash_fragment(SplashVOut in [[stage_in]],
+                                   constant GGFrameUniforms &u [[buffer(0)]],
+                                   texture2d<float> foamLace [[texture(0)]],
+                                   sampler smp [[sampler(0)]]) {
+    if (in.intensity <= 0.01) { discard_fragment(); }
+
+    float uC = in.uv.x; // -1 .. +1
+    float vC = in.uv.y; //  0 ..  1 (根部 -> 飞溅最高端)
+    float p  = in.lifeProgress;
+    float t  = u.timeNightGolden.x;
+
+    // 扇形外轮廓羽化（底部收束在撞击点，向上呈皇冠状分叉绽放！）
+    float radialMask = (1.0 - smoothstep(0.35, 1.0, abs(uC))) * (1.0 - smoothstep(0.72, 1.0, vC));
+    // 皇冠分叉指状水柱（Crown Fingers，对照 4K 图 2 / 图 5 向上窜起的几股尖锐水舌！）
+    float fingers = 0.55 + 0.45 * sin(uC * 9.5 + in.seed * 17.0 + gg_noise(float2(uC * 4.0, vC * 3.0 - t * 2.5)) * 2.6);
+    float timeFade = sin(clamp(p, 0.0, 1.0) * 3.1415926);
+
+    // 1. 底层蓬松水雾浪幕（主要集中在下半部 vC < 0.68）
+    float2 mistUV = float2(uC * 0.55 + in.seed, vC * 0.85 - p * 0.65);
+    float4 lace = foamLace.sample(smp, mistUV * 1.4);
+    float mistTurb = gg_fbm(mistUV * 5.2 + float2(0.0, -t * 1.8));
+    float mistAlpha = radialMask * (1.0 - smoothstep(0.22, 0.82, vC))
+                    * smoothstep(0.28, 0.76, mistTurb * 0.65 + lace.r * 0.55)
+                    * (0.65 + 0.35 * fingers);
+
+    // 2. 顶层凌空飞散的细密针尖级晶莹水珠星群（高密度小半径，温暖金橙逆光折射，绝不过曝发白！）
+    float2 dropGrid1 = float2(uC * 28.0 + in.seed * 31.0, vC * 38.0 - p * 18.0);
+    float2 dropGrid2 = float2(uC * 46.0 - in.seed * 19.0, vC * 58.0 - p * 26.0);
+    float2 cell1 = floor(dropGrid1), f1 = fract(dropGrid1) - 0.5;
+    float2 cell2 = floor(dropGrid2), f2 = fract(dropGrid2) - 0.5;
+    float h1 = gg_hash(cell1), h2 = gg_hash(cell2 + 7.3);
+
+    float2 j1 = float2(fract(h1 * 13.7) - 0.5, fract(h1 * 29.3) - 0.5) * 0.58;
+    float2 j2 = float2(fract(h2 * 17.1) - 0.5, fract(h2 * 41.9) - 0.5) * 0.58;
+    float d1 = (h1 > 0.68) ? smoothstep(0.19, 0.03, length(f1 - j1)) : 0.0;
+    float d2 = (h2 > 0.76) ? smoothstep(0.16, 0.02, length(f2 - j2)) : 0.0;
+    float droplets = clamp(d1 + d2 * 0.85, 0.0, 1.0) * radialMask * smoothstep(0.10, 0.42, vC);
+
+    float alpha = clamp((mistAlpha * 0.56 + droplets * 0.88) * timeFade * min(in.intensity, 1.0), 0.0, 0.78);
+    if (alpha < 0.015) { discard_fragment(); }
+
+    float3 v = normalize(u.camPos.xyz - in.worldPos);
+    float3 sunDir = normalize(u.sunDirAndEl.xyz);
+    float backLit = pow(max(clamp(dot(-v, sunDir) * 0.65 + 0.35, 0.0, 1.0), 1e-4), 2.0);
+    float sideSun = clamp(-uC * sunDir.x * 0.5 + 0.55, 0.0, 1.0);
+
+    float3 mistShadow = u.ambientSky.xyz * 2.0 + float3(0.18, 0.23, 0.32) * (1.0 - u.timeNightGolden.y * 0.75);
+    float3 mistLit    = float3(0.88, 0.72, 0.52) * (1.0 - u.timeNightGolden.y * 0.80) + u.sunColor.xyz * (0.18 + 0.24 * backLit);
+    float3 col = mix(mistShadow, mistLit, clamp(sideSun * 0.65 + backLit * 0.55, 0.0, 1.0));
+
+    col += u.sunColor.xyz * (droplets * (0.32 + 0.58 * backLit) * (1.0 - u.timeNightGolden.y * 0.85));
+    col = clamp(col, 0.0, 8.0);
+
+    return float4(col, alpha);
+}
+
 // MARK: - 全屏后处理与 ACES 电影合成
 
 struct FSOut {
