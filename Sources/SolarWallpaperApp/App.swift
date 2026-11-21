@@ -42,7 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
     private let statusMenu = NSMenu()
     private var renderTimer: Timer?
-    private var occlusionTimer: Timer?
+    private var smoothActivity: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppDelegate.shared = self
@@ -99,24 +99,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wsnc.addObserver(self, selector: #selector(screensWake), name: NSWorkspace.screensDidWakeNotification, object: nil)
         wsnc.addObserver(self, selector: #selector(sessionWake), name: NSWorkspace.didWakeNotification, object: nil)
         wsnc.addObserver(self, selector: #selector(spaceChanged), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
-        wsnc.addObserver(self, selector: #selector(activeAppChanged), name: NSWorkspace.didActivateApplicationNotification, object: nil)
         NotificationCenter.default.addObserver(
             self, selector: #selector(screensParametersChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil
         )
 
-        // 启动轻量全屏遮挡轮询（每 3.0s 检查一次：当桌面被全屏窗口严密覆盖时自动 0fps 休眠省电）
-        let occTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
-            self?.refreshOcclusionState()
-        }
-        occTimer.tolerance = 0.8
-        occlusionTimer = occTimer
-
         // 首帧立即上屏 + 1.2s 补帧防冷启动窗口合成延迟
+        // 注：不启用窗口矩形遮挡自动停帧——macOS 的「显示桌面(F11/手势)」、Stage Manager 与终端背景透明下
+        // CGWindowList 仍报告 96% 屏幕覆盖，会导致用户看桌面时误判遮挡使海浪冻结（24fps 整机 CPU 仅 ~0.2%，无需冒冻结风险）。
         renderOnce()
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
             self?.renderOnce()
-            self?.refreshOcclusionState()
         }
         scheduleNextRender()
     }
@@ -288,6 +281,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         clock.pause(reason: reason)
         renderTimer?.invalidate()
         renderTimer = nil
+        if let act = smoothActivity {
+            ProcessInfo.processInfo.endActivity(act)
+            smoothActivity = nil
+        }
     }
 
     private func exitPause(_ reason: SimulationClock.PauseReason) {
@@ -300,35 +297,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func sessionWake() { exitPause(.screenSleep) }
 
     @objc func spaceChanged() {
-        // Space 切换瞬间先解除遮挡挂起立即绘出一帧，使滑回桌面 Space 时画面零延迟就绪，随后异步重检遮挡
-        if clock.pauseReasons.contains(.occluded) {
-            exitPause(.occluded)
-        }
-        if !clock.isPaused {
-            renderOnce()
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
-            self?.refreshOcclusionState()
-        }
-    }
-
-    @objc func activeAppChanged() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-            self?.refreshOcclusionState()
-        }
-    }
-
-    private func refreshOcclusionState() {
-        guard !clock.pauseReasons.contains(.screenSleep),
-              !clock.pauseReasons.contains(.hidden) else { return }
-        let occluded = DesktopOcclusionMonitor.isDesktopCompletelyOccluded()
-        let wasOccluded = clock.pauseReasons.contains(.occluded)
-        if occluded && !wasOccluded {
-            enterPause(.occluded)
-        } else if !occluded && wasOccluded {
-            exitPause(.occluded)
-            renderOnce()
-        }
+        guard !clock.isPaused else { return }
+        renderOnce()
     }
 
     @objc func screensParametersChanged() {
@@ -347,11 +317,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func scheduleNextRender() {
         renderTimer?.invalidate()
+        renderTimer = nil
+        if let act = smoothActivity {
+            ProcessInfo.processInfo.endActivity(act)
+            smoothActivity = nil
+        }
         guard !clock.isPaused, activePlugin != nil else { return }
         if clock.mode == .smooth {
-            renderTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 24.0, repeats: true) { [weak self] _ in
+            // 持有允许系统空闲休眠的 activity 防止 LSUIElement 壁纸进程被 macOS App Nap 间歇冻结帧定时器
+            smoothActivity = ProcessInfo.processInfo.beginActivity(
+                options: .userInitiatedAllowingIdleSystemSleep,
+                reason: "Smooth 24fps desktop wallpaper animation"
+            )
+            let timer = Timer(timeInterval: 1.0 / 24.0, repeats: true) { [weak self] _ in
                 self?.renderOnce()
             }
+            RunLoop.main.add(timer, forMode: .common)
+            renderTimer = timer
             return
         }
         let now = Date()
