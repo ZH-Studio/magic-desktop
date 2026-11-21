@@ -10,7 +10,14 @@ import CoreGraphics
 ///   gg_concrete_albedo : RGB 反照率 + A 粗糙度
 ///   gg_foam_lace       : R 浪核 G 网丝 B 气泡 A 密度
 enum GoldenGateTextures {
-    static let textureNames = ["gg_rock_albedo", "gg_rock_normal", "gg_concrete_albedo", "gg_foam_lace"]
+    static let textureNames = [
+        "gg_rock_albedo",
+        "gg_rock_normal",
+        "gg_cobble_albedo",
+        "gg_cobble_normal",
+        "gg_concrete_albedo",
+        "gg_foam_lace",
+    ]
     static let texSize = 1024
     static let mipLevels = 7
     static let block = 6

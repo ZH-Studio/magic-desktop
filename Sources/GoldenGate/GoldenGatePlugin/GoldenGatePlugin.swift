@@ -4,25 +4,27 @@ import WallpaperKit
 import GoldenGateCore
 import GoldenGateRenderer
 
-/// 金门日落壁纸插件：真 3D Metal 复刻 Apple `GG_A_SUNSET_MarshallsBeach`。
+/// 金门海岸动态壁纸插件：默认随系统真实当前时间联动全天日照、桥灯与 NOAA 天文混合半日潮，亦可一键定格黄金日落或快进观赏。
 public final class GoldenGatePlugin: WallpaperPlugin {
     public let id = "goldengate"
-    public let displayName = "金门日落 (Golden Gate Sunset)"
-    public let headerTitle = "金门日落动态壁纸"
+    public let displayName = "金门海岸 (Golden Gate)"
+    public let headerTitle = "金门海岸动态壁纸"
     public let defaultPerformanceMode: PerformanceMode = .smooth
 
     public let clockSpec = ClockSpec(
         submenuTitle: "时间模式",
         options: [
-            ClockOption(id: "sunset", title: "黄金日落（经典定格）",
+            ClockOption(id: "real", title: "真实时间（日照与潮汐联动）",
+                        behavior: .scaled(rate: 1), autoPromoteSmooth: false),
+            ClockOption(id: "sunset", title: "黄金日落（经典原片定格）",
                         behavior: .pinned(GoldenGateSceneBuilder.canonicalSunsetDate),
                         autoPromoteSmooth: false),
-            ClockOption(id: "real", title: "真实时间（旧金山天文）",
-                        behavior: .scaled(rate: 1), autoPromoteSmooth: false),
-            ClockOption(id: "hour", title: "1秒 = 1小时", behavior: .scaled(rate: 3600), autoPromoteSmooth: true),
-            ClockOption(id: "day", title: "1秒 = 1天", behavior: .scaled(rate: 86400), autoPromoteSmooth: true),
+            ClockOption(id: "hour", title: "1秒 = 1小时（快进观潮/日夜）",
+                        behavior: .scaled(rate: 3600), autoPromoteSmooth: true),
+            ClockOption(id: "day", title: "1秒 = 1天",
+                        behavior: .scaled(rate: 86400), autoPromoteSmooth: true),
         ],
-        defaultOptionID: "sunset"
+        defaultOptionID: "real"
     )
 
     public var extraMenuSections: [MenuSection] { [] }
@@ -49,7 +51,6 @@ public final class GoldenGatePlugin: WallpaperPlugin {
     }
 
     public func saverFrameInterval(simDate: Date, rate: Double, aspect: Double) -> TimeInterval {
-        // 海浪实时运动 + 相机推进：按需帧最低保活 4s（波群包络仍可见变化）
         return 4.0
     }
 

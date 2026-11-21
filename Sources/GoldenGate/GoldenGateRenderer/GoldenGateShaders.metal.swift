@@ -1,4 +1,4 @@
-// GoldenGate MSL 着色器源 Part 1：共享物理天空 + 4x MSAA 不透明 3D PBR 通道（含湿润镜面沙滩、节理海蚀岩、风化钢构与混凝土）。
+// GoldenGate MSL 着色器源 Part 1：全天候瑞利/米氏散射天空 + 潮汐联动的海岸礁石/鹅卵石滩/湿沙/精密钢桥 PBR 通道。
 
 enum GGShaderSource {
     static let part1 = """
@@ -13,8 +13,8 @@ struct GGFrameUniforms {
     float4 camRight;
     float4 camUp;
     float4 resAndTan;       // res.x, res.y, tanHalfFovY, aspect
-    float4 timeNightGolden; // time, nightFactor, goldenFactor, unused
-    float4 sunDirAndEl;     // xyz sunDir, w sunElevationDeg
+    float4 timeNightGolden; // x=waveTime, y=nightFactor, z=goldenFactor, w=tideHeight
+    float4 sunDirAndEl;     // xyz=sunDir, w=tideEnergy
     float4 sunColor;
     float4 skyZenithWest;
     float4 skyZenithEast;
@@ -60,31 +60,30 @@ float gg_fbm(float2 p) {
     return v;
 }
 
-// 物理瑞利 + 米氏前向散射天空（精确对标 Apple 原片：左下炽烈琥珀金 → 中上暖粉灰 → 右上深邃钢蓝）
+// 全天候物理大气散射：自动适配西侧日落、东侧日出、正午晴空与繁星月夜
 float3 gg_skyColor(float3 rayDir, constant GGFrameUniforms &u) {
     float el = max(rayDir.y, -0.02);
-    float az = atan2(rayDir.x, rayDir.z);
-    float sunAz = atan2(u.sunDirAndEl.x, u.sunDirAndEl.z);
-    float dAz = abs(az - sunAz);
-    dAz = min(dAz, 6.2831853 - dAz);
+    // 东西插值权重：westWeight = 1 对应正西 (-X)，0 对应正东 (+X)
+    float westWeight = clamp(0.5 - 0.5 * rayDir.x, 0.0, 1.0);
 
-    // 方位角平滑渐变：西侧暖阳区 → 东侧深暮蓝区
-    float westBroad = 1.0 - smoothstep(0.05, 1.55, dAz);
-    float westCore  = exp(-dAz * dAz * 2.6);
+    float3 zenith  = mix(u.skyZenithEast.xyz,  u.skyZenithWest.xyz,  smoothstep(0.15, 0.85, westWeight));
+    float3 horizon = mix(u.skyHorizonEast.xyz, u.skyHorizonWest.xyz, smoothstep(0.08, 0.92, westWeight));
 
-    float3 zenith  = mix(u.skyZenithEast.xyz, u.skyZenithWest.xyz, pow(westBroad, 1.25));
-    float3 horizon = mix(u.skyHorizonEast.xyz, u.skyHorizonWest.xyz, pow(westBroad, 0.90));
-
-    // 垂直大气密度衰减曲线：地平线暖色带厚度适中，向上平滑进入纯净暮蓝天顶
-    float hCurve = pow(clamp(el / 0.44, 0.0, 1.0), 0.62);
+    float hCurve = pow(clamp(el / 0.45, 0.0, 1.0), 0.60);
     float3 col = mix(horizon, zenith, hCurve);
 
-    // 低空大气琥珀色散射光带与米氏太阳光晕（太阳在画面左侧边缘外，金色余晖横向漫入 Marin 山脊上方）
-    float horizonBand = exp(-max(el, 0.0) * 16.0);
-    col += u.skyHorizonWest.xyz * (0.42 * westCore * horizonBand);
+    // 太阳（或夜晚月亮）周围的米氏前向散射光晕与太阳圆盘
+    float3 sunDir = normalize(u.sunDirAndEl.xyz);
+    float cosTheta = max(dot(rayDir, sunDir), 0.0);
+    float horizonGlow = exp(-max(el, 0.0) * 15.0) * pow(cosTheta, 3.2);
+    col += u.sunColor.xyz * (0.14 * horizonGlow * u.timeNightGolden.z);
+    col += u.sunColor.xyz * (0.16 * pow(cosTheta, 8.0) + 0.55 * pow(cosTheta, 48.0) + 2.2 * pow(cosTheta, 520.0));
 
-    float cosTheta = max(dot(rayDir, u.sunDirAndEl.xyz), 0.0);
-    col += u.sunColor.xyz * (0.20 * pow(cosTheta, 7.0) + 0.65 * pow(cosTheta, 42.0) + 1.8 * pow(cosTheta, 380.0));
+    // 太阳圆盘本体（当太阳进入视场内如日出或下午时清晰呈现！）
+    if (u.timeNightGolden.y < 0.5) {
+        float sunDisc = smoothstep(0.99965, 0.99988, cosTheta);
+        col += u.sunColor.xyz * 6.0 * sunDisc;
+    }
     return col;
 }
 
@@ -102,7 +101,6 @@ vertex SkyVOut gg_sky_vertex(uint vid [[vertex_id]], constant GGFrameUniforms &u
     o.pos = float4(p, 0.9999, 1.0);
     float tanHalf = u.resAndTan.z;
     float aspect  = u.resAndTan.w;
-    // 标准正向 NDC：p.y = +1 为屏幕顶部（向上 +camUp）
     o.rayDir = u.camFwd.xyz + u.camRight.xyz * (p.x * tanHalf * aspect) + u.camUp.xyz * (p.y * tanHalf);
     return o;
 }
@@ -110,22 +108,22 @@ vertex SkyVOut gg_sky_vertex(uint vid [[vertex_id]], constant GGFrameUniforms &u
 fragment float4 gg_sky_fragment(SkyVOut in [[stage_in]], constant GGFrameUniforms &u [[buffer(0)]]) {
     float3 rd = normalize(in.rayDir);
     float3 col = gg_skyColor(rd, u);
-    // 夜晚模式星空
-    if (u.timeNightGolden.y > 0.15 && rd.y > 0.02) {
-        float2 sp = rd.xz / (rd.y + 0.35) * 420.0;
+    // 夜晚模式星空与微弱银河
+    if (u.timeNightGolden.y > 0.12 && rd.y > 0.02) {
+        float2 sp = rd.xz / (rd.y + 0.35) * 440.0;
         float2 cell = floor(sp);
         float2 f = fract(sp) - 0.5;
         float rnd = gg_hash(cell);
-        if (rnd > 0.994) {
+        if (rnd > 0.9935) {
             float d = length(f);
-            float star = smoothstep(0.32, 0.02, d) * (0.5 + 0.5 * sin(u.timeNightGolden.x * 2.3 + rnd * 40.0));
-            col += float3(0.95, 0.97, 1.05) * star * 1.8 * u.timeNightGolden.y * smoothstep(0.02, 0.22, rd.y);
+            float star = smoothstep(0.34, 0.02, d) * (0.55 + 0.45 * sin(u.timeNightGolden.x * 2.1 + rnd * 40.0));
+            col += float3(0.92, 0.96, 1.08) * star * 2.2 * u.timeNightGolden.y * smoothstep(0.02, 0.20, rd.y);
         }
     }
     return float4(col, 1.0);
 }
 
-// MARK: - 不透明 3D PBR 通道
+// MARK: - 不透明 3D PBR 通道（含潮汐水位实时浸湿效果）
 
 struct GGVOut {
     float4 pos [[position]];
@@ -149,165 +147,201 @@ vertex GGVOut gg_opaque_vertex(GGVertexIn in [[stage_in]], constant GGFrameUnifo
 
 fragment float4 gg_opaque_fragment(GGVOut in [[stage_in]],
                                    constant GGFrameUniforms &u [[buffer(0)]],
-                                   texture2d<float> rockAlbedo  [[texture(0)]],
-                                   texture2d<float> rockNormal  [[texture(1)]],
-                                   texture2d<float> concreteAlb [[texture(2)]],
+                                   texture2d<float> rockAlbedo   [[texture(0)]],
+                                   texture2d<float> rockNormal   [[texture(1)]],
+                                   texture2d<float> cobbleAlbedo [[texture(2)]],
+                                   texture2d<float> cobbleNormal [[texture(3)]],
+                                   texture2d<float> concreteAlb  [[texture(4)]],
                                    sampler smp [[sampler(0)]]) {
     float3 n = normalize(in.normal);
     float3 v = normalize(u.camPos.xyz - in.worldPos);
     float dist = length(u.camPos.xyz - in.worldPos);
     uint mat = uint(in.materialID + 0.5);
+    float tideY = u.timeNightGolden.w;
+    // 相对当前潮位的高差（驱动真实的涨退潮湿水线、海藻带与湿沙滩镜面区！）
+    float heightAboveTide = in.worldPos.y - tideY;
 
     float3 albedo = float3(0.5);
     float roughness = 0.80;
     float specStrength = 0.08;
     float ao = in.ao;
 
+    float cavityShadow = 1.0;
+
     if (mat == 1) {
-        // 金门大桥国际橘钢材（International Orange：西立面受落日照射呈浓郁朱红暖橙，背光东面呈深暗红褐）
-        float weather = gg_fbm(in.uv * 5.0);
-        float panelSeam = 0.92 + 0.12 * sin(in.uv.x * 85.0);
-        float3 ioLit  = float3(0.76, 0.185, 0.055);
-        float3 ioAged = float3(0.54, 0.135, 0.045);
-        albedo = mix(ioLit, ioAged, weather * 0.45) * panelSeam;
-        roughness = 0.46 + 0.20 * weather;
-        specStrength = 0.26;
+        // 金门大桥国际橘风化钢构（对照 4K 图 1：西受光面浓郁鲜橙红，南背光面深沉砖红阴影）
+        float weather = gg_fbm(in.uv * 5.5);
+        float rivet = 0.94 + 0.10 * sin(in.uv.x * 95.0) * sin(in.uv.y * 95.0);
+        float3 ioLit  = float3(0.78, 0.175, 0.050);
+        float3 ioAged = float3(0.52, 0.125, 0.040);
+        albedo = mix(ioLit, ioAged, weather * 0.42) * rivet;
+        roughness = 0.44 + 0.20 * weather;
+        specStrength = 0.28;
     } else if (mat == 2) {
-        // Art Deco 风化灰白暖光混凝土（Pylon S1/S2 与右侧大型锚碇挡墙）
+        // Art Deco 竖槽混凝土塔墩与大锚碇挡墙
         float4 tex = concreteAlb.sample(smp, in.uv);
-        albedo = tex.rgb * float3(1.06, 0.98, 0.88);
+        albedo = tex.rgb * float3(1.05, 0.97, 0.87);
         roughness = mix(0.68, 0.94, tex.a);
-        specStrength = 0.10;
+        // 墩底潮间带盐水浸湿暗带
+        float pierWet = 1.0 - smoothstep(0.1, 1.8, heightAboveTide);
+        albedo *= mix(1.0, 0.58, pierWet);
+        specStrength = mix(0.08, 0.35, pierWet);
     } else if (mat == 3) {
-        // 桥面暗部与堡垒窗洞深影
-        albedo = float3(0.08, 0.075, 0.075);
+        albedo = float3(0.075, 0.070, 0.072);
         roughness = 0.92;
     } else if (mat == 4) {
-        // 悬链主缆与吊索（圆管国际橘钢索，带各向异性高光）
-        albedo = float3(0.74, 0.21, 0.07);
-        roughness = 0.34;
-        specStrength = 0.42;
+        albedo = float3(0.76, 0.20, 0.065);
+        roughness = 0.32;
+        specStrength = 0.45;
     } else if (mat == 5) {
-        // Fort Point 历史红砖要塞
-        float row = floor(in.uv.y * 36.0);
+        float row = floor(in.uv.y * 38.0);
         float colPhase = fract(in.uv.x * 16.0 + row * 0.5);
-        float mortar = (colPhase < 0.06 || fract(in.uv.y * 36.0) < 0.08) ? 1.0 : 0.0;
-        float3 brick = float3(0.36, 0.13, 0.075) * (0.86 + 0.28 * gg_noise(in.uv * 64.0));
-        albedo = mix(brick, float3(0.24, 0.19, 0.15), mortar * 0.7);
-        roughness = 0.90;
+        float mortar = (colPhase < 0.06 || fract(in.uv.y * 38.0) < 0.08) ? 1.0 : 0.0;
+        float3 brick = float3(0.38, 0.135, 0.075) * (0.86 + 0.28 * gg_noise(in.uv * 64.0));
+        albedo = mix(brick, float3(0.25, 0.20, 0.16), mortar * 0.68);
+        roughness = 0.88;
     } else if (mat == 6) {
-        // Marin Headlands 远山（深橄榄褐山体基色 + 山坡草甸微纹理，主要由下方米氏散射体积霞雾塑造层次）
         float veg = gg_fbm(in.worldPos.xz * 0.0045);
-        albedo = mix(float3(0.055, 0.048, 0.036), float3(0.105, 0.082, 0.052), veg);
+        albedo = mix(float3(0.055, 0.048, 0.035), float3(0.11, 0.085, 0.052), veg);
         roughness = 0.98;
         specStrength = 0.01;
     } else if (mat == 7) {
-        // Marshall's Beach 退潮湿润镜面沙滩（核心写实细节：低潮湿沙像镜子一样倒映橙红天空与桥影！）
-        float grain = gg_fbm(in.worldPos.xz * 1.8);
-        float3 drySand = float3(0.34, 0.27, 0.20) * (0.90 + 0.20 * grain);
-        float3 wetSand = float3(0.13, 0.10, 0.08) * (0.92 + 0.16 * grain);
-        // 海拔 -0.4..+1.05m 之间为退潮水膜镜面区
-        float wetFilm = 1.0 - smoothstep(0.15, 1.15, in.worldPos.y);
-        albedo = mix(drySand, wetSand, wetFilm);
-        roughness = mix(0.88, 0.07, wetFilm);
-        specStrength = mix(0.03, 0.65, wetFilm);
+        // 潮间带湿润镜面沙滩 → 岸后多色鹅卵石床逐像素平滑自然过渡（彻底消除网格锯齿边界！）
+        float sInland = in.uv.x;
+        float grain = gg_fbm(in.worldPos.xz * 2.2);
+        float pebbleBlendNoise = (gg_fbm(in.worldPos.xz * 0.35) - 0.5) * 1.8;
+        float cobbleMix = smoothstep(1.6, 3.8, sInland + pebbleBlendNoise);
 
-        float3 sunDir = u.sunDirAndEl.xyz;
-        float ndl = max(dot(n, sunDir), 0.0);
-        float3 direct = albedo * (u.sunColor.xyz * ndl * (1.0 - u.timeNightGolden.y) + u.ambientSky.xyz * 0.85);
+        float3 drySand = float3(0.35, 0.27, 0.19) * (0.90 + 0.20 * grain);
+        float3 wetSand = float3(0.14, 0.11, 0.085) * (0.92 + 0.16 * grain);
+        float wetFilm = (1.0 - smoothstep(0.06, 0.85, heightAboveTide)) * (1.0 - cobbleMix * 0.75);
+        float3 sandAlb = mix(drySand, wetSand, wetFilm);
 
-        // 湿沙水膜菲涅尔天空与暖霞反射
-        float3 reflDir = reflect(-v, normalize(n + float3((grain - 0.5) * 0.03, 0.0, (grain - 0.5) * 0.03)));
-        reflDir.y = max(reflDir.y, 0.02);
-        float3 envRefl = gg_skyColor(normalize(reflDir), u);
-        // 右侧桥体下方沙滩叠加一抹国际橘桥影反射暖调
-        float bridgeReflMask = smoothstep(-95.0, -45.0, in.worldPos.x) * (1.0 - smoothstep(-480.0, -350.0, in.worldPos.z));
-        envRefl = mix(envRefl, float3(0.75, 0.26, 0.09) * (0.4 + 0.6 * u.timeNightGolden.z), bridgeReflMask * 0.45);
-        float fresnel = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 4.2);
-        float3 sandCol = mix(direct, envRefl * 0.78, clamp(wetFilm * fresnel * 0.92, 0.0, 0.85));
-        return float4(sandCol, 1.0);
-    } else if (mat == 8) {
-        // Franciscan 海岸海蚀礁石与岸滩卵石（展现真实硅质岩/玄武岩裂面肌理、左侧暖金受光面与顶面冷蓝天光，绝不死黑！）
-        float4 alb = rockAlbedo.sample(smp, in.uv);
-        float4 nrmTex = rockNormal.sample(smp, in.uv);
-        albedo = alb.rgb * 1.18 + float3(0.025, 0.022, 0.020);
+        // 采样鹅卵石床 PBR 贴图（采用自然尺度 0.22/m，每颗卵石清晰圆润）
+        float2 cobUV = in.worldPos.xz * 0.22;
+        float4 cobAlb = cobbleAlbedo.sample(smp, cobUV);
+        float4 cobNrm = cobbleNormal.sample(smp, cobUV);
+        albedo = mix(sandAlb, cobAlb.rgb * 1.25, cobbleMix);
 
-        float3 dpx = dfdx(in.worldPos);
-        float3 dpy = dfdy(in.worldPos);
         float3 N = normalize(n);
-        float3 T = normalize(dpx - N * dot(N, dpx) + float3(1e-5, 0, 0));
-        float3 B = normalize(cross(N, T));
-        float3 tn = nrmTex.xyz * 2.0 - 1.0;
-        n = normalize(T * tn.x * 0.75 + B * tn.y * 0.75 + N * max(tn.z, 0.35));
-        ao *= mix(1.0, nrmTex.a, 0.55);
-        roughness = mix(0.48, 0.86, alb.a);
+        float3 upRef = abs(N.y) < 0.95 ? float3(0, 1, 0) : float3(1, 0, 0);
+        float3 T = normalize(cross(upRef, N));
+        float3 B = cross(N, T);
+        float3 tn = cobNrm.xyz * 2.0 - 1.0;
+        float3 cobWorldN = normalize(T * (tn.x * 0.95) + B * (tn.y * 0.95) + N * max(tn.z, 0.35));
+        n = normalize(mix(N, cobWorldN, cobbleMix));
+        ao *= mix(1.0, cobNrm.a, cobbleMix * 0.82);
+        cavityShadow = mix(1.0, pow(cobNrm.a, 2.0), cobbleMix);
 
-        // 潮间带浪花浸湿区（y < 0.95m）：湿润深沉并泛起水膜冷蓝反光
-        float wetZone = 1.0 - smoothstep(0.15, 1.05, in.worldPos.y);
-        albedo *= mix(1.0, 0.62, wetZone);
-        roughness = mix(roughness, 0.12, wetZone * 0.88);
-        specStrength = mix(0.10, 0.60, wetZone);
+        float3 sunDir = normalize(u.sunDirAndEl.xyz);
+        float ndl = max(dot(n, sunDir), 0.0) * cavityShadow;
+        float3 direct = albedo * (u.sunColor.xyz * ndl * (1.0 - u.timeNightGolden.y * 0.85) + u.ambientSky.xyz * 0.95 * ao);
+
+        float3 reflDir = reflect(-v, normalize(n + float3((grain - 0.5) * 0.02, 0.0, (grain - 0.5) * 0.02)));
+        reflDir.y = max(reflDir.y, 0.03);
+        float3 envRefl = gg_skyColor(normalize(reflDir), u);
+        float bridgeReflMask = smoothstep(-98.0, -45.0, in.worldPos.x) * (1.0 - smoothstep(-480.0, -350.0, in.worldPos.z));
+        envRefl = mix(envRefl, float3(0.76, 0.24, 0.08) * (0.35 + 0.65 * u.timeNightGolden.z), bridgeReflMask * 0.42 * (1.0 - u.timeNightGolden.y));
+        float fresnel = 0.02 + 0.98 * pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 4.0);
+        float3 outSand = mix(direct, envRefl * 0.76, clamp(wetFilm * fresnel * 0.88, 0.0, 0.82));
+        outSand = select(float3(0.15, 0.12, 0.10), clamp(outSand, 0.0, 16.0), isfinite(outSand));
+        return float4(outSand, 1.0);
+    } else if (mat == 8 || mat == 11) {
+        // 天然粗糙风化海岸岩石肌理：叠加高频三维岩石矿物砂砾凹凸与层状风化斑块，彻底消除光滑多边形砖块感！
+        float2 warp = float2(gg_fbm(in.worldPos.xz * 0.65), gg_fbm(in.worldPos.yx * 0.65 + 4.3)) - 0.5;
+        float2 rockUV = in.uv * 1.65 + warp * 0.38;
+        float4 alb = (mat == 11) ? cobbleAlbedo.sample(smp, rockUV) : rockAlbedo.sample(smp, rockUV);
+        float4 nrm = (mat == 11) ? cobbleNormal.sample(smp, rockUV) : rockNormal.sample(smp, rockUV);
+
+        // 三尺度真实海岸岩石颗粒与风化色斑（青绿板岩 + 铁质暖褐 + 粗糙石英砂粒）
+        float cragMacro = gg_fbm(in.worldPos.xz * 0.95 + in.worldPos.y * 1.2);
+        float cragMed   = gg_fbm(in.worldPos.xz * 4.20 - in.worldPos.y * 3.6);
+        float cragFine  = gg_noise(in.worldPos.xz * 18.0 + in.worldPos.y * 14.0);
+
+        float3 slateTint = mix(float3(0.16, 0.20, 0.20), float3(0.26, 0.21, 0.15), smoothstep(0.35, 0.75, cragMacro));
+        albedo = mix(alb.rgb * 1.25, slateTint * 1.35, 0.48) * (0.78 + 0.44 * cragMed) * (0.88 + 0.24 * cragFine);
+
+        float3 N = normalize(n);
+        float3 upRef = abs(N.y) < 0.94 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+        float3 T = normalize(cross(upRef, N));
+        float3 B = cross(N, T);
+        float3 tn = nrm.xyz * 2.0 - 1.0;
+
+        // 计算高频粗糙岩石颗粒法线梯度，打碎平滑块面感！
+        float gx = (gg_fbm((in.worldPos.xz + float2(0.04, 0.0)) * 5.5 + in.worldPos.y * 4.0) - gg_fbm((in.worldPos.xz - float2(0.04, 0.0)) * 5.5 + in.worldPos.y * 4.0)) * 2.6
+                 + (gg_noise((in.worldPos.xz + float2(0.015, 0.0)) * 22.0) - 0.5) * 0.65;
+        float gy = (gg_fbm((in.worldPos.xz + float2(0.0, 0.04)) * 5.5 + in.worldPos.y * 4.0) - gg_fbm((in.worldPos.xz - float2(0.0, 0.04)) * 5.5 + in.worldPos.y * 4.0)) * 2.6
+                 + (gg_noise((in.worldPos.xz + float2(0.0, 0.015)) * 22.0) - 0.5) * 0.65;
+
+        n = normalize(T * (tn.x * 0.22 + gx * 0.48) + B * (tn.y * 0.22 + gy * 0.48) + N);
+        ao *= mix(1.0, nrm.a, 0.42) * (0.75 + 0.25 * cragMed);
+        cavityShadow = mix(1.0, pow(clamp(nrm.a, 0.1, 1.0), 1.8), 0.65);
+        roughness = clamp(0.62 + 0.28 * cragMed - 0.10 * cragFine, 0.35, 0.94);
+
+        float wetZone = 1.0 - smoothstep(0.05, 0.90, heightAboveTide);
+        albedo *= mix(float3(1.0), float3(0.50, 0.54, 0.53), wetZone);
+        roughness = mix(roughness, 0.16, wetZone * 0.85);
+        specStrength = mix(0.06, 0.48, wetZone) * cavityShadow;
     } else if (mat == 9) {
-        float blink = 0.55 + 0.45 * sin(u.timeNightGolden.x * 2.4);
-        return float4(float3(2.4, 0.18, 0.12) * blink * (0.25 + 0.75 * u.timeNightGolden.y), 1.0);
+        float blink = 0.50 + 0.50 * sin(u.timeNightGolden.x * 2.5);
+        return float4(float3(2.8, 0.16, 0.10) * blink * (0.28 + 0.72 * u.timeNightGolden.y), 1.0);
     } else if (mat == 10) {
-        float nightGlow = smoothstep(0.05, 0.65, u.timeNightGolden.y);
-        return float4(mix(float3(0.25, 0.22, 0.20), float3(3.2, 2.2, 1.1), nightGlow), 1.0);
+        float nightGlow = smoothstep(0.05, 0.60, u.timeNightGolden.y);
+        return float4(mix(float3(0.24, 0.22, 0.20), float3(3.6, 2.4, 1.15), nightGlow), 1.0);
     }
 
-    // 物理光照：左侧低角暖阳直射 + 上方半球天光漫射 + 湿岩菲涅尔天光高光
-    float3 sunDir = u.sunDirAndEl.xyz;
-    float ndl = max(dot(n, sunDir), 0.0);
-    // 软包裹漫反射使钢结构与岩石暗部过渡层次丰富不死黑
-    float wrapNdl = clamp((dot(n, sunDir) + 0.12) / 1.12, 0.0, 1.0);
-    float3 sunDirect = u.sunColor.xyz * ((mat == 1 || mat == 2) ? wrapNdl : ndl) * (1.0 - u.timeNightGolden.y * 0.95);
+    // 立体双光源系统：太阳/月光主方向直射 + 半球清冷天光（赋予岩石顶面/背阴面纯正的青蓝灰质感！）
+    float3 sunDir = normalize(u.sunDirAndEl.xyz);
+    float rawDot = dot(n, sunDir);
+    float ndl = max(rawDot, 0.0) * cavityShadow;
+    // 钢桥采用轻包裹(0.05)保留强烈的西亮南暗立体棱面反差！
+    float bridgeNdl = clamp((rawDot + 0.05) / 1.05, 0.0, 1.0);
+    float3 sunDirect = u.sunColor.xyz * ((mat == 1 || mat == 2) ? bridgeNdl : ndl);
 
-    // 半球环境光：朝上法线接收冷蓝天顶光（原片礁石顶面标志性的冷蓝灰光泽！），朝西法线接收暖霞漫射光
-    float skyUp = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
-    float westBounce = clamp(-n.x * 0.5 + 0.5, 0.0, 1.0) * u.timeNightGolden.z;
-    float3 hemiAmbient = u.ambientSky.xyz * (0.45 + 0.95 * skyUp) + u.hazeWarm.xyz * (0.09 * westBounce);
+    float skyUp = clamp(n.y * 0.55 + 0.45, 0.0, 1.0);
+    float sunSideBounce = clamp(dot(n, normalize(float3(sunDir.x, 0.0, sunDir.z))) * 0.5 + 0.5, 0.0, 1.0) * u.timeNightGolden.z;
+    float3 hemiAmbient = u.ambientSky.xyz * (0.48 + 1.05 * skyUp) + u.hazeWarm.xyz * (0.07 * sunSideBounce);
 
     float3 hVec = normalize(sunDir + v);
-    float spec = pow(max(dot(n, hVec), 0.0), mix(12.0, 320.0, 1.0 - roughness)) * specStrength;
+    float spec = pow(max(dot(n, hVec), 0.0), mix(14.0, 360.0, 1.0 - roughness)) * specStrength;
 
-    // 湿润岩石表面的冷蓝天空菲涅尔光泽（赋予近景礁石湿漉漉的电影实拍质感！）
+    // 岩石与鹅卵石表面的天空菲涅尔微反射（对照 4K 图 2/图 3 青灰色岩面光泽！）
     float3 envSpec = float3(0.0);
-    if (mat == 8) {
-        float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0);
+    if (mat == 8 || mat == 11) {
+        float fres = pow(1.0 - max(dot(n, v), 0.0), 3.8);
         float3 rDir = reflect(-v, n);
-        rDir.y = max(rDir.y, 0.05);
-        envSpec = gg_skyColor(normalize(rDir), u) * fres * (1.0 - roughness) * 0.52;
+        rDir.y = max(rDir.y, 0.08);
+        envSpec = gg_skyColor(normalize(rDir), u) * fres * (1.0 - roughness) * 0.48;
     }
 
     float3 col = albedo * (sunDirect + hemiAmbient) * ao + u.sunColor.xyz * spec * ndl + envSpec;
 
-    // 夜晚模式金门大桥结构景观照明（塔身暖光洗墙灯）
-    if (u.timeNightGolden.y > 0.1 && (mat == 1 || mat == 2)) {
-        float towerLight = exp(-abs(in.worldPos.y - 67.0) * 0.015) * 0.35;
-        col += albedo * float3(1.6, 0.95, 0.45) * towerLight * u.timeNightGolden.y;
+    // 夜晚模式金门大桥结构景观照明（塔身暖金投光灯 + 桥面灯光漫射）
+    if (u.timeNightGolden.y > 0.08 && (mat == 1 || mat == 2 || mat == 4)) {
+        float flood = exp(-abs(in.worldPos.y - 67.0) * 0.012) * 0.42 + exp(-in.worldPos.y * 0.018) * 0.25;
+        col += albedo * float3(1.85, 1.05, 0.48) * flood * u.timeNightGolden.y;
     }
 
-    // 真实体积大气散射（Aerial Perspective）：
-    // 近景礁石（<150m）几乎零雾化保持极高微对比度；中景大桥轻柔空气感；远景 Marin 山脉左浓金霞雾、右柔暮雾！
+    // 大气透视散射
     float3 viewRay = normalize(in.worldPos - u.camPos.xyz);
     float sunAlign = max(dot(viewRay, sunDir), 0.0);
-    float mieScatter = pow(sunAlign, 4.5);
+    float mieScatter = pow(sunAlign, 4.2);
 
     if (mat == 6) {
-        // 远山专属多层大气霞雾：前山（2.6km）偏深褐剪影、后山（3.8km）金橙霞雾浓厚，还原原片叠嶂山峦层次！
         float distKm = dist * 0.001;
         float layerDepth = smoothstep(2.45, 4.10, distKm);
-        float fogFactor = mix(0.54, 0.86, layerDepth);
+        float fogFactor = mix(0.50, 0.85, layerDepth);
         float lowMist = exp(-max(in.worldPos.y, 0.0) * 0.0075);
-        float warmWeight = clamp(mieScatter * 1.55 + pow(sunAlign, 2.0) * 0.42, 0.0, 1.0);
-        float3 hillHaze = mix(u.hazeCool.xyz * 0.42, u.hazeWarm.xyz * 0.85, warmWeight);
-        col = mix(col, hillHaze * (1.0 - u.timeNightGolden.y * 0.8), clamp(fogFactor + 0.16 * lowMist, 0.0, 0.90));
+        float warmWeight = clamp(mieScatter * 1.50 + pow(sunAlign, 2.0) * 0.42, 0.0, 1.0);
+        float3 hillHaze = mix(u.hazeCool.xyz * 0.45, u.hazeWarm.xyz * 0.86, warmWeight);
+        col = mix(col, hillHaze, clamp(fogFactor + 0.16 * lowMist, 0.0, 0.90));
     } else {
-        float fogFactor = 1.0 - exp(-max(dist - 90.0, 0.0) * 0.00022);
-        float3 airHaze = mix(u.hazeCool.xyz * 0.85, u.hazeWarm.xyz * 0.75, mieScatter);
-        col = mix(col, airHaze, clamp(fogFactor * 0.48, 0.0, 0.55));
+        float fogFactor = 1.0 - exp(-max(dist - 110.0, 0.0) * 0.00020);
+        float3 airHaze = mix(u.hazeCool.xyz * 0.85, u.hazeWarm.xyz * 0.72, mieScatter);
+        col = mix(col, airHaze, clamp(fogFactor * 0.44, 0.0, 0.52));
     }
 
+    col = select(float3(0.12, 0.12, 0.14), clamp(col, 0.0, 16.0), isfinite(col));
     return float4(col, 1.0);
 }
 """

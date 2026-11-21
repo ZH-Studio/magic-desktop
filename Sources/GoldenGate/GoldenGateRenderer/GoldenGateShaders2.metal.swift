@@ -1,61 +1,77 @@
-// GoldenGate MSL 着色器源 Part 2：真实海湾细密风浪 + 浅滩变陡卷浪 + 深度驱动礁石飞沫/退潮气泡网纹 + 正向 HDR 泛光与 ACES 电影合成。
+// GoldenGate MSL 着色器源 Part 2：天文潮位实时驱动的 3D 海洋、橄榄金绿透光卷浪、礁石飞溅水珠与 4x MSAA 深度重建。
 
 enum GGShaderSource2 {
     static let part2 = """
 
-// MARK: - 海洋：太平洋向岸涌浪 + 金门海湾细密风浪谱
+// MARK: - 海洋：随天文潮位 tideHeight 实时涨落的非对称向岸涌浪与海湾风浪谱
 
-// 解析近似岸距，用于顶点阶段的浅水浪高抬升（Shoaling）
-float gg_approxWaterDepth(float2 xz) {
-    float shoreX = -106.2 + 0.345 * (xz.y + 748.0) + 3.2 * sin((xz.y + 750.0) * 0.022);
+float gg_approxWaterDepth(float2 xz, float tideY) {
+    float shoreX = -106.0 + 0.345 * (xz.y + 748.0) + 3.0 * sin((xz.y + 750.0) * 0.022) + 1.2 * sin((xz.y + 700.0) * 0.065);
     float s = (xz.x - shoreX) * 0.94;
-    if (s >= 0.0) { return max(0.0, -s * 0.042); }
-    return min(12.0, -s * 0.048 + smoothstep(45.0, 180.0, -s) * 9.5);
+    float bedY;
+    if (s >= -2.5) {
+        bedY = s * 0.045 + smoothstep(2.2, 8.5, s) * 0.48;
+    } else {
+        bedY = max(-0.11 + (s + 2.5) * 0.048, -2.6) - smoothstep(38.0, 175.0, -s) * 9.8;
+    }
+    return max(0.0, tideY - bedY);
 }
 
-// 非对称破浪波形（波峰尖峭前倾、波谷平缓宽阔）
-float gg_trochoidWave(float phase, float sharpness) {
-    float s = sin(phase);
-    float c = cos(phase);
-    return s + sharpness * (c * s);
+// 非对称前倾卷浪波形：迎岸前坡陡立如墙、背坡平缓（对照 4K 图 2 中景隆起的波浪形态！）
+float gg_asymBreakerWave(float phase, float steepness) {
+    float s1 = sin(phase);
+    float s2 = sin(2.0 * phase - 0.45);
+    float s3 = sin(3.0 * phase - 0.90);
+    return s1 + steepness * (0.36 * s2 + 0.12 * s3);
 }
 
-float3 gg_oceanDisplacement(float2 xz, float t, float detailW) {
-    float depthEst = gg_approxWaterDepth(xz);
-    // 浅滩涌浪放大系数（水深 0.4m..3.0m 处波浪隆起成拍岸卷浪，外海平缓细腻）
-    float shoal = smoothstep(0.05, 0.65, depthEst) * (1.0 - smoothstep(1.8, 6.5, depthEst));
-    float deepAtten = clamp(depthEst / 0.35, 0.0, 1.0);
+float3 gg_oceanDisplacement(float2 xz, float t, float detailW, float tideY, float tideEnergy) {
+    float depthEst = gg_approxWaterDepth(xz, tideY);
+    // 浅水涌浪隆起（Shoaling）：水深 0.25m..3.2m 区间波浪因海底摩擦变陡隆起！
+    float shoal = smoothstep(0.04, 0.55, depthEst) * (1.0 - smoothstep(1.9, 6.2, depthEst));
+    float vanishAtDry = clamp(depthEst / 0.22, 0.0, 1.0);
 
-    float y = 0.0;
+    // 真实太平洋浪群包络（Wave Sets：大浪成组涌来，组间略平缓）
+    float groupEnv = (0.72 + 0.42 * gg_noise(xz * 0.018 - float2(t * 0.08, t * 0.03))) * tideEnergy;
+
+    float y = tideY;
     float2 dispXZ = float2(0.0);
 
-    // 1. 主向岸拍滩涌浪系（朝向东北偏东 Marshall's Beach 海岸，波长 18m / 11m，驱动层层推进的近景碎浪！）
-    float2 dirSwell1 = normalize(float2(0.91, 0.41));
-    float2 dirSwell2 = normalize(float2(0.82, 0.57));
-    // 加入沿波峰线的自然弯曲相位扰动，消除生硬直线感
-    float warp = gg_fbm(xz * 0.035 + float2(0.0, t * 0.04)) * 2.2;
+    // 1. 多向断续涌浪谱（打破单一直长条胶冻浪，沿波峰线加入分段包络使浪峰像真实海面一样断续交错起伏！）
+    float2 dir1 = normalize(float2(0.90, 0.43));
+    float2 dir2 = normalize(float2(0.76, 0.65));
+    float2 dir3 = normalize(float2(0.97, 0.22));
+    float crestWarp = (gg_fbm(xz * 0.045 + float2(0.0, t * 0.04)) - 0.5) * 3.6;
+    // 沿波峰横向分段包络（每段浪长约 22~35m，自然错落！）
+    float segMod1 = 0.45 + 0.75 * gg_noise(float2(dot(float2(-dir1.y, dir1.x), xz) * 0.045, xz.x * 0.02 - t * 0.06));
+    float segMod2 = 0.45 + 0.75 * gg_noise(float2(dot(float2(-dir2.y, dir2.x), xz) * 0.055 + 4.1, xz.y * 0.02 - t * 0.07));
 
-    float k1 = 6.2831853 / 17.5;
-    float w1 = 2.15;
-    float ph1 = dot(dirSwell1, xz) * k1 - w1 * t + warp;
-    float a1  = (0.14 + 0.28 * shoal) * deepAtten;
-    y += a1 * gg_trochoidWave(ph1, 0.38 + 0.25 * shoal);
-    dispXZ += dirSwell1 * (a1 * 0.42 * cos(ph1));
+    float k1 = 6.2831853 / 15.5;
+    float ph1 = dot(dir1, xz) * k1 - 2.15 * t + crestWarp;
+    float a1  = (0.11 + 0.24 * shoal) * vanishAtDry * groupEnv * segMod1;
+    y += a1 * gg_asymBreakerWave(ph1, 0.42 + 0.36 * shoal);
+    dispXZ += dir1 * (a1 * 0.42 * cos(ph1));
 
-    float k2 = 6.2831853 / 10.5;
-    float w2 = 2.75;
-    float ph2 = dot(dirSwell2, xz) * k2 - w2 * t - warp * 0.7 + 1.9;
-    float a2  = (0.08 + 0.16 * shoal) * deepAtten * (0.4 + 0.6 * detailW);
-    y += a2 * gg_trochoidWave(ph2, 0.32);
-    dispXZ += dirSwell2 * (a2 * 0.35 * cos(ph2));
+    float k2 = 6.2831853 / 9.4;
+    float ph2 = dot(dir2, xz) * k2 - 2.80 * t - crestWarp * 0.75 + 2.1;
+    float a2  = (0.075 + 0.16 * shoal) * vanishAtDry * groupEnv * segMod2 * (0.45 + 0.55 * detailW);
+    y += a2 * gg_asymBreakerWave(ph2, 0.36 + 0.24 * shoal);
+    dispXZ += dir2 * (a2 * 0.34 * cos(ph2));
 
-    // 2. 中尺度海湾交叉风浪（波长 5.8m / 3.4m）
-    if (detailW > 0.05) {
-        float2 d3 = normalize(float2(0.58, 0.81));
+    float k3 = 6.2831853 / 6.8;
+    float ph3w = dot(dir3, xz) * k3 - 3.35 * t + crestWarp * 0.5 + 4.2;
+    float a3  = (0.05 + 0.10 * shoal) * vanishAtDry * groupEnv * (0.35 + 0.65 * detailW);
+    y += a3 * gg_asymBreakerWave(ph3w, 0.30);
+
+    // 2. 高频海湾碎波切面（消除平滑胶冻感，呈现真实太平洋碎浪面！）
+    if (detailW > 0.04) {
+        float2 d3 = normalize(float2(0.55, 0.83));
         float2 d4 = normalize(float2(0.95, -0.31));
-        float ph3 = dot(d3, xz) * (6.2831853 / 5.8) - 3.6 * t + 0.7;
-        float ph4 = dot(d4, xz) * (6.2831853 / 3.4) - 4.7 * t + 2.4;
-        y += (0.045 * sin(ph3) + 0.026 * sin(ph4)) * detailW * deepAtten;
+        float2 d5 = normalize(float2(0.32, -0.95));
+        float ph3 = dot(d3, xz) * (6.2831853 / 4.3) - 3.9 * t + 0.8;
+        float ph4 = dot(d4, xz) * (6.2831853 / 2.6) - 5.1 * t + 2.5;
+        float ph5 = dot(d5, xz) * (6.2831853 / 1.6) - 6.4 * t + 4.1;
+        y += (0.046 * sin(ph3) + 0.028 * sin(ph4) + 0.016 * sin(ph5)) * detailW * vanishAtDry * tideEnergy;
     }
 
     return float3(xz.x + dispXZ.x, y, xz.y + dispXZ.y);
@@ -71,36 +87,37 @@ struct OceanVOut {
 
 vertex OceanVOut gg_ocean_vertex(GGOceanVertexIn in [[stage_in]], constant GGFrameUniforms &u [[buffer(0)]]) {
     OceanVOut o;
-    float t = u.timeNightGolden.x;
-    float dW = in.detailWeight;
-    float2 xz = in.worldXZ;
+    float t          = u.timeNightGolden.x;
+    float tideY      = u.timeNightGolden.w;
+    float tideEnergy = u.sunDirAndEl.w;
+    float dW         = in.detailWeight;
+    float2 xz        = in.worldXZ;
 
-    // 有限差分求精确几何波浪法线与波峰陡度（消除片元 dfdx 方块感，曲面丝滑！）
-    float eps = mix(1.4, 0.28, dW);
-    float3 p0 = gg_oceanDisplacement(xz, t, dW);
-    float3 px = gg_oceanDisplacement(xz + float2(eps, 0.0), t, dW);
-    float3 pz = gg_oceanDisplacement(xz + float2(0.0, eps), t, dW);
+    float eps = mix(1.3, 0.24, dW);
+    float3 p0 = gg_oceanDisplacement(xz, t, dW, tideY, tideEnergy);
+    float3 px = gg_oceanDisplacement(xz + float2(eps, 0.0), t, dW, tideY, tideEnergy);
+    float3 pz = gg_oceanDisplacement(xz + float2(0.0, eps), t, dW, tideY, tideEnergy);
     float3 n  = normalize(cross(pz - p0, px - p0));
     if (n.y < 0.0) { n = -n; }
 
     o.worldPos = p0;
     o.waveNormal = n;
     o.detailWeight = dW;
-    // 波峰卷浪判据：高度高且迎岸前坡陡峭
-    o.breakerCrest = clamp((p0.y - 0.06) * 2.6 + max(-n.x, 0.0) * 0.85, 0.0, 1.0);
+    float waveElev = p0.y - tideY;
+    o.breakerCrest = clamp((waveElev - 0.05) * 2.5 + max(-n.x, 0.0) * 0.95, 0.0, 1.0);
     o.pos = u.viewProj * float4(p0, 1.0);
     return o;
 }
 
 fragment float4 gg_ocean_fragment(OceanVOut in [[stage_in]],
                                   constant GGFrameUniforms &u [[buffer(0)]],
-                                  depth2d<float> sceneDepthCopy [[texture(0)]],
-                                  texture2d<float> foamLace     [[texture(1)]],
+                                  depth2d_ms<float> sceneDepthCopy [[texture(0)]],
+                                  texture2d<float>  foamLace       [[texture(1)]],
                                   sampler smp [[sampler(0)]]) {
-    // 1. 从只读深度快照精确重建海底/水下礁石世界坐标（Metal 窗口坐标原点在左上角，texUV = pos.xy / res）
-    float2 texUV = in.pos.xy / u.resAndTan.xy;
-    constexpr sampler depthSmp(coord::normalized, address::clamp_to_edge, filter::nearest);
-    float rawDepth = sceneDepthCopy.sample(depthSmp, texUV);
+    // 1. 直接读取 4x MSAA 只读深度样本重建精确水下地形与礁石高程！
+    uint2 pixCoord = uint2(clamp(in.pos.xy, float2(0.0), u.resAndTan.xy - 1.0));
+    float rawDepth = sceneDepthCopy.read(pixCoord, 0);
+    float2 texUV   = in.pos.xy / u.resAndTan.xy;
 
     float waterDepth = 12.0;
     if (rawDepth < 0.9999) {
@@ -114,125 +131,134 @@ fragment float4 gg_ocean_fragment(OceanVOut in [[stage_in]],
     float3 v = normalize(u.camPos.xyz - in.worldPos);
     float dist = length(u.camPos.xyz - in.worldPos);
 
-    // 2. 多频细密海面波纹法线（决定远中景真实绵密的太平洋海面质感！）
+    // 2. 四级频谱海面细微毛细波法线（对照 4K 图 2 海面真实细碎丝绸纹理！）
     float3 n = normalize(in.waveNormal);
-    // 距离自适应法线滤波（近处保留高频细碎涟漪，远处自动收敛为细腻微粗糙度，杜绝噪点与塑料大波！）
-    float midFade  = exp(-dist * 0.0022);
-    float nearFade = exp(-dist * 0.010);
+    float farFade  = exp(-dist * 0.0018);
+    float midFade  = exp(-dist * 0.0065);
+    float nearFade = exp(-dist * 0.018);
 
-    float2 uv1 = in.worldPos.xz * 0.42 + float2(-t * 0.28, -t * 0.16);
-    float2 uv2 = in.worldPos.xz * 1.35 + float2(-t * 0.45,  t * 0.24);
-    float2 uv3 = in.worldPos.xz * 3.80 + float2( t * 0.32, -t * 0.52);
+    float2 uv1 = in.worldPos.xz * 0.36 + float2(-t * 0.26, -t * 0.14);
+    float2 uv2 = in.worldPos.xz * 1.15 + float2(-t * 0.42,  t * 0.22);
+    float2 uv3 = in.worldPos.xz * 3.40 + float2( t * 0.30, -t * 0.48);
+    float2 uv4 = in.worldPos.xz * 8.20 + float2(-t * 0.55, -t * 0.35);
 
-    float h1x = gg_noise(uv1 + float2(0.15, 0.0)) - gg_noise(uv1 - float2(0.15, 0.0));
-    float h1z = gg_noise(uv1 + float2(0.0, 0.15)) - gg_noise(uv1 - float2(0.0, 0.15));
-    float h2x = gg_noise(uv2 + float2(0.20, 0.0)) - gg_noise(uv2 - float2(0.20, 0.0));
-    float h2z = gg_noise(uv2 + float2(0.0, 0.20)) - gg_noise(uv2 - float2(0.0, 0.20));
-    float h3x = gg_noise(uv3 + float2(0.25, 0.0)) - gg_noise(uv3 - float2(0.25, 0.0));
-    float h3z = gg_noise(uv3 + float2(0.0, 0.25)) - gg_noise(uv3 - float2(0.0, 0.25));
+    float2 g1 = float2(gg_noise(uv1 + float2(0.16, 0)) - gg_noise(uv1 - float2(0.16, 0)),
+                       gg_noise(uv1 + float2(0, 0.16)) - gg_noise(uv1 - float2(0, 0.16)));
+    float2 g2 = float2(gg_noise(uv2 + float2(0.20, 0)) - gg_noise(uv2 - float2(0.20, 0)),
+                       gg_noise(uv2 + float2(0, 0.20)) - gg_noise(uv2 - float2(0, 0.20)));
+    float2 g3 = float2(gg_noise(uv3 + float2(0.24, 0)) - gg_noise(uv3 - float2(0.24, 0)),
+                       gg_noise(uv3 + float2(0, 0.24)) - gg_noise(uv3 - float2(0, 0.24)));
+    float2 g4 = float2(gg_noise(uv4 + float2(0.28, 0)) - gg_noise(uv4 - float2(0.28, 0)),
+                       gg_noise(uv4 + float2(0, 0.28)) - gg_noise(uv4 - float2(0, 0.28)));
 
-    float2 rippleSlope = float2(h1x, h1z) * (0.26 * midFade)
-                       + float2(h2x, h2z) * (0.19 * midFade)
-                       + float2(h3x, h3z) * (0.14 * nearFade);
+    float2 rippleSlope = g1 * (0.28 * farFade) + g2 * (0.22 * midFade) + g3 * (0.16 * nearFade) + g4 * (0.10 * nearFade);
     n = normalize(n + float3(rippleSlope.x, 0.0, rippleSlope.y));
 
-    // 3. 物理粗糙微面元菲涅尔反射：向上偏移有效反射仰角，使中右部海面真实映出上方深邃钢蓝天顶，左侧映出琥珀夕阳！
+    // 3. 物理微面元天空反射 + 远山与大桥灯光水面真实倒影
     float cosV = clamp(dot(n, v), 0.0, 1.0);
     float3 reflDir = reflect(-v, n);
     float azView = atan2(-v.x, -v.z);
     float eastCoolBoost = smoothstep(-0.32, 0.12, azView);
-    reflDir.y = clamp(abs(reflDir.y) * 0.75 + 0.06 + 0.22 * eastCoolBoost * (1.0 - cosV * 0.5), 0.03, 0.92);
+    reflDir.y = clamp(abs(reflDir.y) * 0.78 + 0.065 + 0.20 * eastCoolBoost * (1.0 - cosV * 0.5), 0.03, 0.92);
     reflDir = normalize(reflDir);
     float3 skyRefl = gg_skyColor(reflDir, u);
 
-    // Marin 远山与金门大桥在水面上的柔和真实倒影
     float azRefl = atan2(reflDir.x, reflDir.z);
-    if (azRefl > -0.78 && azRefl < 0.04 && dist > 160.0) {
-        float hillMask = smoothstep(160.0, 520.0, dist) * smoothstep(-0.78, -0.52, azRefl) * (1.0 - smoothstep(-0.08, 0.05, azRefl));
+    if (azRefl > -0.78 && azRefl < 0.04 && dist > 150.0) {
+        float hillMask = smoothstep(150.0, 520.0, dist) * smoothstep(-0.78, -0.52, azRefl) * (1.0 - smoothstep(-0.08, 0.05, azRefl));
         float3 darkHillRefl = mix(u.hazeCool.xyz * 0.30, u.hazeWarm.xyz * 0.36, smoothstep(-0.08, -0.62, azRefl));
-        skyRefl = mix(skyRefl, darkHillRefl, hillMask * 0.48);
+        skyRefl = mix(skyRefl, darkHillRefl, hillMask * 0.46);
     }
-    if (in.worldPos.x > -108.0 && in.worldPos.z > -720.0 && in.worldPos.z < -340.0) {
-        float towerRefl = exp(-pow((azView - 0.09) / 0.10, 2.0)) * smoothstep(25.0, 120.0, dist);
-        skyRefl = mix(skyRefl, float3(0.65, 0.19, 0.06) * (0.3 + 0.7 * u.timeNightGolden.z), towerRefl * 0.42);
+    // 金门南塔日间橙红倒影 + 夜间桥面/塔身暖金灯柱水面波光倒影！
+    if (in.worldPos.x > -112.0 && in.worldPos.z > -735.0 && in.worldPos.z < -260.0) {
+        float towerRefl = exp(-pow((azView - 0.09) / 0.10, 2.0)) * smoothstep(25.0, 130.0, dist);
+        float3 dayBridgeRefl   = float3(0.66, 0.19, 0.06) * (0.3 + 0.7 * u.timeNightGolden.z);
+        float3 nightBridgeRefl = float3(1.45, 0.88, 0.36) * (0.6 + 0.4 * sin(in.worldPos.z * 1.4 + t * 3.0));
+        skyRefl = mix(skyRefl, mix(dayBridgeRefl, nightBridgeRefl, u.timeNightGolden.y), towerRefl * (0.42 + 0.35 * u.timeNightGolden.y));
     }
 
-    float fresnel = 0.03 + 0.97 * pow(1.0 - cosV, 4.2);
+    float fresnel = 0.028 + 0.972 * pow(1.0 - cosV, 4.3);
 
-    // 4. 水体固有色：清冽深邃的太平洋青蓝水体（杜绝浑黄泥沙感！）+ 浪尖琥珀金透光（SSS）
+    // 4. 水体固有色与晶莹橄榄金绿浪尖透射光（对照 4K 图 2 中景半透明琥珀绿浪峰！！）
     float shallowFactor = exp(-waterDepth * 1.45);
-    float3 deepWater    = float3(0.010, 0.032, 0.056) + u.ambientSky.xyz * 0.05;
-    float3 shoalTurq    = float3(0.022, 0.072, 0.095) + u.ambientSky.xyz * 0.08;
-    float3 sandBed      = float3(0.14, 0.11, 0.09) * (0.4 + 0.6 * u.timeNightGolden.z);
-    float3 waterBody    = mix(mix(deepWater, shoalTurq, exp(-waterDepth * 0.45)), sandBed, shallowFactor * 0.22);
+    float3 deepWater    = float3(0.009, 0.030, 0.054) + u.ambientSky.xyz * 0.05;
+    float3 shoalTurq    = float3(0.020, 0.075, 0.092) + u.ambientSky.xyz * 0.08;
+    float3 sandBed      = float3(0.15, 0.12, 0.09) * (0.45 + 0.55 * (1.0 - u.timeNightGolden.y));
+    float3 waterBody    = mix(mix(deepWater, shoalTurq, exp(-waterDepth * 0.45)), sandBed, shallowFactor * 0.20);
 
-    // 夕阳穿透薄浪尖的琥珀金-翠绿次表面散射
-    float backSun = pow(clamp(dot(-v, u.sunDirAndEl.xyz), 0.0, 1.0), 2.2);
-    float waveThin = clamp(in.breakerCrest * (0.45 + 0.55 * exp(-waterDepth * 0.7)), 0.0, 1.0);
-    waterBody += float3(0.36, 0.22, 0.08) * waveThin * (0.35 + 0.65 * backSun) * u.timeNightGolden.z;
+    float3 sunDir = normalize(u.sunDirAndEl.xyz);
+    float backSun = pow(clamp(dot(-v, sunDir), 0.0, 1.0), 1.8);
+    // 当波浪隆起变薄（breakerCrest 高）时，阳光穿透海水呈橄榄金绿色半透明荧光！
+    float crestTranslucency = smoothstep(0.22, 0.85, in.breakerCrest) * (0.45 + 0.55 * exp(-waterDepth * 0.55));
+    float3 sssTint = mix(float3(0.08, 0.28, 0.22), float3(0.62, 0.42, 0.11), u.timeNightGolden.z);
+    waterBody += sssTint * crestTranslucency * (0.45 + 0.85 * backSun) * (1.0 - u.timeNightGolden.y * 0.85);
 
     float3 col = mix(waterBody, skyRefl * 0.80, clamp(fresnel * 0.86, 0.0, 0.93));
 
-    // 5. 夕阳海面碎钻高光路（左侧金橙粼光，随距离做各向异性粗糙度展宽）
-    float3 sunDir = u.sunDirAndEl.xyz;
-    float3 hVec = normalize(sunDir + v + float3(0.0, 0.035, 0.0));
+    // 5. 太阳/月光海面碎钻高光波光路
+    float3 hVec = normalize(sunDir + v + float3(0.0, 0.032, 0.0));
     float nh = max(dot(n, hVec), 0.0);
-    float specExpCore = mix(520.0, 110.0, smoothstep(40.0, 900.0, dist));
-    float specExpWide = mix(55.0,  22.0,  smoothstep(40.0, 900.0, dist));
-    float sparkle = 0.35 + 0.95 * gg_noise(in.worldPos.xz * 1.9 + float2(-t * 1.1, t * 0.8));
-    float sunSpec = pow(nh, specExpCore) * 1.45 * sparkle + pow(nh, specExpWide) * 0.16;
-    col += u.sunColor.xyz * sunSpec * (1.0 - u.timeNightGolden.y * 0.92);
+    float specExpCore = mix(540.0, 115.0, smoothstep(40.0, 900.0, dist));
+    float specExpWide = mix(58.0,  24.0,  smoothstep(40.0, 900.0, dist));
+    float sparkle = 0.35 + 0.95 * gg_noise(in.worldPos.xz * 2.1 + float2(-t * 1.15, t * 0.85));
+    float sunSpec = pow(nh, specExpCore) * 1.50 * sparkle + pow(nh, specExpWide) * 0.16;
+    col += u.sunColor.xyz * sunSpec;
 
-    // 6. 丰沛生动的近景翻滚白浪与退潮气泡丝网（精准还原 Apple 原片近景礁石间层层涌动的白沫网纹！）：
-    float2 foamUV1 = in.worldPos.xz * 0.26 + float2(-t * 0.055, -t * 0.025);
-    float2 foamUV2 = in.worldPos.xz * 0.78 + float2( t * 0.032, -t * 0.042);
+    // 6. 叠瓦状破碎卷浪 + 撞石飞溅金色水珠冠 + 退潮 Voronoi 气泡丝网（对照 4K 图 2 & 图 3 近景！）
+    // 6. 自然有机湍流蓬松雪浪与拉伸流线泡沫（用 Domain-Warped 分形云团打散几何网格感，还原照片级真实白沫！）：
+    float2 flowWarp = float2(
+        gg_fbm(in.worldPos.xz * 0.38 + float2(-t * 0.12, t * 0.05)),
+        gg_fbm(in.worldPos.xz * 0.38 + float2(3.7, -t * 0.10))
+    ) - 0.5;
+    float2 warpedXZ = in.worldPos.xz + flowWarp * 2.6;
+    float2 foamUV1 = float2(warpedXZ.x * 0.22, warpedXZ.y * 0.32) + float2(-t * 0.06, -t * 0.02);
+    float2 foamUV2 = float2(warpedXZ.x * 0.65, warpedXZ.y * 0.95) + float2( t * 0.03, -t * 0.04);
     float4 lace1 = foamLace.sample(smp, foamUV1);
     float4 lace2 = foamLace.sample(smp, foamUV2);
-    float breakup = gg_fbm(in.worldPos.xz * 0.45 + float2(-t * 0.14, t * 0.07));
 
-    // 清晰锐利的 Voronoi 气泡丝网与浓密翻滚浪花核
-    float rawWeb     = lace1.g * 0.78 + lace2.g * 0.62;
-    float crispLace  = smoothstep(0.24, 0.74, rawWeb) * (0.55 + 0.45 * lace2.b);
-    float billowCore = smoothstep(0.32, 0.78, lace1.r * 0.68 + breakup * 0.58);
+    float turbCoarse = gg_fbm(warpedXZ * 0.35 + float2(-t * 0.14, 0.0));
+    float turbFine   = gg_fbm(warpedXZ * 1.45 + float2(-t * 0.25, t * 0.12));
 
-    // (a) 礁石根部与海岸水线激浪泡沫（水深 < 0.45m 处海水撞击礁石泛起雪白浪沫！）
-    float contactWave = 0.62 + 0.38 * sin(t * 2.3 - in.worldPos.x * 0.42 + breakup * 4.5);
-    float contactFoam = (1.0 - smoothstep(0.02, 0.46, waterDepth)) * contactWave * (crispLace * 0.70 + billowCore * 0.75);
+    float fluffyFoam  = smoothstep(0.32, 0.74, turbCoarse * 0.55 + turbFine * 0.35 + lace1.r * 0.35);
+    float organicWeb  = smoothstep(0.38, 0.82, turbFine * 0.62 + lace1.g * 0.28 + lace2.b * 0.25) * smoothstep(0.28, 0.68, turbCoarse);
+    float sprayDrops  = smoothstep(0.35, 0.82, lace1.b * 0.55 + lace2.b * 0.65) * turbFine;
 
-    // (b) 浅滩层层推进的破碎白浪脊（水深 0.06..2.2m 处波峰前坡翻起立体白浪头！）
-    float surfZone    = smoothstep(0.04, 0.22, waterDepth) * (1.0 - smoothstep(1.35, 2.55, waterDepth));
-    float crestLip    = smoothstep(0.26, 0.68, in.breakerCrest + (breakup - 0.46) * 0.42);
-    float breakerFoam = surfZone * crestLip * (0.45 * crispLace + 0.88 * billowCore);
+    float impactPulse = pow(0.5 + 0.5 * sin(t * 2.1 - in.worldPos.x * 0.38 + turbCoarse * 4.5), 1.3);
+    float rockRing    = 1.0 - smoothstep(0.02, 0.55, waterDepth);
+    float splashCrown = rockRing * impactPulse * (fluffyFoam * 0.85 + sprayDrops * 0.80);
 
-    // (c) 近景礁石间宽幅退潮气泡网纹（dist < 75m 浅滩水面上铺开层次丰富的网状泡沫丝缕！）
-    float swashZone   = (1.0 - smoothstep(0.45, 2.35, waterDepth)) * exp(-dist * 0.013);
-    float boreBands   = 0.52 + 0.48 * sin(in.worldPos.x * 0.46 + in.worldPos.z * 0.18 - t * 1.55 + breakup * 4.2);
-    float swashLace   = swashZone * (crispLace * 0.85 + billowCore * 0.35) * boreBands * smoothstep(0.14, 0.54, breakup + 0.35 * in.breakerCrest);
+    float surfZone    = smoothstep(0.04, 0.22, waterDepth) * (1.0 - smoothstep(1.45, 2.75, waterDepth));
+    float crestLip    = smoothstep(0.28, 0.68, in.breakerCrest + (turbCoarse - 0.48) * 0.52);
+    float breakerFoam = surfZone * crestLip * (fluffyFoam * 0.92 + organicWeb * 0.35);
 
-    float totalFoam = clamp(max(max(contactFoam * 1.05, breakerFoam * 1.15), swashLace * 0.95), 0.0, 0.96);
+    float swashZone   = (1.0 - smoothstep(0.40, 2.35, waterDepth)) * exp(-dist * 0.013);
+    float boreBands   = smoothstep(0.22, 0.82, 0.5 + 0.5 * sin(warpedXZ.x * 0.52 + warpedXZ.y * 0.16 - t * 1.55 + turbCoarse * 3.5));
+    float swashLace   = swashZone * (organicWeb * 0.72 + fluffyFoam * 0.48) * boreBands;
+
+    float totalFoam = clamp(max(max(splashCrown * 1.15, breakerFoam * 1.12), swashLace * 0.92), 0.0, 0.96);
 
     if (totalFoam > 0.01) {
-        // 浪花立体阴阳双色照明：迎向左侧夕阳的泡沫受光面呈温暖香槟金白，背阴凹陷处呈清冷天光冰蓝灰！
         float2 fGrad = float2(lace2.r - lace1.g, lace2.g - lace1.r);
-        float3 foamN = normalize(n + float3(fGrad.x * 0.90, 0.26, fGrad.y * 0.90));
+        float3 foamN = normalize(n + float3(fGrad.x * 0.90, 0.28, fGrad.y * 0.90));
         float foamSun = clamp(dot(foamN, sunDir) * 0.80 + 0.24, 0.0, 1.0);
-        float3 foamShadowCol = u.ambientSky.xyz * 2.15 + float3(0.18, 0.23, 0.32);
-        float3 foamLitCol    = float3(1.05, 0.82, 0.58) * (0.45 + 0.55 * u.timeNightGolden.z) + u.sunColor.xyz * 0.16;
-        float3 foamColor     = mix(foamShadowCol, foamLitCol, pow(foamSun, 1.15)) * (1.0 - u.timeNightGolden.y * 0.82);
+        float3 foamShadowCol = u.ambientSky.xyz * 2.10 + float3(0.16, 0.21, 0.30) * (1.0 - u.timeNightGolden.y * 0.75);
+        float3 foamLitCol    = float3(0.96, 0.82, 0.64) * (1.0 - u.timeNightGolden.y * 0.78) + u.sunColor.xyz * 0.18;
+        // 撞击礁石的飞溅水珠在逆/侧阳光下泛起晶莹琥珀亮光！
+        float sprayGlow = rockRing * impactPulse * sprayDrops * u.timeNightGolden.z;
+        float3 foamColor = mix(foamShadowCol, foamLitCol, pow(foamSun, 1.15)) + u.sunColor.xyz * (0.22 * sprayGlow);
         col = mix(col, foamColor, totalFoam);
     }
 
-    // 远海平线轻雾融合
     float horizonFog = 1.0 - exp(-max(dist - 350.0, 0.0) * 0.00038);
     float3 seaHaze   = gg_skyColor(normalize(float3(-v.x, 0.012, -v.z)), u);
     col = mix(col, seaHaze, clamp(horizonFog * 0.72, 0.0, 0.85));
 
-    // 水岸极浅边缘平滑羽化到湿润镜面沙滩（0..8cm 柔滑过渡，无硬切线）
-    float edgeAlpha = clamp(waterDepth / 0.07 + totalFoam * 0.85, 0.0, 1.0);
+    float edgeAlpha = clamp(waterDepth / 0.08 + totalFoam * 0.88, 0.0, 1.0);
+    col = select(float3(0.05, 0.08, 0.12), clamp(col, 0.0, 16.0), isfinite(col));
     return float4(col, edgeAlpha);
 }
 
-// MARK: - 全屏后处理顶点（严格遵循 Metal 纹理顶左原点：ndc.y=+1 对应 uv.y=0！）
+// MARK: - 全屏后处理与 ACES 电影合成
 
 struct FSOut {
     float4 pos [[position]];
@@ -248,14 +274,13 @@ vertex FSOut gg_fs_vertex(uint vid [[vertex_id]]) {
     return o;
 }
 
-// MARK: - HDR 泛光链
-
 fragment float4 gg_bright_fragment(FSOut in [[stage_in]],
                                    texture2d<float> scene [[texture(0)]],
                                    sampler smp [[sampler(0)]]) {
     float3 c = scene.sample(smp, in.uv).rgb;
+    c = select(float3(0.0), clamp(c, 0.0, 14.0), isfinite(c));
     float br = max(c.r, max(c.g, c.b));
-    float w = smoothstep(1.15, 2.20, br);
+    float w = smoothstep(1.15, 2.25, br);
     return float4(c * w, 1.0);
 }
 
@@ -275,8 +300,6 @@ fragment float4 gg_blur_fragment(FSOut in [[stage_in]],
     return float4(s / 16.0, 1.0);
 }
 
-// MARK: - ACES Filmic 电影级色调映射与最终 sRGB 伽马校正输出
-
 fragment float4 gg_composite_fragment(FSOut in [[stage_in]],
                                       texture2d<float> scene [[texture(0)]],
                                       texture2d<float> bloom0 [[texture(1)]],
@@ -287,25 +310,20 @@ fragment float4 gg_composite_fragment(FSOut in [[stage_in]],
     float2 uv = in.uv;
     float3 col = scene.sample(smp, uv).rgb;
 
-    // 柔和暖色电影镜头泛光（Halation）
-    float3 bl = bloom0.sample(smp, uv).rgb * 0.30
-              + bloom1.sample(smp, uv).rgb * 0.26
-              + bloom2.sample(smp, uv).rgb * 0.22;
-    col += bl * float3(1.05, 0.88, 0.72) * 0.42;
+    float3 bl = bloom0.sample(smp, uv).rgb * 0.28
+              + bloom1.sample(smp, uv).rgb * 0.25
+              + bloom2.sample(smp, uv).rgb * 0.20;
+    col += bl * float3(1.05, 0.88, 0.72) * 0.40;
 
-    // 曝光与 ACES Filmic 电影级浓色调响应（精确校准 Apple 原片黑位、暖金高光与深蓝天顶对比度！）
     col *= 0.86;
     float3 aces = clamp((col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14), 0.0, 1.0);
 
-    // 胶片对比度伽马与冷暖分离调色（1/1.75 赋予通透暗部同时保住深邃暮蓝饱和度，避免 1/2.4 泛白发灰！）
     float3 srgb = pow(max(aces, 0.0), float3(1.0 / 1.75));
     float lum = dot(srgb, float3(0.299, 0.587, 0.114));
-    // 适度提升色彩饱和度与暗部冷调电影感
     srgb = mix(float3(lum), srgb, 1.14);
-    srgb += float3(-0.006, 0.002, 0.014) * (1.0 - lum) * 0.8;
+    srgb += float3(-0.005, 0.002, 0.012) * (1.0 - lum) * 0.75;
 
-    // 极轻光学暗角与 8-bit 防色带抖动
-    float vig = 1.0 - 0.14 * pow(length((uv - 0.5) * float2(1.25, 1.15)), 2.4);
+    float vig = 1.0 - 0.13 * pow(length((uv - 0.5) * float2(1.25, 1.15)), 2.4);
     srgb *= vig;
     float dither = (fract(sin(dot(in.pos.xy, float2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
     srgb = clamp(srgb + dither, 0.0, 1.0);

@@ -4,13 +4,15 @@ import simd
 import GoldenGateCore
 import GoldenGateGeometry
 
-/// 金门日落 HDR 渲染编排器：
-/// Pass 1: 天空 + 不透明 3D PBR 几何（写硬件 depthTex）
-/// Blit  : 拷贝 depthTex → depthCopyTex（供海洋采样真实水深，同时保留硬件 depthTex 做原生深度遮挡！）
-/// Pass 2: 3D 海洋与浅滩立体碎浪（开启硬件 `.less` 深度测试，礁石/沙滩 100% 锐利破水而出）
-/// Pass 3-6: HDR 亮部提取 + 3 级降采样泛光
-/// Pass 7: ACES Filmic 色调映射 + sRGB 伽马输出到 `.rgba8Unorm`
+/// 金门海岸 HDR 4x MSAA 物理渲染编排器：
+/// - Pass 1 (4x MSAA): 天空 + 不透明精细 3D 几何（写 msaaColor 与 msaaDepth）
+/// - Blit: 拷贝 msaaDepth → msaaDepthCopy（供海洋精确读取水下礁石与滩床深度）
+/// - Pass 2 (4x MSAA → Resolve): 潮汐驱动 3D 海洋、透光卷浪与飞溅水花（硬件 `.less` 深度遮挡，并在 Pass 末尾原生 `.multisampleResolve` 到 1x `hdrColor`！）
+/// - Pass 3-6: HDR 泛光链
+/// - Pass 7: ACES Filmic 色调映射输出
 public final class GoldenGateMetalRenderer {
+
+    public static let msaaSamples = 4
 
     public let device: MTLDevice
     let queue: MTLCommandQueue
@@ -35,12 +37,15 @@ public final class GoldenGateMetalRenderer {
 
     let rockAlbedo: MTLTexture
     let rockNormal: MTLTexture
+    let cobbleAlbedo: MTLTexture
+    let cobbleNormal: MTLTexture
     let concreteAlbedo: MTLTexture
     let foamLace: MTLTexture
 
+    private var msaaColor: MTLTexture?
+    private var msaaDepth: MTLTexture?
+    private var msaaDepthCopy: MTLTexture?
     private var hdrColor: MTLTexture?
-    private var depthTex: MTLTexture?
-    private var depthCopyTex: MTLTexture?
     private var bloomA: MTLTexture?
     private var bloom0: MTLTexture?
     private var bloom1: MTLTexture?
@@ -57,8 +62,8 @@ public final class GoldenGateMetalRenderer {
         var camRight: SIMD4<Float>
         var camUp: SIMD4<Float>
         var resAndTan: SIMD4<Float>
-        var timeNightGolden: SIMD4<Float>
-        var sunDirAndEl: SIMD4<Float>
+        var timeNightGolden: SIMD4<Float> // x=waveTime, y=nightFactor, z=goldenFactor, w=tideHeight
+        var sunDirAndEl: SIMD4<Float>     // xyz=sunDir, w=tideEnergy
         var sunColor: SIMD4<Float>
         var skyZenithWest: SIMD4<Float>
         var skyZenithEast: SIMD4<Float>
@@ -79,6 +84,7 @@ public final class GoldenGateMetalRenderer {
             let bundle = explicitBundle ?? Self.resolveResourceBundle()
             let source = GGShaderSource.part1 + GGShaderSource2.part2
             let lib = try device.makeLibrary(source: source, options: nil)
+            let sampleCount = device.supportsTextureSampleCount(Self.msaaSamples) ? Self.msaaSamples : 1
 
             func vertexDescriptor(opaque: Bool) -> MTLVertexDescriptor {
                 let vd = MTLVertexDescriptor()
@@ -103,6 +109,7 @@ public final class GoldenGateMetalRenderer {
                 colorFormat: MTLPixelFormat,
                 vertexDesc: MTLVertexDescriptor?,
                 blending: Bool,
+                samples: Int = 1,
                 depthFormat: MTLPixelFormat = .invalid
             ) throws -> MTLRenderPipelineState {
                 guard let vfn = lib.makeFunction(name: vertex) else { throw GGRenderError.pipeline("缺顶点函数 \(vertex)") }
@@ -112,7 +119,7 @@ public final class GoldenGateMetalRenderer {
                 d.fragmentFunction = ffn
                 d.colorAttachments[0].pixelFormat = colorFormat
                 if let vd = vertexDesc { d.vertexDescriptor = vd }
-                d.rasterSampleCount = 1
+                d.rasterSampleCount = samples
                 if depthFormat != .invalid {
                     d.depthAttachmentPixelFormat = depthFormat
                 }
@@ -128,15 +135,18 @@ public final class GoldenGateMetalRenderer {
 
             skyPipeline = try makePipeline(
                 vertex: "gg_sky_vertex", fragment: "gg_sky_fragment",
-                colorFormat: .rgba16Float, vertexDesc: nil, blending: false, depthFormat: .depth32Float
+                colorFormat: .rgba16Float, vertexDesc: nil, blending: false,
+                samples: sampleCount, depthFormat: .depth32Float
             )
             opaquePipeline = try makePipeline(
                 vertex: "gg_opaque_vertex", fragment: "gg_opaque_fragment",
-                colorFormat: .rgba16Float, vertexDesc: vertexDescriptor(opaque: true), blending: false, depthFormat: .depth32Float
+                colorFormat: .rgba16Float, vertexDesc: vertexDescriptor(opaque: true), blending: false,
+                samples: sampleCount, depthFormat: .depth32Float
             )
             oceanPipeline = try makePipeline(
                 vertex: "gg_ocean_vertex", fragment: "gg_ocean_fragment",
-                colorFormat: .rgba16Float, vertexDesc: vertexDescriptor(opaque: false), blending: true, depthFormat: .depth32Float
+                colorFormat: .rgba16Float, vertexDesc: vertexDescriptor(opaque: false), blending: true,
+                samples: sampleCount, depthFormat: .depth32Float
             )
             brightPipeline = try makePipeline(
                 vertex: "gg_fs_vertex", fragment: "gg_bright_fragment",
@@ -183,6 +193,8 @@ public final class GoldenGateMetalRenderer {
             let textures = try GoldenGateTextures.loadAll(device: device, bundle: bundle)
             rockAlbedo = textures["gg_rock_albedo"]!
             rockNormal = textures["gg_rock_normal"]!
+            cobbleAlbedo = textures["gg_cobble_albedo"]!
+            cobbleNormal = textures["gg_cobble_normal"]!
             concreteAlbedo = textures["gg_concrete_albedo"]!
             foamLace = textures["gg_foam_lace"]!
 
@@ -251,15 +263,24 @@ public final class GoldenGateMetalRenderer {
     private func ensureFramebuffers(width: Int, height: Int) {
         guard frameSize.x != width || frameSize.y != height else { return }
         frameSize = SIMD2<Int>(width, height)
-        func makeTex(_ w: Int, _ h: Int, _ format: MTLPixelFormat, _ usage: MTLTextureUsage) -> MTLTexture? {
+        let samples = device.supportsTextureSampleCount(Self.msaaSamples) ? Self.msaaSamples : 1
+
+        func makeTex(_ w: Int, _ h: Int, _ format: MTLPixelFormat, _ usage: MTLTextureUsage, msaa: Int = 1) -> MTLTexture? {
             let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: w, height: h, mipmapped: false)
+            if msaa > 1 {
+                d.textureType = .type2DMultisample
+                d.sampleCount = msaa
+            }
             d.usage = usage
             d.storageMode = .private
             return device.makeTexture(descriptor: d)
         }
+
+        msaaColor = makeTex(width, height, .rgba16Float, [.renderTarget], msaa: samples)
+        msaaDepth = makeTex(width, height, .depth32Float, [.renderTarget], msaa: samples)
+        msaaDepthCopy = makeTex(width, height, .depth32Float, [.shaderRead], msaa: samples)
         hdrColor = makeTex(width, height, .rgba16Float, [.renderTarget, .shaderRead])
-        depthTex = makeTex(width, height, .depth32Float, [.renderTarget])
-        depthCopyTex = makeTex(width, height, .depth32Float, [.shaderRead])
+
         let hw = max(width / 2, 1), hh = max(height / 2, 1)
         bloomA = makeTex(hw, hh, .rgba16Float, [.renderTarget, .shaderRead])
         bloom0 = makeTex(hw, hh, .rgba16Float, [.renderTarget, .shaderRead])
@@ -278,7 +299,6 @@ public final class GoldenGateMetalRenderer {
         view.columns.2 = SIMD4<Float>(R.z, U.z, F.z, 0)
         view.columns.3 = SIMD4<Float>(-simd_dot(R, pos), -simd_dot(U, pos), -simd_dot(F, pos), 1)
 
-        // 标准正向透视投影：+Y 向上对应 NDC +1（纹理顶行 uv.y = 0），near=0.8m 确保近景礁石不被裁切
         let near: Float = 0.8, far: Float = 9000.0
         let yScale = 1.0 / snapshot.tanHalfFovY
         let xScale = yScale / snapshot.aspect
@@ -301,8 +321,8 @@ public final class GoldenGateMetalRenderer {
             camRight: pack(R),
             camUp: pack(U),
             resAndTan: SIMD4<Float>(Float(width), Float(height), snapshot.tanHalfFovY, snapshot.aspect),
-            timeNightGolden: SIMD4<Float>(snapshot.waveTime, snapshot.nightFactor, snapshot.goldenFactor, 0),
-            sunDirAndEl: pack(snapshot.sunDir, snapshot.sunElevationDeg),
+            timeNightGolden: SIMD4<Float>(snapshot.waveTime, snapshot.nightFactor, snapshot.goldenFactor, snapshot.tideHeight),
+            sunDirAndEl: pack(snapshot.sunDir, snapshot.tideEnergy),
             sunColor: pack(snapshot.sunColor),
             skyZenithWest: pack(snapshot.skyZenithWest),
             skyZenithEast: pack(snapshot.skyZenithEast),
@@ -320,10 +340,11 @@ public final class GoldenGateMetalRenderer {
         }
         ensureFramebuffers(width: target.width, height: target.height)
         guard let cmd = queue.makeCommandBuffer(),
-              let hdr = hdrColor, let depth = depthTex, let depthCopy = depthCopyTex,
-              let bA = bloomA, let b0 = bloom0, let b1 = bloom1, let b2 = bloom2 else {
+              let mCol = msaaColor, let mDep = msaaDepth, let mDepCopy = msaaDepthCopy,
+              let hdr = hdrColor, let bA = bloomA, let b0 = bloom0, let b1 = bloom1, let b2 = bloom2 else {
             throw GGRenderError.metalSetup
         }
+        let isMSAA = mCol.sampleCount > 1
         var uniforms = Self.buildUniforms(snapshot: snapshot, width: target.width, height: target.height)
 
         func setUniforms(_ enc: MTLRenderCommandEncoder) {
@@ -333,13 +354,13 @@ public final class GoldenGateMetalRenderer {
             }
         }
 
-        // ---- Pass 1：天空 + 不透明 3D PBR 几何（写入 depth）----
+        // ---- Pass 1：4x MSAA 天空 + 不透明精细 3D 几何 ----
         let rp1 = MTLRenderPassDescriptor()
-        rp1.colorAttachments[0].texture = hdr
+        rp1.colorAttachments[0].texture = isMSAA ? mCol : hdr
         rp1.colorAttachments[0].loadAction = .clear
         rp1.colorAttachments[0].storeAction = .store
         rp1.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
-        rp1.depthAttachment.texture = depth
+        rp1.depthAttachment.texture = mDep
         rp1.depthAttachment.loadAction = .clear
         rp1.depthAttachment.clearDepth = 1.0
         rp1.depthAttachment.storeAction = .store
@@ -356,7 +377,9 @@ public final class GoldenGateMetalRenderer {
         enc1.setVertexBuffer(opaqueVertexBuffer, offset: 0, index: 1)
         enc1.setFragmentTexture(rockAlbedo, index: 0)
         enc1.setFragmentTexture(rockNormal, index: 1)
-        enc1.setFragmentTexture(concreteAlbedo, index: 2)
+        enc1.setFragmentTexture(cobbleAlbedo, index: 2)
+        enc1.setFragmentTexture(cobbleNormal, index: 3)
+        enc1.setFragmentTexture(concreteAlbedo, index: 4)
         enc1.setFragmentSamplerState(sampler, index: 0)
         enc1.drawIndexedPrimitives(
             type: .triangle, indexCount: opaqueIndexCount, indexType: .uint32,
@@ -364,23 +387,30 @@ public final class GoldenGateMetalRenderer {
         )
         enc1.endEncoding()
 
-        // ---- Blit：拷贝只读深度快照供海洋计算真实水深 ----
+        // ---- Blit：拷贝 MSAA 深度快照供海洋精确重建水深 ----
         guard let blit = cmd.makeBlitCommandEncoder() else { throw GGRenderError.metalSetup }
         blit.copy(
-            from: depth, sourceSlice: 0, sourceLevel: 0,
+            from: mDep, sourceSlice: 0, sourceLevel: 0,
             sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
-            sourceSize: MTLSize(width: depth.width, height: depth.height, depth: 1),
-            to: depthCopy, destinationSlice: 0, destinationLevel: 0,
+            sourceSize: MTLSize(width: mDep.width, height: mDep.height, depth: 1),
+            to: mDepCopy, destinationSlice: 0, destinationLevel: 0,
             destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0)
         )
         blit.endEncoding()
 
-        // ---- Pass 2：3D 海洋与浅滩碎浪（硬件 `.less` 深度遮挡 + 只读 depthCopy 水深采样）----
+        // ---- Pass 2：4x MSAA 3D 海洋与碎浪，结束时硬件 Resolve 到 1x hdrColor ----
         let rp2 = MTLRenderPassDescriptor()
-        rp2.colorAttachments[0].texture = hdr
-        rp2.colorAttachments[0].loadAction = .load
-        rp2.colorAttachments[0].storeAction = .store
-        rp2.depthAttachment.texture = depth
+        if isMSAA {
+            rp2.colorAttachments[0].texture = mCol
+            rp2.colorAttachments[0].resolveTexture = hdr
+            rp2.colorAttachments[0].loadAction = .load
+            rp2.colorAttachments[0].storeAction = .multisampleResolve
+        } else {
+            rp2.colorAttachments[0].texture = hdr
+            rp2.colorAttachments[0].loadAction = .load
+            rp2.colorAttachments[0].storeAction = .store
+        }
+        rp2.depthAttachment.texture = mDep
         rp2.depthAttachment.loadAction = .load
         rp2.depthAttachment.storeAction = .dontCare
         guard let enc2 = cmd.makeRenderCommandEncoder(descriptor: rp2) else { throw GGRenderError.metalSetup }
@@ -388,7 +418,7 @@ public final class GoldenGateMetalRenderer {
         enc2.setDepthStencilState(oceanDepthState)
         setUniforms(enc2)
         enc2.setVertexBuffer(oceanVertexBuffer, offset: 0, index: 1)
-        enc2.setFragmentTexture(depthCopy, index: 0)
+        enc2.setFragmentTexture(mDepCopy, index: 0)
         enc2.setFragmentTexture(foamLace, index: 1)
         enc2.setFragmentSamplerState(sampler, index: 0)
         enc2.drawIndexedPrimitives(

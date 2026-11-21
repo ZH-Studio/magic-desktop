@@ -13,6 +13,7 @@ public enum GGMaterial: UInt32 {
     case coastalRock    = 8   // Franciscan 海岸海蚀礁石与岸边卵石（采样岩石 PBR 反照率 + 法线 + AO）
     case beaconRed      = 9   // 塔顶红色航空障碍灯
     case bridgeLampWarm = 10  // 桥面暖白钠灯与主缆夜灯
+    case cobbleBed      = 11  // Marshall's Beach 密集多色海滩鹅卵石床（采样 gg_cobble_albedo + gg_cobble_normal）
 }
 
 /// 48 字节对齐的 3D 场景顶点（与 MSL `GGVertexIn` 内存布局完全一致）

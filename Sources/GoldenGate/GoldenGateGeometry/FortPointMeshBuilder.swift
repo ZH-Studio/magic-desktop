@@ -1,281 +1,310 @@
 import Foundation
 import simd
 
-/// 画面右侧核心近景：Fort Point 跨区（z ∈ [-600, -320]）——
-/// Pylon S1 / S2 两座 Art Deco 灰白混凝土巨型塔墩、双肋抛物线镂空钢桁架拱（拱上立柱）、
-/// 拱下 Fort Point 历史红砖堡垒（三层内凹拱窗阵列）、南侧大型混凝土锚碇挡墙 + 爬升引桥桁架。
+/// 4K 特写级 Fort Point 跨区与南引桥精密 3D 建模（对照 Apple 4K 原片右半幅）：
+/// - Pylon S1 (-343m) & Pylon S2 (-462m)：Art Deco 三阶梯锯齿冠竖槽灰白暖光混凝土巨塔
+/// - Fort Point 钢拱：四片并排双弦格构抛物线拱肋 + 内部立体横向交叉网笼 + 超密竖排立柱阵列
+/// - 拱下 Fort Point 三层红砖历史堡垒（带水平腰线、三排内凹暗窗与贴水长海堤）
+/// - 南引桥区（-462..-625m）：纤细引桥桁架 + 3 组高大镂空红色钢结构双柱排架（Steel Bents）+ 台阶顶面混凝土大锚碇挡墙
 public enum FortPointMeshBuilder {
 
     static let pylonS1Z: Float = -343.0
     static let pylonS2Z: Float = -462.0
-    /// 钢拱精确跨在 Pylon S1 (-352m) 与 Pylon S2 (-452m) 两座混凝土塔墩之间！
-    static let archSouthZ: Float = -452.0
-    static let archNorthZ: Float = -352.0
-    static let archCrownY: Float = 56.5
-    static let archBaseY: Float = 8.0
+    static let archSouthZ: Float = -451.0
+    static let archNorthZ: Float = -354.0
+    static let archCrownY: Float = 56.8
+    static let archBaseY: Float = 7.5
 
     public static func build() -> (vertices: [GGVertex], indices: [UInt32]) {
-        var m = MeshAccumulator(reserveVertices: 32_768, reserveIndices: 98_304)
-        buildPylon(&m, z: pylonS1Z, topY: 79.0, halfX: 11.0)
-        buildPylon(&m, z: pylonS2Z, topY: 81.0, halfX: 12.5)
-        buildArch(&m)
-        buildFort(&m)
-        buildSouthRetainingWall(&m)
+        var m = MeshAccumulator(reserveVertices: 64_000, reserveIndices: 192_000)
+        buildPylon(&m, z: pylonS1Z, topY: 79.5)
+        buildPylon(&m, z: pylonS2Z, topY: 82.0)
+        // 拱跨桥面与南引桥纤细加劲桁架（复用 BridgeMeshBuilder 统一精密尺度！）
+        BridgeMeshBuilder.buildDeckSpan(&m, z0: pylonS2Z, z1: pylonS1Z, panelStep: 8.2, withLamps: true)
+        BridgeMeshBuilder.buildDeckSpan(&m, z0: -625.0, z1: pylonS2Z, panelStep: 9.0, withLamps: true, yOffset0: 1.5, yOffset1: 0.0)
+        buildSpatialArchCage(&m)
+        buildFortAndSeawall(&m)
+        buildSouthSteelBentsAndAnchorage(&m)
         return (m.vertices, m.indices)
     }
 
-    // MARK: - Art Deco 混凝土塔墩（Pylon S1 / S2）
+    // MARK: - Art Deco 三阶梯锯齿尖冠混凝土塔墩（Pylon S1 & S2）
 
-    /// 塔墩：东西两侧独立矗立的 Art Deco 竖向凹槽混凝土双塔柱 + 桥面下横梁（中间通透，绝不挡住钢拱与天空！）
-    private static func buildPylon(_ m: inout MeshAccumulator, z: Float, topY: Float, halfX: Float) {
-        let pillarXs: [Float] = [-13.2, 13.2]
-        for px in pillarXs {
-            // 入海基座
+    private static func buildPylon(_ m: inout MeshAccumulator, z: Float, topY: Float) {
+        for px in [-13.4, 13.4] as [Float] {
+            // 底部基座
             m.addTaperedBox(
-                centerBottom: SIMD3<Float>(px, -6, z),
-                bottomHalfExtent: SIMD2<Float>(5.2, 7.2),
-                topY: 5,
-                topHalfExtent: SIMD2<Float>(4.6, 6.4),
+                centerBottom: SIMD3<Float>(px, -4.0, z),
+                bottomHalfExtent: SIMD2<Float>(4.8, 7.6),
+                topY: 5.5,
+                topHalfExtent: SIMD2<Float>(4.4, 7.0),
                 material: .concretePylon,
-                uvScale: 0.03, bottomAO: 0.55, topAO: 0.78
+                uvScale: 0.035, bottomAO: 0.58, topAO: 0.80
             )
-            // Art Deco 三级阶梯混凝土主塔柱
+            // 主塔身（宽扁矩形柱，西立面平整受光 + 三道竖向深凹槽棱）
             m.addTaperedBox(
-                centerBottom: SIMD3<Float>(px, 5, z),
-                bottomHalfExtent: SIMD2<Float>(4.3, 5.8),
-                topY: topY - 6.0,
-                topHalfExtent: SIMD2<Float>(3.8, 5.0),
+                centerBottom: SIMD3<Float>(px, 5.5, z),
+                bottomHalfExtent: SIMD2<Float>(3.9, 6.2),
+                topY: topY - 8.5,
+                topHalfExtent: SIMD2<Float>(3.6, 5.5),
                 material: .concretePylon,
-                uvScale: 0.035, bottomAO: 0.78, topAO: 0.96
+                uvScale: 0.04, bottomAO: 0.78, topAO: 0.96
             )
-            // 塔冠阶梯收分尖顶（原片里高出桥面的标志性双阶梯混凝土柱头！）
-            m.addTaperedBox(
-                centerBottom: SIMD3<Float>(px, topY - 6.0, z),
-                bottomHalfExtent: SIMD2<Float>(3.3, 4.2),
-                topY: topY,
-                topHalfExtent: SIMD2<Float>(2.8, 3.6),
-                material: .concretePylon,
-                uvScale: 0.04, bottomAO: 0.90, topAO: 1.0
-            )
-            // 西立面两条竖向 Art Deco 凸肋
-            for dz in [-1.8, 1.8] as [Float] {
+            // 西立面四条竖向 Art Deco 凸棱柱（之间形成三条竖向深阴影凹槽，对照图 1 Pylon 侧影！）
+            for dz in [-3.9, -1.3, 1.3, 3.9] as [Float] {
                 m.addTaperedBox(
-                    centerBottom: SIMD3<Float>(px - 4.1, 6, z + dz),
-                    bottomHalfExtent: SIMD2<Float>(0.45, 0.85),
-                    topY: topY - 3.0,
-                    topHalfExtent: SIMD2<Float>(0.38, 0.70),
+                    centerBottom: SIMD3<Float>(px - 3.75, 6.0, z + dz),
+                    bottomHalfExtent: SIMD2<Float>(0.42, 0.62),
+                    topY: topY - 6.0,
+                    topHalfExtent: SIMD2<Float>(0.36, 0.52),
                     material: .concretePylon,
-                    uvScale: 0.04, bottomAO: 0.85, topAO: 1.0
+                    uvScale: 0.05, bottomAO: 0.82, topAO: 0.98
                 )
             }
+            // 标志性 Art Deco 三级锯齿退台塔冠（对照图 1 Pylon 顶端分叉阶梯造型！）
+            m.addTaperedBox(
+                centerBottom: SIMD3<Float>(px, topY - 8.5, z),
+                bottomHalfExtent: SIMD2<Float>(3.2, 4.6),
+                topY: topY - 3.8,
+                topHalfExtent: SIMD2<Float>(2.9, 4.1),
+                material: .concretePylon,
+                uvScale: 0.05, bottomAO: 0.90, topAO: 1.0
+            )
+            // 左右双肩阶梯与中央高耸尖冠
+            for sideZ in [-2.2, 2.2] as [Float] {
+                m.addTaperedBox(
+                    centerBottom: SIMD3<Float>(px, topY - 3.8, z + sideZ),
+                    bottomHalfExtent: SIMD2<Float>(2.4, 1.2),
+                    topY: topY - 1.4,
+                    topHalfExtent: SIMD2<Float>(2.1, 1.0),
+                    material: .concretePylon, uvScale: 0.06, bottomAO: 0.94, topAO: 1.0
+                )
+            }
+            m.addTaperedBox(
+                centerBottom: SIMD3<Float>(px, topY - 3.8, z),
+                bottomHalfExtent: SIMD2<Float>(2.6, 1.4),
+                topY: topY,
+                topHalfExtent: SIMD2<Float>(2.2, 1.1),
+                material: .concretePylon, uvScale: 0.06, bottomAO: 0.95, topAO: 1.0
+            )
         }
-        // 桥面高度处的混凝土横系梁（连接东西两柱）
+
+        // 桥面下方连接东西混凝土柱的横梁
         m.addTaperedBox(
-            centerBottom: SIMD3<Float>(0, 56.0, z),
-            bottomHalfExtent: SIMD2<Float>(13.2, 4.2),
-            topY: 63.5,
-            topHalfExtent: SIMD2<Float>(13.0, 4.0),
+            centerBottom: SIMD3<Float>(0, 56.5, z),
+            bottomHalfExtent: SIMD2<Float>(13.0, 3.8),
+            topY: 61.5,
+            topHalfExtent: SIMD2<Float>(13.0, 3.6),
             material: .concretePylon,
-            uvScale: 0.035, bottomAO: 0.75, topAO: 0.94
+            uvScale: 0.04, bottomAO: 0.72, topAO: 0.90
         )
     }
 
-    // MARK: - Fort Point 抛物线双肋镂空钢桁架拱
+    // MARK: - Fort Point 四肋立体空间钢拱笼 + 超密竖排立柱阵列
 
-    /// 拱肋弦杆 y（z）：抛物线，拱顶 58m 贴桥面下缘，拱脚 2m 入海。
     static func archY(atZ z: Float) -> Float {
-        let t = (z - archSouthZ) / (archNorthZ - archSouthZ)
-        let tc = clamp01(t)
-        return archBaseY + (archCrownY - archBaseY) * 4.0 * tc * (1.0 - tc)
+        let t = max(0, min(1, (z - archSouthZ) / (archNorthZ - archSouthZ)))
+        return archBaseY + (archCrownY - archBaseY) * 4.0 * t * (1.0 - t)
     }
 
-    private static func clamp01(_ x: Float) -> Float { max(0, min(1, x)) }
-
-    /// 双拱肋（东西两侧 x=±12.6）+ 上下双弦 + 径向竖腹杆 + 交叉斜腹杆 + 拱上立柱。
-    private static func buildArch(_ m: inout MeshAccumulator) {
-        let ribXs: [Float] = [-12.6, 12.6]
-        let chordOffset: Float = 2.2       // 上下弦竖向偏移（拱厚）
-        let nPanels = 24
+    private static func buildSpatialArchCage(_ m: inout MeshAccumulator) {
+        // 真实金门钢拱：东西两侧各有一对内外拱肋（共 4 片拱肋：x = -13.4, -9.6, +9.6, +13.4），
+        // 透过西侧拱门能清晰看到内部纵横交错的立体空间桁架笼（图 1 拱洞内最震撼的机械美感来源！）
+        let ribXs: [Float] = [-13.4, -9.4, 9.4, 13.4]
+        let chordHalfH: Float = 1.65
+        let nSegs = 28
         let zSpan = archNorthZ - archSouthZ
 
-        for rx in ribXs {
+        for (rIdx, rx) in ribXs.enumerated() {
+            let isOuter = (rIdx == 0 || rIdx == 3)
+            let aoScale: Float = isOuter ? 0.94 : 0.68
             var prevTop: SIMD3<Float>?
             var prevBot: SIMD3<Float>?
-            for i in 0...nPanels {
-                let z = archSouthZ + zSpan * Float(i) / Float(nPanels)
-                let yMid = archY(atZ: z)
-                // 上下弦节点
-                let topN = SIMD3<Float>(rx, yMid + chordOffset, z)
-                let botN = SIMD3<Float>(rx, yMid - chordOffset, z)
+
+            for i in 0...nSegs {
+                let z = archSouthZ + zSpan * Float(i) / Float(nSegs)
+                let ym = archY(atZ: z)
+                let topN = SIMD3<Float>(rx, ym + chordHalfH, z)
+                let botN = SIMD3<Float>(rx, ym - chordHalfH, z)
+
                 if let pt = prevTop, let pb = prevBot {
-                    // 上下弦杆
-                    m.addBeam(from: pt, to: topN, width: 1.1, depth: 1.3, material: .steelOrange, ao: 0.92)
-                    m.addBeam(from: pb, to: botN, width: 1.0, depth: 1.2, material: .steelOrange, ao: 0.7)
-                    // 竖腹杆
-                    m.addBeam(from: botN, to: topN, width: 0.8, depth: 0.9, material: .steelOrange, ao: 0.75)
-                    // 交替斜腹杆（Warren）
+                    m.addBeam(from: pt, to: topN, width: 0.68, depth: 0.78, material: .steelOrange, ao: aoScale)
+                    m.addBeam(from: pb, to: botN, width: 0.65, depth: 0.74, material: .steelOrange, ao: aoScale * 0.88)
+                    m.addBeam(from: botN, to: topN, width: 0.42, depth: 0.46, material: .steelOrange, ao: aoScale * 0.85)
                     if i % 2 == 0 {
-                        m.addBeam(from: pb, to: topN, width: 0.7, depth: 0.8, material: .steelOrange, ao: 0.68)
+                        m.addBeam(from: pb, to: topN, width: 0.38, depth: 0.42, material: .steelOrange, ao: aoScale * 0.82)
                     } else {
-                        m.addBeam(from: pt, to: botN, width: 0.7, depth: 0.8, material: .steelOrange, ao: 0.68)
+                        m.addBeam(from: pt, to: botN, width: 0.38, depth: 0.42, material: .steelOrange, ao: aoScale * 0.82)
                     }
                 }
                 prevTop = topN
                 prevBot = botN
             }
-            // 拱脚混凝土支座
-            let zSouth = SIMD3<Float>(rx, 0, archSouthZ)
-            m.addTaperedBox(
-                centerBottom: zSouth - SIMD3<Float>(0, 2, 0),
-                bottomHalfExtent: SIMD2<Float>(3.4, 6.5),
-                topY: archY(atZ: archSouthZ) + 1,
-                topHalfExtent: SIMD2<Float>(2.4, 4.8),
-                material: .concretePylon, uvScale: 0.03, bottomAO: 0.6, topAO: 0.85
-            )
-            m.addTaperedBox(
-                centerBottom: SIMD3<Float>(rx, -2, archNorthZ),
-                bottomHalfExtent: SIMD2<Float>(3.4, 6.5),
-                topY: archY(atZ: archNorthZ) + 1,
-                topHalfExtent: SIMD2<Float>(2.4, 4.8),
-                material: .concretePylon, uvScale: 0.03, bottomAO: 0.6, topAO: 0.85
-            )
         }
 
-        // 拱上立柱（拱顶 → 桥面下弦，跨中区密集、两侧渐高）
-        let columnStep: Float = 22.0
-        var zc = archSouthZ + columnStep
-        while zc < archNorthZ - columnStep * 0.5 {
-            let yArch = archY(atZ: zc) + chordOffset
-            let yDeck = BridgeMeshBuilder.deckTopY - BridgeMeshBuilder.deckTrussDepth - 0.5
-            if yDeck - yArch > 1.2 {
-                for rx in [-12.6, 12.6] as [Float] {
-                    m.addBeam(from: SIMD3<Float>(rx, yArch, zc), to: SIMD3<Float>(rx, yDeck, zc),
-                              width: 1.0, depth: 1.0, material: .steelOrange, ao: 0.8)
+        // 拱上超密竖排支撑细立柱（Spandrel Columns：每隔 5.4m 一对细立柱从拱背直插桥面桁架底，完美还原图 1 拱肩竖条格栅！）
+        let yDeckBot = BridgeMeshBuilder.deckTopY - BridgeMeshBuilder.deckTrussDepth
+        var zc = archSouthZ + 4.5
+        var colIdx = 0
+        while zc <= archNorthZ - 4.5 {
+            let yArchTop = archY(atZ: zc) + chordHalfH
+            if yDeckBot - yArchTop > 0.8 {
+                for rx in [-13.4, 13.4] as [Float] {
+                    m.addBeam(
+                        from: SIMD3<Float>(rx, yArchTop, zc),
+                        to:   SIMD3<Float>(rx, yDeckBot, zc),
+                        width: 0.44, depth: 0.48, material: .steelOrange, ao: 0.88
+                    )
+                }
+                // 高柱中段水平系杆
+                if yDeckBot - yArchTop > 18.0 {
+                    let yMid = 0.5 * (yArchTop + yDeckBot)
+                    m.addBeam(
+                        from: SIMD3<Float>(-13.4, yMid, zc - 2.7),
+                        to:   SIMD3<Float>(-13.4, yMid, min(zc + 2.7, archNorthZ - 4.5)),
+                        width: 0.32, depth: 0.35, material: .steelOrange, ao: 0.80
+                    )
                 }
             }
-            zc += columnStep
-        }
-
-        // 拱顶横向联结（拱肋间横撑）
-        zc = archSouthZ + zSpan * 0.25
-        while zc < archNorthZ {
-            let y = archY(atZ: zc) + chordOffset * 0.5
-            m.addBeam(from: SIMD3<Float>(-12.6, y, zc), to: SIMD3<Float>(12.6, y, zc),
-                      width: 0.9, depth: 1.0, material: .steelOrange, ao: 0.7)
-            zc += zSpan * 0.14
+            // 拱洞内部横向空间支撑网架（连接东西拱肋，形成图 1 拱门内清晰可见的水平+X交叉红钢架！）
+            if colIdx % 2 == 0 && yArchTop > 19.5 {
+                m.addBeam(
+                    from: SIMD3<Float>(-13.2, yArchTop - 1.2, zc),
+                    to:   SIMD3<Float>( 13.2, yArchTop - 1.2, zc),
+                    width: 0.38, depth: 0.40, material: .steelOrange, ao: 0.58
+                )
+                let zNext = min(zc + 10.8, archNorthZ - 4.5)
+                let yNext = archY(atZ: zNext) + chordHalfH - 1.2
+                if yNext > 19.5 {
+                    m.addBeam(
+                        from: SIMD3<Float>(-13.0, yArchTop - 1.2, zc),
+                        to:   SIMD3<Float>( 13.0, yNext, zNext),
+                        width: 0.30, depth: 0.30, material: .steelOrange, ao: 0.52
+                    )
+                    m.addBeam(
+                        from: SIMD3<Float>( 13.0, yArchTop - 1.2, zc),
+                        to:   SIMD3<Float>(-13.0, yNext, zNext),
+                        width: 0.30, depth: 0.30, material: .steelOrange, ao: 0.52
+                    )
+                }
+            }
+            zc += 5.4
+            colIdx += 1
         }
     }
 
-    // MARK: - Fort Point 红砖堡垒
+    // MARK: - Fort Point 红砖堡垒与贴水海堤
 
-    /// 拱下红砖堡垒：精确坐落于 Pylon S1 与 S2 钢拱正下方的三层红砖历史要塞（顶高 18m，内收不越出西侧海岸线）。
-    private static func buildFort(_ m: inout MeshAccumulator) {
-        let zCenter: Float = -418.0
-        let halfX: Float = 11.5
-        let halfZ: Float = 24.0
-        let topY: Float = 18.0
-
-        // 堡垒底部长条形灰白混凝土海堤（Seawall，原片拱门下方贴水延伸的亮暖灰海堤）
+    private static func buildFortAndSeawall(_ m: inout MeshAccumulator) {
+        // 贴水混凝土长海堤（图 1 拱门与堡垒下方水平延伸至海面的灰褐石砌海堤）
         m.addTaperedBox(
-            centerBottom: SIMD3<Float>(4.0, -2.0, -412.0),
-            bottomHalfExtent: SIMD2<Float>(19.0, 58.0),
-            topY: 3.4,
-            topHalfExtent: SIMD2<Float>(18.0, 56.0),
+            centerBottom: SIMD3<Float>(2.0, -2.5, -408.0),
+            bottomHalfExtent: SIMD2<Float>(18.5, 68.0),
+            topY: 3.1,
+            topHalfExtent: SIMD2<Float>(17.8, 66.0),
             material: .concretePylon,
-            uvScale: 0.04,
-            bottomAO: 0.65, topAO: 0.92
+            uvScale: 0.05, bottomAO: 0.62, topAO: 0.90
         )
 
-        // 红砖主堡体（略偏东 +4m，使西侧拱肋跨在海堤与堡垒外侧，与原片透视一致）
+        // 红砖主堡体（坐落在拱跨南半侧下方，顶高 18.8m，带石质檐线与三层暗窗）
+        let zCenter: Float = -428.0
+        let halfX: Float = 10.8
+        let halfZ: Float = 20.5
+        let topY: Float = 18.8
+
         m.addTaperedBox(
-            centerBottom: SIMD3<Float>(5.0, 3.2, zCenter),
+            centerBottom: SIMD3<Float>(4.2, 3.1, zCenter),
             bottomHalfExtent: SIMD2<Float>(halfX, halfZ),
             topY: topY,
-            topHalfExtent: SIMD2<Float>(halfX - 0.4, halfZ - 0.6),
+            topHalfExtent: SIMD2<Float>(halfX - 0.2, halfZ - 0.3),
             material: .brickFort,
-            uvScale: 0.55,
-            bottomAO: 0.65, topAO: 0.95
+            uvScale: 0.6, bottomAO: 0.68, topAO: 0.95
+        )
+        // 堡顶浅灰花岗岩压檐线（图 1 红砖堡顶一圈清晰的浅色窄边！）
+        m.addTaperedBox(
+            centerBottom: SIMD3<Float>(4.2, topY, zCenter),
+            bottomHalfExtent: SIMD2<Float>(halfX + 0.35, halfZ + 0.35),
+            topY: topY + 0.75,
+            topHalfExtent: SIMD2<Float>(halfX + 0.35, halfZ + 0.35),
+            material: .concretePylon,
+            uvScale: 0.1, bottomAO: 0.90, topAO: 1.0
         )
 
-        // 西立面三排内凹暗窗阴影阵列
         for level in 0..<3 {
-            let y = 5.4 + Float(level) * 3.8
-            var z = zCenter - halfZ + 4.5
-            while z < zCenter + halfZ - 3.5 {
+            let y = 5.2 + Float(level) * 4.2
+            var z = zCenter - halfZ + 4.2
+            while z <= zCenter + halfZ - 4.2 {
                 m.addTaperedBox(
-                    centerBottom: SIMD3<Float>(5.0 - halfX - 0.15, y, z),
-                    bottomHalfExtent: SIMD2<Float>(0.25, 1.1),
-                    topY: y + 2.3,
-                    topHalfExtent: SIMD2<Float>(0.25, 1.1),
+                    centerBottom: SIMD3<Float>(4.2 - halfX - 0.15, y, z),
+                    bottomHalfExtent: SIMD2<Float>(0.22, 0.95),
+                    topY: y + 2.2,
+                    topHalfExtent: SIMD2<Float>(0.22, 0.95),
                     material: .roadwayDeck,
-                    uvScale: 0.5, bottomAO: 0.2, topAO: 0.25,
-                    includeTopCap: false
+                    uvScale: 0.5, bottomAO: 0.18, topAO: 0.22, includeTopCap: false
                 )
-                z += 5.2
+                z += 5.4
             }
         }
     }
 
-    // MARK: - 南侧混凝土锚碇挡墙与爬升引桥
+    // MARK: - 南引桥高耸钢排架（Steel Bents）与台阶顶面混凝土锚碇挡墙
 
-    /// Pylon S2 (-462m) 以南：西立面正对太平洋落日的大型 Art Deco 混凝土锚碇挡墙（原片最右侧醒目的暖米金色高墙！）
-    private static func buildSouthRetainingWall(_ m: inout MeshAccumulator) {
-        // 主混凝土锚碇墙体（z 从 -468 延伸至 -590，西侧面 x = -12.8 法线朝 -X 直受落日暖金照亮！）
-        m.addTaperedBox(
-            centerBottom: SIMD3<Float>(6.0, 0.0, -528.0),
-            bottomHalfExtent: SIMD2<Float>(18.8, 62.0),
-            topY: 42.0,
-            topHalfExtent: SIMD2<Float>(18.2, 60.0),
-            material: .concretePylon,
-            uvScale: 0.028,
-            bottomAO: 0.78, topAO: 0.98
-        )
-        // 锚碇上部阶梯收分混凝土胸墙（y=42..53）
-        m.addTaperedBox(
-            centerBottom: SIMD3<Float>(6.5, 42.0, -532.0),
-            bottomHalfExtent: SIMD2<Float>(17.2, 56.0),
-            topY: 53.0,
-            topHalfExtent: SIMD2<Float>(16.8, 55.0),
-            material: .concretePylon,
-            uvScale: 0.032,
-            bottomAO: 0.88, topAO: 1.0
-        )
-
-        // 南引桥爬升钢桁架（贴挡墙上方向右上出画，简化的双侧斜桁架）
-        let approachY0: Float = BridgeMeshBuilder.deckTopY - 4.0
-        let segments: [(z: Float, y: Float)] = [
-            (-565, approachY0), (-590, approachY0 + 3.5), (-615, approachY0 + 7.5), (-645, approachY0 + 13.0)
-        ]
-        for i in 0..<(segments.count - 1) {
-            let a = segments[i]
-            let b = segments[i + 1]
-            for sideX in [-BridgeMeshBuilder.deckHalfWidth, BridgeMeshBuilder.deckHalfWidth] {
+    private static func buildSouthSteelBentsAndAnchorage(_ m: inout MeshAccumulator) {
+        // 1. Pylon S2 以南（z = -492, -525, -558）三组镂空红色钢结构双柱排架（图 1 右上角混凝土墙上方露出的精密红钢架！）
+        let bentZs: [Float] = [-492.0, -526.0, -562.0]
+        let yDeckBot = BridgeMeshBuilder.deckTopY - BridgeMeshBuilder.deckTrussDepth
+        for bz in bentZs {
+            for bx in [-12.2, 12.2] as [Float] {
                 m.addBeam(
-                    from: SIMD3<Float>(sideX, a.y, a.z),
-                    to: SIMD3<Float>(sideX, b.y, b.z),
-                    width: 1.4, depth: 1.8, material: .steelOrange, ao: 0.85
-                )
-                m.addBeam(
-                    from: SIMD3<Float>(sideX, a.y - 6.0, a.z),
-                    to: SIMD3<Float>(sideX, b.y - 6.0, b.z),
-                    width: 1.2, depth: 1.6, material: .steelOrange, ao: 0.6
-                )
-                m.addBeam(
-                    from: SIMD3<Float>(sideX, a.y, a.z),
-                    to: SIMD3<Float>(sideX, b.y - 6.0, b.z),
-                    width: 0.9, depth: 1.0, material: .steelOrange, ao: 0.65
+                    from: SIMD3<Float>(bx, 18.0, bz),
+                    to:   SIMD3<Float>(bx, yDeckBot, bz),
+                    width: 1.15, depth: 1.25, material: .steelOrange, ao: 0.88
                 )
             }
-            // 桥面薄板
-            m.addQuad(
-                SIMD3<Float>(-BridgeMeshBuilder.deckHalfWidth, a.y + 0.2, a.z),
-                SIMD3<Float>(BridgeMeshBuilder.deckHalfWidth, a.y + 0.2, a.z),
-                SIMD3<Float>(BridgeMeshBuilder.deckHalfWidth, b.y + 0.2, b.z),
-                SIMD3<Float>(-BridgeMeshBuilder.deckHalfWidth, b.y + 0.2, b.z),
-                normal: SIMD3<Float>(0, 1, 0),
-                uvScale: 0.05, material: .roadwayDeck,
-                ao0: 1, ao1: 1, ao2: 1, ao3: 1
-            )
+            // 三层横向联结与 X 斜交叉撑
+            let levels: [(Float, Float)] = [(24.0, 36.0), (36.0, 48.0), (48.0, yDeckBot)]
+            for (ya, yb) in levels {
+                m.addBeam(from: SIMD3<Float>(-12.2, yb, bz), to: SIMD3<Float>(12.2, yb, bz),
+                          width: 0.65, depth: 0.70, material: .steelOrange, ao: 0.78)
+                m.addBeam(from: SIMD3<Float>(-12.0, ya, bz), to: SIMD3<Float>(12.0, yb, bz),
+                          width: 0.52, depth: 0.55, material: .steelOrange, ao: 0.75)
+                m.addBeam(from: SIMD3<Float>( 12.0, ya, bz), to: SIMD3<Float>(-12.0, yb, bz),
+                          width: 0.52, depth: 0.55, material: .steelOrange, ao: 0.75)
+            }
+            // 纵向排架间斜撑（西侧面可见的 X 钢架！）
+            m.addBeam(from: SIMD3<Float>(-12.2, 34.0, bz - 15.0), to: SIMD3<Float>(-12.2, yDeckBot, bz),
+                      width: 0.48, depth: 0.50, material: .steelOrange, ao: 0.84)
+            m.addBeam(from: SIMD3<Float>(-12.2, yDeckBot, bz - 15.0), to: SIMD3<Float>(-12.2, 34.0, bz),
+                      width: 0.48, depth: 0.50, material: .steelOrange, ao: 0.84)
         }
+
+        // 2. 南侧大型暖米色混凝土锚碇挡墙（精确复刻图 1 右下中景：北低 29m 向南阶梯抬升至 38m，留出上方 38..60m 钢排架通透视野！）
+        // 北段矮墙（紧邻 Pylon S2 南侧，z = -468..-512，顶高 29.5m）
+        m.addTaperedBox(
+            centerBottom: SIMD3<Float>(3.5, 0.0, -490.0),
+            bottomHalfExtent: SIMD2<Float>(17.2, 22.5),
+            topY: 29.5,
+            topHalfExtent: SIMD2<Float>(16.8, 22.0),
+            material: .concretePylon,
+            uvScale: 0.032, bottomAO: 0.76, topAO: 0.96
+        )
+        // 南段主锚碇墙（z = -512..-610，顶高从 33m 缓升至 38.5m，带顶部挑檐阴影线！）
+        m.addTaperedBox(
+            centerBottom: SIMD3<Float>(3.5, 0.0, -561.0),
+            bottomHalfExtent: SIMD2<Float>(17.6, 49.5),
+            topY: 36.5,
+            topHalfExtent: SIMD2<Float>(17.2, 49.0),
+            material: .concretePylon,
+            uvScale: 0.030, bottomAO: 0.78, topAO: 0.98
+        )
+        // 墙顶混凝土外挑压顶帽梁（Coping Ledge）
+        m.addTaperedBox(
+            centerBottom: SIMD3<Float>(3.2, 36.5, -561.0),
+            bottomHalfExtent: SIMD2<Float>(17.9, 49.6),
+            topY: 38.0,
+            topHalfExtent: SIMD2<Float>(17.9, 49.6),
+            material: .concretePylon,
+            uvScale: 0.05, bottomAO: 0.92, topAO: 1.0
+        )
     }
 }
