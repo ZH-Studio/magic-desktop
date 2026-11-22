@@ -129,18 +129,18 @@ public enum SonomaSceneBuilder {
     ) -> SonomaSnapshot {
         let isCanonical = abs(simDate.timeIntervalSince(canonicalHorizonDate)) < 1.0
 
-        // 1. 240s 周期低空航拍缓速三维推进（3D Aerial Dolly）
+        // 1. 240s 周期低空平视航拍推进（1:1 校准原片低机位平视角：前景高耸红杉尖梢探入画面中下遮掩半坡，三叠山丘与远山层层递进！）
         let cyclePeriod: Double = 240.0
         let phase = enableDolly ? (0.5 - 0.5 * cos(2.0 * .pi * realElapsed / cyclePeriod)) : 0.0
         let s = Float(phase)
 
-        let camStart = SIMD3<Float>(-16.0, 124.0, -315.0)
-        let camEnd   = SIMD3<Float>( -5.0, 119.5, -242.0)
+        let camStart = SIMD3<Float>(-20.0, 111.5, -304.0)
+        let camEnd   = SIMD3<Float>( -9.0, 108.0, -242.0)
         let camPos   = simd_mix(camStart, camEnd, SIMD3<Float>(repeating: s))
 
-        let yawDeg: Float = 1.8 - s * 1.1
-        let pitchDeg: Float = -6.2 + Float(sin(realElapsed * 0.045)) * 0.06
-        let fovYDeg: Float = 30.5 // 中长焦航拍镜头压缩感，忠实还原层叠山峦与藤垄比例
+        let yawDeg: Float = 2.1 - s * 1.0
+        let pitchDeg: Float = -4.65 + Float(sin(realElapsed * 0.045)) * 0.05
+        let fovYDeg: Float = 29.5
 
         let yaw = yawDeg * .pi / 180.0
         let pitch = pitchDeg * .pi / 180.0
@@ -157,13 +157,13 @@ public enum SonomaSceneBuilder {
         let trueSunWorld: SIMD3<Float>
 
         if isCanonical {
-            // 原片黄金斜阳：太阳仰角 15.2°、方位角 -88°（同时照亮第 1 主山丘横向丝绒藤垄与第 2 叠山丘暖铜坡面，且无前排杂影）
-            let el: Float = 15.2 * .pi / 180.0
-            let az: Float = -88.0 * .pi / 180.0
+            // 原片黄金斜阳：太阳从左侧低角 (-96°, 仰角 11.5°) 斜掠山脊，将左红杉左缘、主山丘马鞍右峰与第 2 叠丘染成醇厚金琥珀！
+            let el: Float = 11.5 * .pi / 180.0
+            let az: Float = -96.0 * .pi / 180.0
             let d = simd_normalize(SIMD3<Float>(sin(az) * cos(el), sin(el), cos(az) * cos(el)))
             sunDir = d
             trueSunWorld = d
-            sunElDeg = 15.2
+            sunElDeg = 11.5
         } else {
             sunElDeg = Float(sky.sunElevationRad * 180.0 / .pi)
             trueSunWorld = sky.trueSunDir
@@ -421,15 +421,15 @@ public enum SonomaSceneBuilder {
         let nightHazeC = SIMD3<Float>(0.016, 0.026, 0.052)
         let nightAmb   = SIMD3<Float>(0.020, 0.030, 0.055)
 
-        // 2. 经典索诺玛黄金斜阳与真实黄昏（通透明艳摄影色板：琥珀暖金斜阳 + 充沛漫天霞光/天穹双色漫射补光，暗部清澈见细节绝不死黑！）
-        let goldSun    = SIMD3<Float>(3.55, 2.38, 1.18)
-        let goldZenW   = SIMD3<Float>(0.24, 0.42, 0.72)
-        let goldZenE   = SIMD3<Float>(0.12, 0.24, 0.48)
-        let goldHorW   = SIMD3<Float>(0.98, 0.80, 0.56)
-        let goldHorE   = SIMD3<Float>(0.28, 0.38, 0.58)
-        let goldHazeW  = SIMD3<Float>(0.46, 0.50, 0.66)
-        let goldHazeC  = SIMD3<Float>(0.12, 0.25, 0.52)
-        let goldAmb    = SIMD3<Float>(0.165, 0.205, 0.305)
+        // 2. 经典索诺玛黄金斜阳（精准对标原片醇厚暖金琥珀色温 + 深邃群青远山 + 温润暗部天光托底）
+        let goldSun    = SIMD3<Float>(3.95, 2.32, 0.92)
+        let goldZenW   = SIMD3<Float>(0.22, 0.36, 0.62)
+        let goldZenE   = SIMD3<Float>(0.10, 0.20, 0.42)
+        let goldHorW   = SIMD3<Float>(1.08, 0.86, 0.58)
+        let goldHorE   = SIMD3<Float>(0.22, 0.32, 0.52)
+        let goldHazeW  = SIMD3<Float>(0.38, 0.42, 0.56)
+        let goldHazeC  = SIMD3<Float>(0.07, 0.17, 0.38)
+        let goldAmb    = SIMD3<Float>(0.158, 0.195, 0.285)
 
         // 3. 上午/午后清透侧逆光摄影色板（14°..32°：明快通透，阴影自然柔和）
         let warmSun    = SIMD3<Float>(2.75, 2.40, 1.85)
@@ -465,8 +465,8 @@ public enum SonomaSceneBuilder {
             )
         }
 
-        // 延长黄昏民用暮光黄金窗口 (-5.5°..+18°)，日落前后山谷依然沐浴温润霞光而不提早死黑！
-        let tDawnToGold = smoothstep(-5.8, 2.5, el)
+        // 延长黄昏民用暮光黄金窗口，使真实日落前后 (el ∈ [-2°..+12°]) 漫天暖霞充沛明亮，暗部清澈可见！
+        let tDawnToGold = smoothstep(-6.5, 0.8, el)
         let tGoldToWarm = smoothstep(10.0, 22.0, el)
         let tWarmToNoon = smoothstep(24.0, 46.0, el)
 

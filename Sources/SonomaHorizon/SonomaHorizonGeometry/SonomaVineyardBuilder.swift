@@ -13,24 +13,29 @@ public enum SonomaVineyardBuilder {
     public static func appendVineyardsFenceAndHomestead(into acc: inout SonomaMeshAccumulator) -> BuildStats {
         var rowCount = 0
 
-        // 1. ★ 第 1 主葡萄园圆拱山丘：细密有机横向葡萄藤垄（间距 1.88m，一直延伸入林缘与栅栏草边，零光秃绿框！）
-        let mainRowSpacing: Float = 1.88
-        var baseZ: Float = -122.0
-        while baseZ <= 116.0 {
+        // 1. ★ 第 1 主葡萄园：1:1 复刻原片约 38 排饱满清晰的横向波浪葡萄藤垄（间距 3.15m，垄高 0.92m，带纵向对齐细立柱！）
+        let mainRowSpacing: Float = 3.15
+        var baseZ: Float = -120.0
+        while baseZ <= 112.0 {
             if appendMainHillHorizontalVineRow(baseZ: baseZ, into: &acc) {
                 rowCount += 1
             }
             baseZ += mainRowSpacing
         }
 
-        // 2. 第 2 叠中景圆丘：顺应山坡的斜横向细密微弧藤垄（偏角 ~16°，全天任何太阳方位均柔和丝滑，绝无竖斑马摩尔纹！）
-        let upperSpacing: Float = 2.05
-        var uBaseZ: Float = 152.0
-        while uBaseZ <= 262.0 {
-            if appendUpperHillVineRow(baseZ: uBaseZ, into: &acc) {
+        // 左高肩峰顶原片标志性细木电线杆 (u≈0.28, v≈0.41)
+        let poleX: Float = -68.0, poleZ: Float = 36.0
+        let poleY = SonomaTerrainBuilder.terrainHeight(x: poleX, z: poleZ)
+        acc.addBox(center: SIMD3<Float>(poleX, poleY + 4.8, poleZ), size: SIMD3<Float>(0.22, 9.8, 0.22), material: .woodPostFence, variant: 0.72, bottomAO: 0.4, topAO: 1.0)
+
+        // 2. ★ 第 2 叠中景圆丘：1:1 还原原片顺坡向顶端大橡树群微收敛的柔和纵向细藤垄（间距 2.55m，柔和低起伏无摩尔纹！）
+        let upperSpacing: Float = 2.55
+        var uBaseX: Float = -88.0
+        while uBaseX <= 96.0 {
+            if appendUpperHillConvergingVineRow(baseX: uBaseX, into: &acc) {
                 rowCount += 1
             }
-            uBaseZ += upperSpacing
+            uBaseX += upperSpacing
         }
 
         // 3. 右下鞍部蜿蜒牧场低矮细木栅栏
@@ -59,12 +64,13 @@ public enum SonomaVineyardBuilder {
                 return
             }
             let rowSeed = SonomaNoise.hash2i(Int32(baseZ * 10), Int32(segment[0].x), seed: 311)
+            // 加宽藤冠半宽至 1.08m（覆盖 70% 坡面，仅在垄间留出深邃细暗缝，消除裸红泥宽条纹感！）
             extrudeVineRow(
                 path: segment,
-                halfWidth: 0.42,
-                height: 0.48,
+                halfWidth: 1.08,
+                height: 0.96,
                 variant: rowSeed * 0.95,
-                addEndPosts: false,
+                addEndPosts: true,
                 into: &acc
             )
             addedAny = true
@@ -85,16 +91,18 @@ public enum SonomaVineyardBuilder {
         return addedAny
     }
 
-    private static func appendUpperHillVineRow(baseZ: Float, into acc: inout SonomaMeshAccumulator) -> Bool {
-        let xStart: Float = -96.0
-        let xEnd: Float = 108.0
-        let stepX: Float = 3.2
+    private static func appendUpperHillConvergingVineRow(baseX: Float, into acc: inout SonomaMeshAccumulator) -> Bool {
+        let zStart: Float = 148.0
+        let zEnd: Float = 258.0
+        let stepZ: Float = 3.8
 
         var path: [SIMD3<Float>] = []
-        var x = xStart
-        while x <= xEnd {
-            let z = baseZ + 0.16 * (x - 8.0) - 0.0007 * (x - 8.0) * (x - 8.0)
-            if SonomaTerrainBuilder.upperVineyardMask(x: x, z: z) > 0.36 {
+        var z = zStart
+        while z <= zEnd {
+            let t = (z - zStart) / (zEnd - zStart)
+            // 向丘顶大橡树群轻微扇形收束，完美复刻原片中景第 2 叠丘藤垄透视走势！
+            let x = baseX * (1.0 - 0.16 * t) + 6.0 * t
+            if SonomaTerrainBuilder.upperVineyardMask(x: x, z: z) > 0.32 {
                 let y = SonomaTerrainBuilder.terrainHeight(x: x, z: z)
                 path.append(SIMD3<Float>(x, y, z))
             } else if path.count >= 4 {
@@ -102,16 +110,16 @@ public enum SonomaVineyardBuilder {
             } else {
                 path.removeAll(keepingCapacity: true)
             }
-            x += stepX
+            z += stepZ
         }
 
         guard path.count >= 4 else { return false }
-        let rowSeed = SonomaNoise.hash2i(Int32(baseZ * 10), 53, seed: 347)
+        let rowSeed = SonomaNoise.hash2i(Int32(baseX * 10), 53, seed: 347)
         extrudeVineRow(
             path: path,
-            halfWidth: 0.42,
-            height: 0.36,
-            variant: 0.52 + rowSeed * 0.44,
+            halfWidth: 0.92,
+            height: 0.32,
+            variant: 0.35 + rowSeed * 0.45,
             addEndPosts: false,
             into: &acc
         )

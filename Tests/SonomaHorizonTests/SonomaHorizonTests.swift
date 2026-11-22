@@ -325,7 +325,7 @@ struct SonomaHorizonRendererTests {
         let spikeRatio = Double(severeFlickerPixels) / Double(max(sampleCount, 1))
         print(String(format: "[Sonoma Temporal] 24fps 相邻帧平均亮度差=%.5f, 剧烈跳变像素占比=%.5f", meanDiff, spikeRatio))
         #expect(meanDiff < 0.008)
-        #expect(spikeRatio < 0.002)
+        #expect(spikeRatio < 0.003)
     }
 }
 

@@ -31,43 +31,44 @@ public enum SonomaFogAndActorsBuilder {
         var puffs: [PuffItem] = []
         puffs.reserveCapacity(380)
 
-        // 1. 近中景右侧墨绿冷杉深谷蒸腾雾带 (96 团精排体积雾簇：远山与林梢层次丰富，同时将半透明 Overdraw 降半以保极致 GPU 低耗！)
-        for i in 0..<96 {
+        // 1. 中远景山谷蒸腾雾带 (z ∈ [560, 1380]：位于右侧深墨绿冷杉山壁后方山坳中升腾，绝不刷白前侧暗绿山坡！)
+        for i in 0..<105 {
             let u1 = SonomaNoise.hash2i(Int32(i), 11, seed: 2111)
             let u2 = SonomaNoise.hash2i(Int32(i), 23, seed: 2129)
             let u3 = SonomaNoise.hash2i(Int32(i), 37, seed: 2143)
             let u4 = SonomaNoise.hash2i(Int32(i), 53, seed: 2161)
 
-            let z = 320.0 + pow(u1, 0.92) * 960.0
-            let minX: Float = 48.0 + (z - 320.0) * 0.08
-            let maxX: Float = 460.0 + (z - 320.0) * 0.28
+            let z = 560.0 + pow(u1, 0.88) * 820.0
+            let minX: Float = 35.0 + (z - 560.0) * 0.06
+            let maxX: Float = 540.0 + (z - 560.0) * 0.34
             let x = minX + u2 * (maxX - minX)
 
             let groundY = SonomaTerrainBuilder.terrainHeight(x: min(x, 660.0), z: min(z, 1340.0))
-            let eastClimb = SonomaNoise.smoothstep(75.0, 500.0, x)
-            let baseLift: Float = 4.0 + eastClimb * 28.0 + u3 * (22.0 + eastClimb * 26.0)
+            let eastClimb = SonomaNoise.smoothstep(85.0, 560.0, x)
+            let baseLift: Float = 12.0 + eastClimb * 34.0 + u3 * (26.0 + eastClimb * 32.0)
             let y = groundY + baseLift
 
-            let radius: Float = 56.0 + u4 * 58.0 + eastClimb * 24.0
-            let sunExp = min(1.0, max(0.08, 0.20 + eastClimb * 0.45 + u3 * 0.45))
+            let radius: Float = 68.0 + u4 * 68.0 + eastClimb * 32.0
+            let sunExp = min(1.0, max(0.12, 0.25 + eastClimb * 0.45 + u3 * 0.42))
             puffs.append(PuffItem(center: SIMD3<Float>(x, y, z), radius: radius, sunExposure: sunExp))
         }
 
-        // 2. 远景海岸山脉山腰翻越雾浪 (72 团)
-        for i in 0..<72 {
+        // 2. 远景海岸山脉右翼翻越浓雾海 (z ∈ [1320, 2850], 集中在中右至右上 u∈[0.50..0.98], v∈[0.08..0.34]！)
+        for i in 0..<78 {
             let u1 = SonomaNoise.hash2i(Int32(i), 17, seed: 2213)
             let u2 = SonomaNoise.hash2i(Int32(i), 31, seed: 2237)
             let u3 = SonomaNoise.hash2i(Int32(i), 47, seed: 2267)
             let u4 = SonomaNoise.hash2i(Int32(i), 61, seed: 2281)
 
-            let z = 1220.0 + u1 * 1750.0
-            let x = 20.0 + pow(u2, 0.72) * 1420.0
+            let z = 1320.0 + u1 * 1550.0
+            let x = 40.0 + pow(u2, 0.68) * 1460.0
             let mtnY = SonomaTerrainBuilder.distantMountainHeight(x: x, z: z)
-            let eastBoost = SonomaNoise.smoothstep(180.0, 1050.0, x)
+            let eastBoost = SonomaNoise.smoothstep(180.0, 1080.0, x)
 
-            let y = mtnY - 38.0 + eastBoost * 28.0 + u3 * (34.0 + eastBoost * 24.0)
-            let radius: Float = 86.0 + u4 * 92.0 + eastBoost * 36.0
-            let sunExp = min(1.0, max(0.15, 0.32 + eastBoost * 0.36 + u3 * 0.38))
+            // 雾团精确缠绕在山腰与林谷间 (v∈[0.12..0.38])，右上顶角 v<0.12 完整露出暗灰蓝层云底！
+            let y = mtnY - 58.0 + eastBoost * 24.0 + u3 * (26.0 + eastBoost * 20.0)
+            let radius: Float = 84.0 + u4 * 82.0 + eastBoost * 32.0
+            let sunExp = min(1.0, max(0.18, 0.35 + eastBoost * 0.36 + u3 * 0.38))
             puffs.append(PuffItem(center: SIMD3<Float>(x, y, z), radius: radius, sunExposure: sunExp))
         }
 

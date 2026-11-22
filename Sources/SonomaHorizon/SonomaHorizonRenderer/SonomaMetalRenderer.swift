@@ -24,6 +24,7 @@ public final class SonomaMetalRenderer {
     let starPipeline: MTLRenderPipelineState
     let opaquePipeline: MTLRenderPipelineState
     let treePipeline: MTLRenderPipelineState
+    let farTreePipeline: MTLRenderPipelineState
     let hawkPipeline: MTLRenderPipelineState
     let fogPipeline: MTLRenderPipelineState
     let brightPipeline: MTLRenderPipelineState
@@ -236,6 +237,11 @@ public final class SonomaMetalRenderer {
             treePipeline = try makePipeline(
                 vertex: "sh_tree_vertex", fragment: "sh_tree_fragment",
                 colorFormat: .rgba16Float, vertexDesc: opaqueVD, blending: false,
+                alphaToCoverage: true, samples: sampleCount, depthFormat: .depth32Float
+            )
+            farTreePipeline = try makePipeline(
+                vertex: "sh_tree_vertex", fragment: "sh_far_tree_fragment",
+                colorFormat: .rgba16Float, vertexDesc: opaqueVD, blending: false,
                 alphaToCoverage: false, samples: sampleCount, depthFormat: .depth32Float
             )
             hawkPipeline = try makePipeline(
@@ -318,12 +324,12 @@ public final class SonomaMetalRenderer {
             opaqueIndexCount = staticAcc.indices.count
 
             let forest = SonomaForestBuilder.buildForest()
-            let nearRedwoods = forest.redwoodInstances.filter { $0.posAndScale.z <= 35.0 }
-            let farRedwoods  = forest.redwoodInstances.filter { $0.posAndScale.z > 35.0 }
+            let nearRedwoods = forest.redwoodInstances.filter { $0.posAndScale.z <= 285.0 }
+            let farRedwoods  = forest.redwoodInstances.filter { $0.posAndScale.z > 285.0 }
             let orderedRedwoods = nearRedwoods + farRedwoods
 
-            let nearOaks = forest.oakInstances.filter { $0.posAndScale.z <= 35.0 }
-            let farOaks  = forest.oakInstances.filter { $0.posAndScale.z > 35.0 }
+            let nearOaks = forest.oakInstances.filter { $0.posAndScale.z <= 310.0 }
+            let farOaks  = forest.oakInstances.filter { $0.posAndScale.z > 310.0 }
             let orderedOaks = nearOaks + farOaks
 
             guard let nrvb = device.makeBuffer(bytes: forest.nearRedwoodMesh.vertices, length: MemoryLayout<SonomaVertex>.stride * forest.nearRedwoodMesh.vertices.count),
@@ -640,21 +646,13 @@ public final class SonomaMetalRenderer {
             indexBuffer: opaqueIB, indexBufferOffset: 0
         )
 
-        // 1D. 双精度 LOD 硬件实例化森林：近景 (<195m) 使用 68 簇带分叉木枝的高精树木模型，中远景使用轻快模型！
-        enc1.setRenderPipelineState(treePipeline)
+        // 1D. 双精度 LOD 森林：先绘远山 100% Early-Z 密林打底，再绘近中景 4x MSAA + fwidth 抗锯齿点彩千针/满天星碎叶森林！
         enc1.setFragmentTexture(foliageClustersTex, index: 0)
         enc1.setFragmentTexture(cloudFogTex, index: 1)
         enc1.setFragmentTexture(barkWoodTex, index: 2)
         enc1.setFragmentTexture(shadowDepthTex, index: 3)
 
-        if redwoodNearCount > 0 {
-            enc1.setVertexBuffer(nearRedwoodVB, offset: 0, index: 1)
-            enc1.setVertexBuffer(redwoodInstanceBuf, offset: 0, index: 2)
-            enc1.drawIndexedPrimitives(
-                type: .triangle, indexCount: nearRedwoodIndexCount, indexType: .uint32,
-                indexBuffer: nearRedwoodIB, indexBufferOffset: 0, instanceCount: redwoodNearCount
-            )
-        }
+        enc1.setRenderPipelineState(farTreePipeline)
         if redwoodFarCount > 0 {
             enc1.setVertexBuffer(redwoodVB, offset: 0, index: 1)
             enc1.setVertexBuffer(
@@ -667,14 +665,6 @@ public final class SonomaMetalRenderer {
                 indexBuffer: redwoodIB, indexBufferOffset: 0, instanceCount: redwoodFarCount
             )
         }
-        if oakNearCount > 0 {
-            enc1.setVertexBuffer(nearOakVB, offset: 0, index: 1)
-            enc1.setVertexBuffer(oakInstanceBuf, offset: 0, index: 2)
-            enc1.drawIndexedPrimitives(
-                type: .triangle, indexCount: nearOakIndexCount, indexType: .uint32,
-                indexBuffer: nearOakIB, indexBufferOffset: 0, instanceCount: oakNearCount
-            )
-        }
         if oakFarCount > 0 {
             enc1.setVertexBuffer(oakVB, offset: 0, index: 1)
             enc1.setVertexBuffer(
@@ -685,6 +675,24 @@ public final class SonomaMetalRenderer {
             enc1.drawIndexedPrimitives(
                 type: .triangle, indexCount: oakIndexCount, indexType: .uint32,
                 indexBuffer: oakIB, indexBufferOffset: 0, instanceCount: oakFarCount
+            )
+        }
+
+        enc1.setRenderPipelineState(treePipeline)
+        if redwoodNearCount > 0 {
+            enc1.setVertexBuffer(nearRedwoodVB, offset: 0, index: 1)
+            enc1.setVertexBuffer(redwoodInstanceBuf, offset: 0, index: 2)
+            enc1.drawIndexedPrimitives(
+                type: .triangle, indexCount: nearRedwoodIndexCount, indexType: .uint32,
+                indexBuffer: nearRedwoodIB, indexBufferOffset: 0, instanceCount: redwoodNearCount
+            )
+        }
+        if oakNearCount > 0 {
+            enc1.setVertexBuffer(nearOakVB, offset: 0, index: 1)
+            enc1.setVertexBuffer(oakInstanceBuf, offset: 0, index: 2)
+            enc1.drawIndexedPrimitives(
+                type: .triangle, indexCount: nearOakIndexCount, indexType: .uint32,
+                indexBuffer: nearOakIB, indexBufferOffset: 0, instanceCount: oakNearCount
             )
         }
 
