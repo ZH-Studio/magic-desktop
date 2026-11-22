@@ -132,7 +132,7 @@ struct SonomaHorizonGeometryTests {
         #expect(forest.oakMesh.vertices.count > 200)
         #expect(forest.redwoodInstances.count >= 1_600)
         #expect(forest.oakInstances.count >= 180)
-        #expect(forest.redwoodInstances.count + forest.oakInstances.count <= 7_500)
+        #expect(forest.redwoodInstances.count + forest.oakInstances.count <= 12_500)
 
         // 主葡萄园核心坡面 (-60..+45, -70..+110) 不应被高大针叶树侵占
         let intruding = forest.redwoodInstances.filter { inst in

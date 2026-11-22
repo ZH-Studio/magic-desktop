@@ -112,9 +112,10 @@ public enum SonomaSceneBuilder {
     /// 经典原片定格哨兵时刻：精确锁定 Apple `Sonoma Horizon` 左上方低角暖金斜阳、游走云隙光与右侧蒸腾谷雾
     public static let canonicalHorizonDate = Date(timeIntervalSince1970: 1_792_368_600)
 
-    // 索诺玛山谷地理坐标（38.2919°N, 122.4580°W）；取景主轴朝北偏西 18° 望向层叠海岸山脉
+    // 索诺玛山谷地理坐标（38.2919°N, 122.4580°W）；取景轴朝西南偏南 (-152°) 望向 Petaluma Gap 海岸山脉雾口：
+    // 使全天太阳从左侧晨光 -> 左前上方侧逆光(上午/正午) -> 右前侧暖阳(午后/黄昏)划过立体雕塑光弧，彻底杜绝镜头正后方平顺光！
     private static let latitudeRad: Double = 38.2919 * .pi / 180.0
-    private static let valleyAzimuthOffsetRad: Double = -18.0 * .pi / 180.0
+    private static let valleyAzimuthOffsetRad: Double = -152.0 * .pi / 180.0
 
     public static func makeSnapshot(
         simDate: Date,
@@ -203,11 +204,12 @@ public enum SonomaSceneBuilder {
         let fogDensity: Float
         let cloudDeckCoverage: Float
         if isCanonical {
-            fogDensity = 1.02
+            fogDensity = 1.05
             cloudDeckCoverage = 0.68
         } else {
             fogDensity = computeValleyFogDensity(at: simDate, sunElevationDeg: sunElDeg, timeZone: timeZone)
-            cloudDeckCoverage = 0.42 + 0.24 * palette.goldenFactor - 0.12 * palette.nightFactor
+            // 全天保持丰富的加州海岸层积云与地面游走巨幅云影（白天也有 ~58% 云量塑造山谷明暗光斑！）
+            cloudDeckCoverage = 0.58 + 0.12 * palette.goldenFactor - 0.16 * palette.nightFactor
         }
 
         // 5. 红尾鵟昼行生物钟与农舍夜间暖窗点亮
@@ -261,14 +263,14 @@ public enum SonomaSceneBuilder {
         let comps = cal.dateComponents([.hour, .minute], from: date)
         let hour = Float(comps.hour ?? 12) + Float(comps.minute ?? 0) / 60.0
 
-        // 晨间辐射雾峰值约在 07:00，午后 13:30 最淡，傍晚 17:45 太平洋凉爽海雾回流山谷
-        let morningPeak = exp(-pow((hour - 7.0) / 2.6, 2.0)) * 0.72
-        let eveningSurge = exp(-pow((hour - 17.8) / 2.5, 2.0)) * 0.48
-        let middayClear = exp(-pow((hour - 13.2) / 2.8, 2.0)) * 0.24
-        let nightMist = smoothstep(2.0, -8.0, sunElevationDeg) * 0.22
+        // 晨间辐射雾峰值约在 07:30，上午至正午右侧深谷仍萦绕清透山林海雾 (~0.68)，傍晚太平洋海风回流加浓
+        let morningPeak = exp(-pow((hour - 7.3) / 2.8, 2.0)) * 0.58
+        let eveningSurge = exp(-pow((hour - 17.6) / 2.6, 2.0)) * 0.44
+        let middayClear = exp(-pow((hour - 13.5) / 2.6, 2.0)) * 0.16
+        let nightMist = smoothstep(2.0, -8.0, sunElevationDeg) * 0.18
 
-        let raw = 0.52 + morningPeak + eveningSurge - middayClear + nightMist
-        return max(0.32, min(1.30, raw))
+        let raw = 0.72 + morningPeak + eveningSurge - middayClear + nightMist
+        return max(0.54, min(1.32, raw))
     }
 
     // MARK: - 天球历算（真太阳时、自洽本地恒星时 LST、Meeus 月球轨道与月相）
@@ -419,34 +421,34 @@ public enum SonomaSceneBuilder {
         let nightHazeC = SIMD3<Float>(0.016, 0.026, 0.052)
         let nightAmb   = SIMD3<Float>(0.020, 0.030, 0.055)
 
-        // 2. 经典索诺玛黄金斜阳（精准对标 Apple 原片：左上明亮奶油暖金云隙 + 右上浓郁紫灰蓝厚云底 + 远山深邃群青蓝雾 + 深暗林影）
-        let goldSun    = SIMD3<Float>(3.65, 2.42, 1.12)
-        let goldZenW   = SIMD3<Float>(0.24, 0.40, 0.68)
-        let goldZenE   = SIMD3<Float>(0.10, 0.20, 0.42)
-        let goldHorW   = SIMD3<Float>(0.96, 0.80, 0.58)
-        let goldHorE   = SIMD3<Float>(0.22, 0.32, 0.52)
-        let goldHazeW  = SIMD3<Float>(0.42, 0.48, 0.64)
-        let goldHazeC  = SIMD3<Float>(0.09, 0.21, 0.48)
-        let goldAmb    = SIMD3<Float>(0.11, 0.16, 0.26)
+        // 2. 经典索诺玛黄金斜阳（精准对标 Apple 原片：深沉暗部森林 + 琥珀暖阳聚光 + 浓郁钴蓝远山）
+        let goldSun    = SIMD3<Float>(3.85, 2.52, 1.16)
+        let goldZenW   = SIMD3<Float>(0.20, 0.36, 0.66)
+        let goldZenE   = SIMD3<Float>(0.08, 0.17, 0.38)
+        let goldHorW   = SIMD3<Float>(0.92, 0.76, 0.54)
+        let goldHorE   = SIMD3<Float>(0.18, 0.28, 0.48)
+        let goldHazeW  = SIMD3<Float>(0.36, 0.44, 0.62)
+        let goldHazeC  = SIMD3<Float>(0.07, 0.18, 0.44)
+        let goldAmb    = SIMD3<Float>(0.055, 0.085, 0.155)
 
-        // 3. 暖调午后/清晨过渡态（14°..30°）
-        let warmSun    = SIMD3<Float>(2.45, 2.18, 1.72)
-        let warmZenW   = SIMD3<Float>(0.22, 0.44, 0.78)
-        let warmZenE   = SIMD3<Float>(0.18, 0.38, 0.72)
-        let warmHorW   = SIMD3<Float>(0.74, 0.78, 0.84)
-        let warmHorE   = SIMD3<Float>(0.54, 0.66, 0.82)
-        let warmHazeW  = SIMD3<Float>(0.52, 0.60, 0.74)
-        let warmHazeC  = SIMD3<Float>(0.30, 0.44, 0.68)
-        let warmAmb    = SIMD3<Float>(0.25, 0.33, 0.44)
+        // 3. 上午/午后清透侧逆光摄影色板（14°..32°：深邃暗影对比 + 温暖自然阳光，告别发灰粉绿！）
+        let warmSun    = SIMD3<Float>(2.95, 2.52, 1.88)
+        let warmZenW   = SIMD3<Float>(0.14, 0.34, 0.72)
+        let warmZenE   = SIMD3<Float>(0.10, 0.26, 0.60)
+        let warmHorW   = SIMD3<Float>(0.62, 0.68, 0.78)
+        let warmHorE   = SIMD3<Float>(0.32, 0.46, 0.68)
+        let warmHazeW  = SIMD3<Float>(0.34, 0.46, 0.68)
+        let warmHazeC  = SIMD3<Float>(0.11, 0.25, 0.54)
+        let warmAmb    = SIMD3<Float>(0.068, 0.102, 0.175)
 
-        // 4. 正午晴朗白昼（>30°：模拟相机自动收缩光圈压低直射光强，呈现沉稳清透的自然风光影调）
-        let daySun     = SIMD3<Float>(1.42, 1.38, 1.28)
-        let dayZen     = SIMD3<Float>(0.14, 0.34, 0.72)
-        let dayHorW    = SIMD3<Float>(0.48, 0.62, 0.82)
-        let dayHorE    = SIMD3<Float>(0.44, 0.58, 0.80)
-        let dayHazeW   = SIMD3<Float>(0.36, 0.50, 0.72)
-        let dayHazeC   = SIMD3<Float>(0.26, 0.42, 0.68)
-        let dayAmb     = SIMD3<Float>(0.19, 0.26, 0.38)
+        // 4. 正午高反差风光摄影色板（>32°：自动收缩光圈压低直射光强 <3.6 防过曝，压实漫射暗部）
+        let daySun     = SIMD3<Float>(1.85, 1.74, 1.52)
+        let dayZen     = SIMD3<Float>(0.11, 0.30, 0.68)
+        let dayHorW    = SIMD3<Float>(0.48, 0.60, 0.78)
+        let dayHorE    = SIMD3<Float>(0.34, 0.48, 0.72)
+        let dayHazeW   = SIMD3<Float>(0.28, 0.42, 0.66)
+        let dayHazeC   = SIMD3<Float>(0.12, 0.27, 0.56)
+        let dayAmb     = SIMD3<Float>(0.072, 0.108, 0.182)
 
         if isCanonical {
             return AtmospherePalette(

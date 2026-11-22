@@ -15,7 +15,7 @@ import subprocess
 import sys
 from pathlib import Path
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFilter
 
 RESAMPLE = getattr(Image, "Resampling", Image).LANCZOS
 SIZE = 1024
@@ -133,29 +133,130 @@ def build_soil_grass_textures(n: int):
 
 
 def build_foliage_clusters_texture(n: int):
-    print("正在烘焙 sh_foliage_clusters ...")
-    needle_sprays = periodic_fbm(n, 48, 4, seed=4101, ridged=True)
-    needle_fine = periodic_fbm(n, 112, 3, seed=4129)
-    oak_d1, oak_edge, oak_id = periodic_worley(n, 28, seed=4157)
-    oak_sub_d1, _, _ = periodic_worley(n, 68, seed=4177)
-    hue_var = periodic_fbm(n, 12, 4, seed=4201)
+    print("正在烘焙植物学分叉松针大枝与碎橡叶枝簇图集 sh_foliage_clusters ...")
+    rng = np.random.default_rng(4109)
 
-    # R: 红杉/冷杉分叉针叶束微结构
-    redwood_cluster = np.clip(needle_sprays * 0.62 + needle_fine * 0.48 - 0.12, 0.0, 1.0)
-    # G: 加州谷橡树蓬松团簇球冠微起伏高度
-    oak_puff = np.sqrt(np.maximum(0.0, 1.0 - np.clip(oak_d1 * 1.45, 0.0, 1.0) ** 2))
-    oak_leaf = np.sqrt(np.maximum(0.0, 1.0 - np.clip(oak_sub_d1 * 1.55, 0.0, 1.0) ** 2))
-    oak_height = np.clip(oak_puff * 0.62 + oak_leaf * 0.38, 0.0, 1.0)
-    # B: 叶片个体冷暖色相微扰（避免整棵树单调同色）
-    leaf_tint = np.clip(hue_var * 0.68 + oak_id * 0.32, 0.0, 1.0)
-    # A: 叶片边缘次表面散射透光率（薄叶缘高、深枝心低）
-    sss = np.clip(0.30 + 0.48 * oak_height + 0.26 * needle_fine - 0.20 * np.exp(-oak_edge * 18.0), 0.08, 0.98)
+    # 1. R 通道：海岸红杉/道格拉斯冷杉真实羽状分叉松针大枝卡片 (v=0 枝根 -> v=0.92 枝梢, 四周留空防缠绕)
+    rw_img = Image.new("L", (n, n), 0)
+    rw_draw = ImageDraw.Draw(rw_img)
+
+    def draw_needle_spray(x0, y0, angle, length, needle_len, density_mul=1.0):
+        steps = max(14, int(length / 4.5))
+        pts = []
+        cur_x, cur_y = x0, y0
+        cur_ang = angle
+        for s in range(steps + 1):
+            t = s / steps
+            pts.append((cur_x, cur_y))
+            # 细小枝条微弯
+            cur_ang += (rng.random() - 0.5) * 0.07
+            step_d = length / steps
+            cur_x += math.cos(cur_ang) * step_d
+            cur_y += math.sin(cur_ang) * step_d
+            if s >= 1:
+                taper = math.sin(min(1.0, t * 1.15) * math.pi * 0.88) * 0.85 + 0.15
+                n_len = needle_len * taper * (0.78 + 0.44 * rng.random())
+                # 海岸红杉特征：小枝两侧呈羽状斜向前方 (约 38°~52°) 密生扁平针叶
+                for side in (-1.0, 1.0):
+                    for sub in range(2):
+                        na = cur_ang + side * (0.68 + 0.22 * rng.random()) + (sub - 0.5) * 0.12
+                        nx = cur_x + math.cos(na) * n_len
+                        ny = cur_y + math.sin(na) * n_len
+                        lum = int((165 + 85 * rng.random()) * density_mul)
+                        rw_draw.line([(cur_x, cur_y), (nx, ny)], fill=min(255, lum), width=max(2, n // 340))
+        if len(pts) >= 2:
+            rw_draw.line(pts, fill=int(215 * density_mul), width=max(2, n // 260))
+
+    # 主枝中轴从底部中央 (0.50*n, 0.08*n) 延伸至顶部 (0.50*n, 0.91*n)，向两侧生出 22 根参差侧羽枝及次级小羽枝
+    spine_pts = []
+    for i in range(26):
+        fi = i / 25.0
+        sx = n * (0.50 + 0.025 * math.sin(fi * 4.5))
+        sy = n * (0.08 + fi * 0.82)
+        spine_pts.append((sx, sy))
+        if 1 <= i <= 24:
+            envelope = (1.0 - fi * 0.72) * math.sin(min(1.0, fi * 2.6) * math.pi * 0.5)
+            for side in (-1.0, 1.0):
+                b_len = n * (0.34 * envelope + 0.05) * (0.76 + 0.42 * rng.random())
+                b_ang = math.pi * 0.5 + side * (0.82 + 0.28 * (1.0 - fi) + (rng.random() - 0.5) * 0.18)
+                draw_needle_spray(sx, sy, b_ang, b_len, needle_len=n * 0.036, density_mul=0.95)
+                # 从侧枝中段再分叉出次级小羽枝，填满丰盈自然的红杉枝叶团
+                mid_x = sx + math.cos(b_ang) * (b_len * 0.46)
+                mid_y = sy + math.sin(b_ang) * (b_len * 0.46)
+                for sub_s in (-1.0, 1.0):
+                    sub_ang = b_ang + sub_s * (0.48 + 0.18 * rng.random())
+                    draw_needle_spray(mid_x, mid_y, sub_ang, b_len * 0.52, needle_len=n * 0.028, density_mul=0.88)
+
+    rw_draw.line(spine_pts, fill=240, width=max(4, n // 150))
+    # 顶梢直立针叶簇
+    draw_needle_spray(spine_pts[-2][0], spine_pts[-2][1], math.pi * 0.5, n * 0.10, needle_len=n * 0.028, density_mul=1.0)
+    rw_arr = np.asarray(rw_img.filter(ImageFilter.GaussianBlur(radius=0.65)), dtype=np.float32) / 255.0
+
+    # 2. G 通道：加州谷橡树/月桂真实分叉枝干与细碎波裂叶片团簇卡片 (中心放射扭曲细枝 + 380 片交叠碎叶与透光孔隙)
+    oak_img = Image.new("L", (n, n), 0)
+    oak_draw = ImageDraw.Draw(oak_img)
+
+    def draw_oak_leaf(cx, cy, angle, rx, ry, lum):
+        # 5 裂片不规则加州谷橡树叶轮廓
+        pts = []
+        segs = 14
+        for k in range(segs):
+            th = (k / segs) * 2.0 * math.pi
+            lobe = 1.0 + 0.24 * math.cos(th * 5.0)
+            lx = math.cos(th) * rx * lobe
+            ly = math.sin(th) * ry * lobe
+            px = cx + lx * math.cos(angle) - ly * math.sin(angle)
+            py = cy + lx * math.sin(angle) + ly * math.cos(angle)
+            pts.append((px, py))
+        oak_draw.polygon(pts, fill=lum)
+
+    # 先画 9 根从下部中心 (0.50, 0.22) 向四周蜿蜒分叉的细黑枝条骨架，并在枝端簇生层层叠叠的碎橡叶
+    leaf_clusters = []
+    for b in range(11):
+        base_ang = math.pi * 0.12 + (b / 10.0) * math.pi * 0.76 + (rng.random() - 0.5) * 0.14
+        bx, by = n * 0.50, n * 0.18
+        b_len = n * (0.32 + 0.16 * rng.random())
+        b_pts = [(bx, by)]
+        cur_a = base_ang
+        for st in range(1, 9):
+            cur_a += (rng.random() - 0.5) * 0.26
+            bx += math.cos(cur_a) * (b_len / 8.0)
+            by += math.sin(cur_a) * (b_len / 8.0)
+            b_pts.append((bx, by))
+            if st >= 3:
+                leaf_clusters.append((bx, by, 0.55 + 0.45 * (st / 8.0)))
+        oak_draw.line(b_pts, fill=145, width=max(2, n // 240))
+
+    # 在枝头簇拥绘制 420 片深浅交错的细碎橡树叶片（先画底层暗叶，再画表层受光亮叶，中间自然留出透空叶隙！）
+    for layer in range(2):
+        count = 220 if layer == 0 else 200
+        for _ in range(count):
+            anchor = leaf_clusters[int(rng.integers(0, len(leaf_clusters)))]
+            spread = n * (0.085 if layer == 0 else 0.068)
+            lx = anchor[0] + rng.normal(0.0, spread * 0.52)
+            ly = anchor[1] + rng.normal(0.0, spread * 0.46)
+            if lx < n * 0.07 or lx > n * 0.93 or ly < n * 0.07 or ly > n * 0.93:
+                continue
+            ang = rng.random() * 2.0 * math.pi
+            rx = n * (0.016 + 0.015 * rng.random())
+            ry = rx * (0.54 + 0.22 * rng.random())
+            base_lum = (128 + 62 * rng.random()) if layer == 0 else (182 + 72 * rng.random())
+            draw_oak_leaf(lx, ly, ang, rx, ry, int(min(255, base_lum * anchor[2])))
+
+    oak_arr = np.asarray(oak_img.filter(ImageFilter.GaussianBlur(radius=0.55)), dtype=np.float32) / 255.0
+
+    # 3. B 通道：叶片/松针个体色相冷暖微扰；A 通道：无缝平铺葡萄藤叶簇微观细节（供 mat=6 葡萄藤垄采样）
+    hue_var = periodic_fbm(n, 16, 4, seed=4201)
+    vine_d1, _, vine_id = periodic_worley(n, 48, seed=4231)
+    vine_fine = periodic_fbm(n, 96, 3, seed=4259)
+    vine_leaf = np.clip(np.sqrt(np.maximum(0.0, 1.0 - np.clip(vine_d1 * 1.5, 0.0, 1.0) ** 2)) * 0.65 + vine_fine * 0.42, 0.08, 0.98)
+    leaf_tint = np.clip(hue_var * 0.72 + vine_id * 0.28, 0.0, 1.0)
 
     rgba = np.zeros((n, n, 4), dtype=np.uint8)
-    rgba[:, :, 0] = np.round(redwood_cluster * 255.0).astype(np.uint8)
-    rgba[:, :, 1] = np.round(oak_height * 255.0).astype(np.uint8)
+    rgba[:, :, 0] = np.round(np.clip(rw_arr, 0.0, 1.0) * 255.0).astype(np.uint8)
+    rgba[:, :, 1] = np.round(np.clip(oak_arr, 0.0, 1.0) * 255.0).astype(np.uint8)
     rgba[:, :, 2] = np.round(leaf_tint * 255.0).astype(np.uint8)
-    rgba[:, :, 3] = np.round(sss * 255.0).astype(np.uint8)
+    rgba[:, :, 3] = np.round(vine_leaf * 255.0).astype(np.uint8)
     return Image.fromarray(rgba, "RGBA")
 
 

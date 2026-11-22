@@ -13,24 +13,24 @@ public enum SonomaVineyardBuilder {
     public static func appendVineyardsFenceAndHomestead(into acc: inout SonomaMeshAccumulator) -> BuildStats {
         var rowCount = 0
 
-        // 1. ★ 第 1 主葡萄园圆拱山丘：严格复刻 Apple 原片从左向右横跨山坡的细密水平微弧藤垄（间距 2.08m，约 92 层细腻横纹！）
-        let mainRowSpacing: Float = 2.08
-        var baseZ: Float = -96.0
-        while baseZ <= 106.0 {
+        // 1. ★ 第 1 主葡萄园圆拱山丘：细密有机横向葡萄藤垄（间距 1.88m，一直延伸入林缘与栅栏草边，零光秃绿框！）
+        let mainRowSpacing: Float = 1.88
+        var baseZ: Float = -122.0
+        while baseZ <= 116.0 {
             if appendMainHillHorizontalVineRow(baseZ: baseZ, into: &acc) {
                 rowCount += 1
             }
             baseZ += mainRowSpacing
         }
 
-        // 2. 第 2 叠中景圆丘：更细密柔和的秋铜色葡萄藤垄（间距 1.85m，避免远看粗条斑马纹）
-        let upperSpacing: Float = 1.85
-        var uBaseX: Float = -86.0
-        while uBaseX <= 96.0 {
-            if appendUpperHillVineRow(baseX: uBaseX, into: &acc) {
+        // 2. 第 2 叠中景圆丘：顺应山坡的斜横向细密微弧藤垄（偏角 ~16°，全天任何太阳方位均柔和丝滑，绝无竖斑马摩尔纹！）
+        let upperSpacing: Float = 2.05
+        var uBaseZ: Float = 152.0
+        while uBaseZ <= 262.0 {
+            if appendUpperHillVineRow(baseZ: uBaseZ, into: &acc) {
                 rowCount += 1
             }
-            uBaseX += upperSpacing
+            uBaseZ += upperSpacing
         }
 
         // 3. 右下鞍部蜿蜒牧场低矮细木栅栏
@@ -45,9 +45,9 @@ public enum SonomaVineyardBuilder {
     // MARK: - 主山丘横向微弧细密葡萄藤垄（横跨 X，随山体微弯，叶片轮廓参差自然）
 
     private static func appendMainHillHorizontalVineRow(baseZ: Float, into acc: inout SonomaMeshAccumulator) -> Bool {
-        let xStart: Float = -142.0
-        let xEnd: Float = 96.0
-        let stepX: Float = 3.2
+        let xStart: Float = -152.0
+        let xEnd: Float = 104.0
+        let stepX: Float = 2.1
 
         var segment: [SIMD3<Float>] = []
         var addedAny = false
@@ -61,10 +61,10 @@ public enum SonomaVineyardBuilder {
             let rowSeed = SonomaNoise.hash2i(Int32(baseZ * 10), Int32(segment[0].x), seed: 311)
             extrudeVineRow(
                 path: segment,
-                halfWidth: 0.44,
-                height: 0.78,
-                variant: rowSeed * 0.90,
-                addEndPosts: true,
+                halfWidth: 0.42,
+                height: 0.48,
+                variant: rowSeed * 0.95,
+                addEndPosts: false,
                 into: &acc
             )
             addedAny = true
@@ -72,9 +72,8 @@ public enum SonomaVineyardBuilder {
         }
 
         while x <= xEnd {
-            // 原片主丘藤垄一气呵成连绵横跨整座圆拱山脊，无生硬人工断口
-            let curveZ = baseZ - 0.00082 * (x + 12.0) * (x + 12.0) + 1.5 * sin((x + 80.0) * 0.022)
-            if SonomaTerrainBuilder.mainVineyardMask(x: x, z: curveZ) > 0.44 {
+            let curveZ = baseZ - 0.00078 * (x + 12.0) * (x + 12.0) + 1.8 * sin((x + 80.0) * 0.022)
+            if SonomaTerrainBuilder.mainVineyardMask(x: x, z: curveZ) > 0.32 {
                 let y = SonomaTerrainBuilder.terrainHeight(x: x, z: curveZ)
                 segment.append(SIMD3<Float>(x, y, curveZ))
             } else {
@@ -86,16 +85,16 @@ public enum SonomaVineyardBuilder {
         return addedAny
     }
 
-    private static func appendUpperHillVineRow(baseX: Float, into acc: inout SonomaMeshAccumulator) -> Bool {
-        let zStart: Float = 154.0
-        let zEnd: Float = 260.0
-        let stepZ: Float = 4.2
+    private static func appendUpperHillVineRow(baseZ: Float, into acc: inout SonomaMeshAccumulator) -> Bool {
+        let xStart: Float = -96.0
+        let xEnd: Float = 108.0
+        let stepX: Float = 3.2
 
         var path: [SIMD3<Float>] = []
-        var z = zStart
-        while z <= zEnd {
-            let x = baseX - 0.14 * (z - 208.0) + 1.5 * cos((z - 150.0) * 0.026)
-            if SonomaTerrainBuilder.upperVineyardMask(x: x, z: z) > 0.40 {
+        var x = xStart
+        while x <= xEnd {
+            let z = baseZ + 0.16 * (x - 8.0) - 0.0007 * (x - 8.0) * (x - 8.0)
+            if SonomaTerrainBuilder.upperVineyardMask(x: x, z: z) > 0.36 {
                 let y = SonomaTerrainBuilder.terrainHeight(x: x, z: z)
                 path.append(SIMD3<Float>(x, y, z))
             } else if path.count >= 4 {
@@ -103,16 +102,16 @@ public enum SonomaVineyardBuilder {
             } else {
                 path.removeAll(keepingCapacity: true)
             }
-            z += stepZ
+            x += stepX
         }
 
         guard path.count >= 4 else { return false }
-        let rowSeed = SonomaNoise.hash2i(Int32(baseX * 10), 53, seed: 347)
+        let rowSeed = SonomaNoise.hash2i(Int32(baseZ * 10), 53, seed: 347)
         extrudeVineRow(
             path: path,
             halfWidth: 0.42,
-            height: 0.62,
-            variant: 0.58 + rowSeed * 0.38,
+            height: 0.36,
+            variant: 0.52 + rowSeed * 0.44,
             addEndPosts: false,
             into: &acc
         )
@@ -155,21 +154,23 @@ public enum SonomaVineyardBuilder {
                 endTaper = 1.0
             }
 
-            // 单株葡萄藤丛高低疏密波动（打破机械均匀长条感！）
-            let bushClump = 0.76 + 0.42 * SonomaNoise.valueNoise2D(p.x * 0.55, p.z * 0.55, seed: 419)
+            // 单株葡萄藤丛明显的高低蓬松颗粒感（0.55..1.35），彻底告别光滑塑料软管！
+            let nBush = SonomaNoise.valueNoise2D(p.x * 0.78, p.z * 0.78, seed: 419)
+            let bushClump = 0.56 + 0.78 * nBush
             let h = height * endTaper * bushClump
-            let hw = halfWidth * (0.82 + 0.26 * bushClump) * (0.85 + 0.15 * endTaper)
+            let hw = halfWidth * (0.68 + 0.52 * nBush) * (0.82 + 0.18 * endTaper)
+            let lateralWobble = (nBush - 0.5) * 0.24
 
             let offsets: [(sx: Float, sy: Float, nx: Float, ny: Float, ao: Float, u: Float)] = [
-                (-hw,        -0.10, -0.88, 0.47, 0.22, 0.00),
-                (-hw * 0.66, h * 0.74, -0.68, 0.73, 0.78, 0.25),
+                (-hw,        -0.12, -0.88, 0.47, 0.12, 0.00),
+                (-hw * 0.66, h * 0.74, -0.68, 0.73, 0.72, 0.25),
                 ( 0.0,       h,         0.00, 1.00, 1.00, 0.50),
-                ( hw * 0.66, h * 0.74,  0.68, 0.73, 0.78, 0.75),
-                ( hw,        -0.10,  0.88, 0.47, 0.22, 1.00),
+                ( hw * 0.66, h * 0.74,  0.68, 0.73, 0.72, 0.75),
+                ( hw,        -0.12,  0.88, 0.47, 0.12, 1.00),
             ]
 
             for prof in offsets {
-                let pos = p + side * prof.sx + SIMD3<Float>(0, prof.sy, 0)
+                let pos = p + side * (prof.sx + lateralWobble) + SIMD3<Float>(0, prof.sy, 0)
                 let nrm = simd_normalize(side * prof.nx + groundUp * prof.ny)
                 acc.vertices.append(SonomaVertex(
                     position: pos,
@@ -227,13 +228,15 @@ public enum SonomaVineyardBuilder {
 
         for i in 0..<posts.count {
             let p = posts[i]
+            let lean = (SonomaNoise.hash2i(Int32(i), 3, seed: 397) - 0.5) * 0.45
+            let hJitter = 1.08 + SonomaNoise.hash2i(Int32(i), 9, seed: 401) * 0.34
             acc.addBox(
-                center: p + SIMD3<Float>(0, 0.52, 0),
-                size: SIMD3<Float>(0.15, 1.25, 0.15),
-                yaw: 0.36,
+                center: p + SIMD3<Float>(0, hJitter * 0.44, 0),
+                size: SIMD3<Float>(0.13, hJitter, 0.13),
+                yaw: 0.36 + lean,
                 material: .woodPostFence,
                 variant: 0.45,
-                bottomAO: 0.28
+                bottomAO: 0.18
             )
             if i + 1 < posts.count {
                 let q = posts[i + 1]
