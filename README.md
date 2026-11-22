@@ -33,7 +33,7 @@ Sources/
 
 ```bash
 TOOLCHAINS=swift swift build
-TOOLCHAINS=swift swift test
+TOOLCHAINS=swift swift test   # 68 个自动化测试（天文历算 + Golden 基线 + 三维几何 + 多时段 GPU 光学探针）
 ```
 
 若需要重新烘焙「金门海岸」或「索诺玛天际」的离线程序化 ASTC 6×6 PBR 贴图（需安装 `astcenc` 5.x 与 Python `numpy`、`Pillow`）：

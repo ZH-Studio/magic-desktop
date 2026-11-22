@@ -88,12 +88,12 @@ let package = Package(
         // MARK: - 双宿主壳层（仅依赖公用 WallpaperKit 与插件入口，与各壁纸内部模块完全解耦）
         .executableTarget(
             name: "SolarWallpaperApp",
-            dependencies: ["WallpaperKit", "SolarSystemPlugin", "GoldenGatePlugin", "PaperSaverKit"],
+            dependencies: ["WallpaperKit", "SolarSystemPlugin", "GoldenGatePlugin", "SonomaHorizonPlugin", "PaperSaverKit"],
             path: "Sources/SolarWallpaperApp"
         ),
         .target(
             name: "SolarSaver",
-            dependencies: ["WallpaperKit", "SolarSystemPlugin", "GoldenGatePlugin"],
+            dependencies: ["WallpaperKit", "SolarSystemPlugin", "GoldenGatePlugin", "SonomaHorizonPlugin"],
             path: "Sources/SolarSaver"
         ),
 

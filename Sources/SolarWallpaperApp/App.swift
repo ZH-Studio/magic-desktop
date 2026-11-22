@@ -5,6 +5,7 @@ import ServiceManagement
 import WallpaperKit
 import SolarSystemPlugin
 import GoldenGatePlugin
+import SonomaHorizonPlugin
 
 // MARK: - 共享配置域（UserDefaults + 屏保 config.json 双同步）
 
@@ -32,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let plugins: [WallpaperPlugin] = [
         SolarSystemPlugin(),
         GoldenGatePlugin(),
+        SonomaHorizonPlugin(),
     ]
 
     private var device: MTLDevice?
