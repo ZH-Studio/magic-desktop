@@ -122,13 +122,13 @@ enum SonomaShaderSource {
                                    (worldPos.xz - float2(4.0, 635.0)) / float2(112.0, 105.0)));
         float heroClear = max(max(spotMain * 1.05, spotUpper * 0.92), max(spotLeft * 0.88, spotFar * 0.96));
 
-        // 白天也赋予 0.45 聚光偏置（黄金时刻 0.65），彻底杜绝白天整片山头无云影平晒！
-        float biasWeight = mix(0.44, 0.66, u.timeAndFactors.w) * (1.0 - u.timeAndFactors.z);
+        float biasWeight = mix(0.46, 0.72, u.timeAndFactors.w) * (1.0 - u.timeAndFactors.z);
         float coverage = u.cloudHawkHome.x;
-        float cloudField = movingCloud * (1.08 - biasWeight * clamp(heroClear, 0.0, 1.0));
-        float shadowMask = smoothstep(1.0 - coverage - 0.14, 1.0 - coverage + 0.16, cloudField);
-        float minTrans = mix(0.14, 0.50, u.timeAndFactors.z);
-        return mix(1.0, minTrans, shadowMask * 0.90);
+        float cloudField = movingCloud * (1.06 - biasWeight * clamp(heroClear, 0.0, 1.0));
+        float shadowMask = smoothstep(1.0 - coverage - 0.14, 1.0 - coverage + 0.18, cloudField);
+        // ★ 提亮云影透射下限 (0.42..0.56)：既保留优雅的流云光斑呼吸，又确保黄昏与白昼云影区细节清晰通透不黑死！
+        float minTrans = mix(mix(0.36, 0.48, u.timeAndFactors.w), 0.58, u.timeAndFactors.z);
+        return mix(1.0, minTrans, shadowMask * 0.82);
     }
 
     // ---- 4-Tap Rotated Poisson 柔和太阳阴影采样（节省 56% 纹理带宽，边缘同样丝滑） ----
@@ -207,12 +207,7 @@ enum SonomaShaderSource {
 
         float3 scaled = float3(in.position.x * wScale, in.position.y * hScale, in.position.z * wScale);
         float3 rot = float3(scaled.x * cy + scaled.z * sy, scaled.y, -scaled.x * sy + scaled.z * cy);
-
-        float swayAmp = max(in.position.y, 0.0) * max(in.position.y, 0.0) * inst.windAndOcc.y * 0.32;
-        float wPhase = u.timeAndFactors.x * 1.15 + inst.windAndOcc.x + inst.posAndScale.x * 0.025;
-        rot.x += sin(wPhase) * swayAmp;
-        rot.z += cos(wPhase * 0.83) * swayAmp * 0.65;
-
+        // 阴影贴图采用静止基准树冠投影地面，避免缓存阴影与风摆错位引发游移
         float3 worldPos = inst.posAndScale.xyz + rot;
         return u.lightViewProj * float4(worldPos, 1.0);
     }
@@ -375,11 +370,14 @@ enum SonomaShaderSource {
         float3 pos = in.position;
         uint mat = uint(in.materialID);
 
-        // 三维葡萄藤垄顶梢随索诺玛山谷微风轻柔起伏（垄根 AO<0.35 严格锁死在地面不脱节！）
+        // 三维葡萄藤垄顶梢与真三维野草尖随索诺玛山谷微风轻柔成片拂动（根部严格锚定地面不动！）
         if (mat == 6u && in.ao > 0.45) {
             float flex = smoothstep(0.45, 1.0, in.ao);
-            float w = sin(u.timeAndFactors.x * 1.45 + pos.x * 0.18 + pos.z * 0.12) * 0.055 * flex;
-            pos.x += w;
+            pos.x += sin(u.timeAndFactors.x * 1.15 + pos.x * 0.16 + pos.z * 0.11) * 0.045 * flex;
+        } else if (mat == 14u && in.ao > 0.55) {
+            float wave = sin(u.timeAndFactors.x * 0.85 + pos.x * 0.09 + pos.z * 0.07);
+            pos.x += wave * 0.036;
+            pos.z += cos(u.timeAndFactors.x * 0.72 + pos.z * 0.11) * 0.024;
         }
 
         out.position = u.viewProj * float4(pos, 1.0);
@@ -404,9 +402,12 @@ enum SonomaShaderSource {
     ) {
         uint mat = uint(in.materialID);
         float variant = fract(in.materialID);
-        float3 N = normalize(in.normal);
-        float3 V = normalize(u.camPos.xyz - in.worldPos);
+        float3 geomN = normalize(in.normal);
+        float3 N = geomN;
+        float distCam = length(u.camPos.xyz - in.worldPos);
         float3 L = normalize(u.sunDirAndFog.xyz);
+        // 随距离平滑衰减微观法线扰动（防止中远景运镜移动时跨像素法线混叠闪烁！）
+        float detailAtten = 1.0 / (1.0 + distCam * 0.0055);
 
         float4 soilAlb = soilAlbTex.sample(smp, in.uv);
         float4 soilNrm = soilNrmTex.sample(smp, in.uv);
@@ -484,7 +485,11 @@ enum SonomaShaderSource {
             rightGrassCol = mix(rightGrassCol, rustSorrel,      smoothstep(0.58, 0.84, bioMacro.b * 0.60 + bioMeso.r * 0.40) * 0.78);
             rightGrassCol = mix(rightGrassCol, ochreWildflower, smoothstep(0.66, 0.88, bioMeso.g * 0.55 + bioMicro.r * 0.45) * 0.65);
 
-            float microTuftShade = 0.46 + 0.96 * smoothstep(0.16, 0.84, bioMicro.g * 0.55 + fineSoil.g * 0.45);
+            // 近景叠加高清双频草叶纤维纹 (Crisp Grass Strands)，彻底消除放大看时的模糊色团感！
+            float4 fineStrand1 = foliageTex.sample(smp, in.worldPos.xz * 0.52);
+            float4 fineStrand2 = soilAlbTex.sample(smp, in.worldPos.xz * 0.26 + float2(0.37, 0.19));
+            float crispFiber = 0.68 + 0.64 * (fineStrand1.a * 0.55 + fineStrand2.g * 0.45);
+            float microTuftShade = (0.58 + 0.78 * smoothstep(0.16, 0.84, bioMicro.g * 0.55 + fineSoil.g * 0.45)) * crispFiber;
             rightGrassCol *= microTuftShade;
 
             float3 farMeadowCol = mix(float3(0.095, 0.185, 0.042), float3(0.155, 0.195, 0.052), macroPatch.r) * (0.72 + 0.52 * midTuft.rgb);
@@ -501,11 +506,11 @@ enum SonomaShaderSource {
             albedo = mix(albedo, redLoamCol, redLoamMask);
             albedo = mix(albedo, darkChaparral * 0.75, hedgeLine * 0.72);
 
-            float2 macroGrad = float2(bioMeso.g - 0.5, bioMeso.b - 0.5) * 0.82 + float2(bioMicro.r - 0.5, bioMicro.g - 0.5) * 0.68;
-            N = normalize(N + float3(tNrm.x * 0.55 + macroGrad.x, 0.0, tNrm.y * 0.55 + macroGrad.y));
-            cavityAO *= mix(0.55, 1.05, microTuftShade * 0.75);
+            float2 macroGrad = (float2(bioMeso.g - 0.5, bioMeso.b - 0.5) * 0.68 + float2(bioMicro.r - 0.5, bioMicro.g - 0.5) * 0.42) * detailAtten;
+            N = normalize(geomN + float3(tNrm.x * 0.42 * detailAtten + macroGrad.x, 0.0, tNrm.y * 0.42 * detailAtten + macroGrad.y));
+            cavityAO *= mix(0.62, 1.04, microTuftShade * 0.72);
             roughness = 0.88;
-            sssWeight = 0.22 * max(rightPastureMask, farMeadowMask);
+            sssWeight = 0.18 * max(rightPastureMask, farMeadowMask);
         } else if (mat == 5u) {
             // 远景四重海岸山脉（浓郁深暗冷杉蓝青底色，配合瑞利群青大气透视还原原片山脉质感）
             float3 nearPine = float3(0.038, 0.075, 0.072);
@@ -513,20 +518,21 @@ enum SonomaShaderSource {
             albedo = mix(nearPine, farCobalt, variant) * (0.85 + 0.30 * soilAlb.g);
             roughness = 0.94;
         } else if (mat == 6u) {
-            // ★ 细密有机葡萄藤垄：采样无缝藤叶簇通道 fol.a，次丘 (z>145) 柔和收束法线对比彻底消除竖斑马纹！
-            float4 fol = foliageTex.sample(smp, in.uv * float2(2.6, 1.55));
+            // ★ 细密有机葡萄藤垄：微法线随距离平滑收敛，确保运镜推进时远近藤垄如丝绒般沉稳零闪烁！
+            float4 fol = foliageTex.sample(smp, in.uv * float2(2.2, 1.35));
             float4 vinePatch = soilAlbTex.sample(smp, in.worldPos.xz * 0.025);
             float3 vineOlive  = float3(0.112, 0.175, 0.038);
             float3 vineAmber  = float3(0.235, 0.192, 0.044);
             float3 vineRusset = float3(0.195, 0.112, 0.038);
             float autumnMix = clamp(variant * 0.50 + fol.b * 0.30 + vinePatch.r * 0.35, 0.0, 1.0);
             albedo = mix(vineOlive, mix(vineAmber, vineRusset, smoothstep(0.45, 0.88, autumnMix)), autumnMix);
-            albedo *= (0.52 + 0.78 * fol.a);
+            albedo *= (0.56 + 0.72 * fol.a);
             float upperSoft = smoothstep(135.0, 175.0, in.worldPos.z);
-            N = normalize(mix(N, float3(0, 1, 0), upperSoft * 0.65) + float3(tNrm.x + (fol.a - 0.5), 0.0, tNrm.y + (fol.b - 0.5)) * 0.45);
-            cavityAO = mix(pow(in.ao, 1.25), mix(0.55, 1.0, in.ao), upperSoft) * (0.58 + 0.42 * fol.a);
-            sssWeight = 0.42 * fol.a * smoothstep(0.45, 1.0, in.ao);
-            roughness = 0.86;
+            float nrmScale = 0.32 * detailAtten * (1.0 - upperSoft * 0.65);
+            N = normalize(mix(geomN, float3(0, 1, 0), upperSoft * 0.65) + float3(tNrm.x + (fol.a - 0.5), 0.0, tNrm.y + (fol.b - 0.5)) * nrmScale);
+            cavityAO = mix(pow(in.ao, 1.22), mix(0.58, 1.0, in.ao), upperSoft) * (0.62 + 0.38 * fol.a);
+            sssWeight = 0.32 * fol.a * smoothstep(0.45, 1.0, in.ao);
+            roughness = 0.88;
         } else if (mat == 7u) {
             // 风化橡木栅栏与葡萄架端桩
             float4 bark = barkTex.sample(smp, in.uv * 2.0);
@@ -543,31 +549,67 @@ enum SonomaShaderSource {
             albedo = float3(0.12, 0.10, 0.09);
             float warmGlow = u.cloudHawkHome.z * (variant > 0.7 ? 2.15 : 1.35);
             emissive = float3(1.45, 0.92, 0.38) * warmGlow;
+        } else if (mat == 13u) {
+            // ★ 近景索诺玛风化砂岩/安山岩露头石簇（提亮为真实暖灰褐风化岩 + 浅银绿壳状地衣斑 + 深节理接触 AO！）
+            float4 bark = barkTex.sample(smp, in.uv * 1.8);
+            float3 weatheredGrey = float3(0.28, 0.27, 0.25);
+            float3 warmSandstone = float3(0.36, 0.30, 0.23);
+            float3 rockBase = mix(weatheredGrey, warmSandstone, variant) * (0.68 + 0.64 * bark.rgb);
+            float mossMask = smoothstep(0.45, 0.84, geomN.y * (0.68 + 0.52 * soilAlb.g));
+            float3 silverLichen = mix(float3(0.16, 0.24, 0.085), float3(0.32, 0.34, 0.18), variant);
+            albedo = mix(rockBase, silverLichen, mossMask * 0.76);
+            N = normalize(geomN + float3(tNrm.x, 0.0, tNrm.y) * (0.45 * detailAtten));
+            cavityAO = in.ao * mix(0.68, 1.0, soilNrm.a);
+            roughness = 0.90;
+        } else if (mat == 14u) {
+            // ★ 近景真三维多物种立体野草穗场（鲜翠三叶草 / 阳光浅金野燕麦穗 / 灰绿艾蒿 / 铁锈红酸模 / 加州金罂粟点缀）
+            float3 bladeClover = float3(0.088, 0.245, 0.034);
+            float3 bladeOat    = float3(0.275, 0.208, 0.058);
+            float3 bladeSage   = float3(0.108, 0.162, 0.098);
+            float3 bladeSorrel = float3(0.225, 0.086, 0.030);
+            float3 bladePoppy  = float3(0.46,  0.195, 0.022); // 加州州花金橙花冠点彩！
+
+            if (variant < 0.28) {
+                albedo = mix(bladeClover * 0.78, bladeClover * 1.15, variant / 0.28);
+            } else if (variant < 0.62) {
+                albedo = mix(bladeClover, bladeOat, (variant - 0.28) / 0.34);
+            } else if (variant < 0.84) {
+                albedo = mix(bladeOat, bladeSage, (variant - 0.62) / 0.22);
+            } else if (variant < 0.95) {
+                albedo = mix(bladeSage, bladeSorrel, (variant - 0.84) / 0.11);
+            } else {
+                albedo = mix(bladeOat, bladePoppy, smoothstep(0.55, 1.0, in.uv.y));
+            }
+            // 草根深暗扎入草皮、草尖明亮通透迎风
+            albedo *= mix(0.52, 1.18, in.uv.y);
+            cavityAO = in.ao;
+            sssWeight = 0.48 * in.uv.y;
+            roughness = 0.82;
         }
 
-        // 严格物理漫反射 max(dot(N,L), 0)（严禁半兰伯特导致背阴塑料感！）
+        // ★ 阴影偏移统一使用平滑几何法线 geomN（严禁使用扰动法线 N 导致运镜时跨阴影像素跳变！）
+        // 同时移除视角依赖的 grazingVelvet 与 specular 闪烁项，保持大地漫射光影在航拍移动中 100% 物理恒定！
         float ndotl = max(dot(N, L), 0.0);
-        float shadow = (mat == 5u) ? 1.0 : sh_sampleShadow(in.worldPos, N, u, shadowTex);
+        float rawShadow = (mat == 5u) ? 1.0 : sh_sampleShadow(in.worldPos, geomN, u, shadowTex);
+        // 晨昏漫天火烧云面积光源柔化硬黑阴影（太阳低垂时云天散射比提升，树影清透温润不死黑！）
+        float shadow = mix(rawShadow, 1.0, 0.28 * u.timeAndFactors.w);
         float cloudGobo = sh_cloudGobo(in.worldPos, u, cloudTex, smp);
         float directMask = shadow * cloudGobo;
 
-        // 半球天光漫射 + 西侧暖霞侧向间接补光（防背光死黑，且严格乘以 cavityAO 保住深垄沟立体感！）
-        float hemi = 0.5 + 0.5 * N.y;
-        float westBounce = max(-N.x, 0.0) * (0.22 + 0.28 * u.timeAndFactors.w) * (1.0 - u.timeAndFactors.z);
-        float3 ambient = (u.ambientSky.xyz * mix(0.38, 1.05, hemi) + u.skyHorizonWest.xyz * westBounce * 0.22) * cavityAO;
+        // ★ 双半球漫天霞光全局间接补光（Dual-Hemisphere Sky & Sunset Cloud Bounce GI）：
+        // 既有天穹清透天光托底，又有夕阳侧漫天暖霞宽角度漫反射照亮背阴坡与垄沟，符合光学规律且明艳通透！
+        float hemi = 0.52 + 0.48 * geomN.y;
+        float sunHemisphere = smoothstep(-0.65, 0.85, dot(geomN, L));
+        float3 warmCloudBounce = u.skyHorizonWest.xyz * sunHemisphere * (0.18 + 0.34 * u.timeAndFactors.w) * (1.0 - u.timeAndFactors.z);
+        float3 coolSkyFill     = u.skyHorizonEast.xyz * (1.0 - sunHemisphere) * (0.12 + 0.18 * u.timeAndFactors.w) * (1.0 - u.timeAndFactors.z);
+        float effectiveAO = mix(0.38, 1.0, cavityAO);
+        float3 ambient = (u.ambientSky.xyz * mix(0.55, 1.15, hemi) + warmCloudBounce + coolSkyFill) * effectiveAO;
 
-        // 草叶与葡萄藤叶片边缘次表面透射（斜阳低掠时泛起丝绒金绿光）
-        float backScatter = pow(clamp(dot(V, -L + N * 0.35), 0.0, 1.0), 3.2) * (0.35 + 0.65 * shadow) * cloudGobo;
-        float grazingVelvet = pow(1.0 - max(dot(N, V), 0.0), 3.0) * ndotl * 0.28;
-        float3 sssTerm = albedo * float3(1.35, 1.25, 0.65) * u.sunColor.xyz * (backScatter * 0.55 + grazingVelvet) * sssWeight;
-
-        // 微弱漫射高光（修剪草甸与叶片角质层柔光）
-        float3 H = normalize(L + V);
-        float spec = pow(max(dot(N, H), 0.0), mix(28.0, 8.0, roughness)) * (1.0 - roughness) * 0.14;
+        float sunWrap = smoothstep(-0.15, 0.85, dot(geomN, L));
+        float3 sssTerm = albedo * float3(1.30, 1.20, 0.62) * u.sunColor.xyz * (sunWrap * 0.36) * sssWeight * directMask;
 
         float3 lit = albedo * (ambient + u.sunColor.xyz * ndotl * directMask * mix(0.65, 1.0, cavityAO))
                    + sssTerm
-                   + u.sunColor.xyz * spec * ndotl * directMask
                    + emissive;
 
         lit = sh_applyAerialPerspective(lit, in.worldPos, u);

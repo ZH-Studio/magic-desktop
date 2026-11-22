@@ -15,6 +15,8 @@ public enum SonomaMaterial: UInt32, Sendable {
     case redwoodFoliage   = 10 // 海岸红杉 / 道格拉斯冷杉分叉针叶伞簇
     case oakFoliage       = 11 // 加州谷橡树 / 秋色阔叶树蓬松团簇树冠
     case treeTrunk        = 12 // 红杉与谷橡树深褐纵向裂纹树干
+    case mossyFieldRock   = 13 // 近景索诺玛风化青苔地衣露头山石（沉土重力基座 + 多折面节理）
+    case wildGrassBlade   = 14 // 近景真三维立体多物种野草穗与矮草花簇（野燕麦/鲜翠三叶草/鼠尾草/金罂粟）
 }
 
 /// 48 字节对齐通用不透明 3D 顶点（与 MSL `SHVertexIn` 严格同构）

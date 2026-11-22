@@ -226,11 +226,13 @@ struct SonomaHorizonRendererTests {
         cal.timeZone = .current
         let morningDate  = cal.date(from: DateComponents(year: 2026, month: 10, day: 18, hour: 7, minute: 25))!
         let middayDate   = cal.date(from: DateComponents(year: 2026, month: 10, day: 18, hour: 12, minute: 45))!
+        let duskDate     = cal.date(from: DateComponents(year: 2026, month: 10, day: 18, hour: 17, minute: 35))!
         let midnightDate = cal.date(from: DateComponents(year: 2026, month: 10, day: 18, hour: 1, minute: 30))!
 
         let horizonPx  = try renderPixels(simDate: SonomaSceneBuilder.canonicalHorizonDate, elapsed: 18.0)
         let morningPx  = try renderPixels(simDate: morningDate, elapsed: 42.0)
         let middayPx   = try renderPixels(simDate: middayDate, elapsed: 84.0)
+        let duskPx     = try renderPixels(simDate: duskDate, elapsed: 96.0)
         let midnightPx = try renderPixels(simDate: midnightDate, elapsed: 120.0)
 
         // 1. 全图像素扫描：严禁出现 ASTC NaN 品红坏点 (R>0.92 && B>0.92 && G<0.10)
@@ -255,6 +257,14 @@ struct SonomaHorizonRendererTests {
         #expect(mainVineyard.y > mainVineyard.z + 0.05) // 绿色/金绿显著高于蓝色
         #expect((rightValleyFog.x + rightValleyFog.y + rightValleyFog.z) / 3.0 > 0.28)
         #expect((mainVineyard.x + mainVineyard.y) > (nightHill.x + nightHill.y) * 2.2)
+
+        // ★ 黄昏暗部通透可见度断言：背阴树林与左下葡萄园阴影区受漫天晚霞补光，细节清晰可见不死黑！
+        let horizonShadowSlope = regionRGB(horizonPx, u0: 0.06, v0: 0.65, u1: 0.34, v1: 0.88)
+        let duskShadowSlope    = regionRGB(duskPx,    u0: 0.06, v0: 0.65, u1: 0.34, v1: 0.88)
+        let horizonShadowLuma  = 0.2126 * horizonShadowSlope.x + 0.7152 * horizonShadowSlope.y + 0.0722 * horizonShadowSlope.z
+        let duskShadowLuma     = 0.2126 * duskShadowSlope.x    + 0.7152 * duskShadowSlope.y    + 0.0722 * duskShadowSlope.z
+        #expect(horizonShadowLuma > 0.095)
+        #expect(duskShadowLuma > 0.085)
 
         // 3. 连续流水线预热 12 帧唤醒 Apple GPU 脱离空闲降频态，再测量稳态（太阳阴影缓存命中）单帧 GPU 硬件耗时
         var warmBufs: [MTLCommandBuffer] = []
@@ -292,6 +302,30 @@ struct SonomaHorizonRendererTests {
             // 独立运行时 ~3.4ms；全量测试与 GoldenGate/SolarSystem 并发共享 GPU 时容许 < 9.5ms
             #expect(minMs < 9.5)
         }
+
+        // 4. ★ 24fps 动态运镜时域光影稳定性校验：连续两帧 (Δt = 1/24s，运镜推进中) 山体植物无亚像素跳变闪烁！
+        let f0 = try renderPixels(simDate: middayDate, elapsed: 60.0000)
+        let f1 = try renderPixels(simDate: middayDate.addingTimeInterval(1.0 / 24.0), elapsed: 60.04167)
+        var sumLumaDiff = 0.0
+        var severeFlickerPixels = 0
+        var sampleCount = 0
+        // 扫描山林、葡萄园与草坡核心视区 (v ∈ [0.22, 0.96])
+        for y in Int(Double(h) * 0.22)..<Int(Double(h) * 0.96) {
+            for x in 0..<w {
+                let i = (y * w + x) * 4
+                let l0 = (0.2126 * Double(f0[i]) + 0.7152 * Double(f0[i + 1]) + 0.0722 * Double(f0[i + 2])) / 255.0
+                let l1 = (0.2126 * Double(f1[i]) + 0.7152 * Double(f1[i + 1]) + 0.0722 * Double(f1[i + 2])) / 255.0
+                let d = abs(l1 - l0)
+                sumLumaDiff += d
+                if d > 0.14 { severeFlickerPixels += 1 }
+                sampleCount += 1
+            }
+        }
+        let meanDiff = sumLumaDiff / Double(max(sampleCount, 1))
+        let spikeRatio = Double(severeFlickerPixels) / Double(max(sampleCount, 1))
+        print(String(format: "[Sonoma Temporal] 24fps 相邻帧平均亮度差=%.5f, 剧烈跳变像素占比=%.5f", meanDiff, spikeRatio))
+        #expect(meanDiff < 0.008)
+        #expect(spikeRatio < 0.002)
     }
 }
 

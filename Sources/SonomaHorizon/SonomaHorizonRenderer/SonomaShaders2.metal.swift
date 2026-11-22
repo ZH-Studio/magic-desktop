@@ -123,11 +123,11 @@ extension SonomaShaderSource {
             rotPos += twigJitter * (hScale * 0.065);
         }
 
-        // 树根严格锚定不动，树冠随高度二次方柔和迎风摇曳
+        // 树根严格锚定不动，树梢微风幅度收敛至自然轻柔尺度 (0.12m)
         float hNorm = clamp(in.position.y, 0.0, 1.0);
-        float swayAmp = hNorm * hNorm * inst.windAndOcc.y * 0.32;
-        float gust = 0.78 + 0.22 * sin(u.timeAndFactors.x * 0.37 + inst.posAndScale.z * 0.012);
-        float wPhase = u.timeAndFactors.x * 1.15 + inst.windAndOcc.x + inst.posAndScale.x * 0.025;
+        float swayAmp = hNorm * hNorm * inst.windAndOcc.y * 0.12;
+        float gust = 0.84 + 0.16 * sin(u.timeAndFactors.x * 0.35 + inst.posAndScale.z * 0.012);
+        float wPhase = u.timeAndFactors.x * 0.95 + inst.windAndOcc.x + inst.posAndScale.x * 0.025;
         rotPos.x += sin(wPhase) * swayAmp * gust;
         rotPos.z += cos(wPhase * 0.83) * swayAmp * 0.65 * gust;
 
@@ -146,6 +146,10 @@ extension SonomaShaderSource {
         return out;
     }
 
+    // ★ 时域绝对稳定（Zero Temporal Shimmer）植被片元着色器：
+    // 1. 严禁使用无 Mipmap 的 3D 空间噪声或 fract() 折返 UV（全部走硬件三线性 Mipmap 自动低通滤波！）
+    // 2. 严禁使用依赖视线转角的 rimSun (1 - dot(N,V)) 假边缘光（确保相机运镜平移时每棵树物理亮度恒定不乱跳！）
+    // 3. 树冠明暗由平滑树冠法线、深腔 AO 与柔和流云 Gobo 决定（不采样粗糙地面阴影格避免树冠自阴影游移！）
     fragment float4 sh_tree_fragment(
         SHTreeVaryings in [[stage_in]],
         constant SHUniforms& u [[buffer(0)]],
@@ -157,72 +161,46 @@ extension SonomaShaderSource {
     ) {
         uint mat = uint(in.materialID);
         float3 geomN = normalize(in.normal);
-        float3 V = normalize(u.camPos.xyz - in.worldPos);
+        float3 toCam = u.camPos.xyz - in.worldPos;
+        float distCam = length(toCam);
         float3 L = normalize(u.sunDirAndFog.xyz);
 
         if (mat == 12u) {
-            // 深褐纵向裂纹树干
-            float4 bark = barkTex.sample(smp, in.uv * 1.6);
-            float3 trunkCol = bark.rgb * 0.50 * in.ao;
+            float4 bark = barkTex.sample(smp, in.uv * 1.4);
+            float3 trunkCol = bark.rgb * 0.46 * in.ao;
             float ndotl = max(dot(geomN, L), 0.0);
-            float shadow = sh_sampleShadow(in.worldPos, geomN, u, shadowTex);
             float gobo = sh_cloudGobo(in.worldPos, u, cloudTex, smp);
-            float3 lit = trunkCol * (u.ambientSky.xyz * 0.50 + u.sunColor.xyz * ndotl * shadow * gobo);
+            float3 lit = trunkCol * (u.ambientSky.xyz * 0.50 + u.sunColor.xyz * ndotl * gobo * 0.65);
             return float4(max(sh_applyAerialPerspective(lit, in.worldPos, u), 0.0), 1.0);
         }
 
-        // ★ 实心浓密内冠核 (variant > 0.89) + 外围植物学分叉松针/碎橡叶卡片真镂空双层混合架构：
-        // 树心浓密厚重不透风，树冠外缘 100% 根根分明的真实松针羽枝与波裂碎叶片！
-        bool isSolidCore = (fract(in.materialID) > 0.89);
-        float2 cardUV = clamp(in.uv, float2(0.02), float2(0.98));
-        float4 cardSample = foliageTex.sample(smp, cardUV);
-        float4 folMicro   = foliageTex.sample(smp, in.worldPos.xz * 0.42 + float2(in.worldPos.y * 0.31));
+        // 全部使用连续无缝硬件 Mipmap 通道 (.a 叶簇颗粒, .b 色偏) 采样，并随相机距离自动平滑衰减微法线！
+        float detailAtten = 1.0 / (1.0 + distCam * 0.0065);
+        float4 folMeso  = foliageTex.sample(smp, in.uv * 1.35 + float2(in.autumnTint * 1.7, in.lumaBias * 1.1));
+        float4 folWorld = foliageTex.sample(smp, in.worldPos.xz * 0.085 + float2(in.worldPos.y * 0.055));
 
-        float3 N = geomN;
+        float leafDetail = smoothstep(0.18, 0.84, folMeso.a * 0.58 + folWorld.a * 0.42);
         float3 albedo;
-        float cavityAO = pow(clamp(in.ao, 0.04, 1.0), 1.30);
+        float cavityAO = pow(clamp(in.ao, 0.06, 1.0), 1.25);
         float crownTranslucency = 0.0;
-        float foliageCoverage = 1.0;
 
         if (mat == 10u) {
-            // 双频松针叠加碎化：将大枝进一步打碎为成千上万根毫米级细碎红杉松针尖，彻底消除大扇叶感！
-            float2 subNeedleUV = clamp(fract(in.uv * float2(2.2, 1.8)), float2(0.05), float2(0.95));
-            float subNeedle = foliageTex.sample(smp, subNeedleUV).r;
-            float needleVal = isSolidCore ? (0.45 + 0.45 * folMicro.a) : (cardSample.r * (0.58 + 0.68 * subNeedle));
-            if (!isSolidCore) {
-                float needleAlpha = smoothstep(0.14, 0.44, needleVal);
-                if (needleAlpha < 0.04) {
-                    return float4(0.0, 0.0, 0.0, 0.0);
-                }
-                foliageCoverage = needleAlpha;
-            }
-
-            float3 deepConifer = float3(0.016, 0.040, 0.016);
-            float3 midRedwood  = float3(0.048, 0.096, 0.025);
+            float3 deepConifer = float3(0.018, 0.044, 0.018);
+            float3 midRedwood  = float3(0.050, 0.098, 0.026);
             float3 warmSunTip  = float3(0.125, 0.172, 0.038);
-            float tipBlend = smoothstep(0.28, 0.96, in.localHeight) * (0.35 + 0.65 * in.autumnTint);
-            float3 baseHue = mix(deepConifer, mix(midRedwood, warmSunTip, tipBlend), smoothstep(0.18, 0.88, needleVal));
-            float microVar = 0.55 + 0.72 * folMicro.a;
-            albedo = baseHue * microVar * in.lumaBias * (isSolidCore ? 0.72 : 1.0);
-            cavityAO *= (0.25 + 0.75 * needleVal);
-            crownTranslucency = isSolidCore ? 0.12 : ((0.30 + 0.70 * in.localHeight) * (1.0 - needleVal * 0.42));
+            float tipBlend = smoothstep(0.26, 0.96, in.localHeight) * (0.38 + 0.62 * in.autumnTint);
+            float3 baseHue = mix(deepConifer, mix(midRedwood, warmSunTip, tipBlend), leafDetail);
+            albedo = baseHue * (0.58 + 0.68 * leafDetail) * in.lumaBias;
+            cavityAO *= mix(0.42, 1.0, leafDetail);
+            crownTranslucency = (0.22 + 0.58 * in.localHeight) * leafDetail;
         } else {
-            float leafVal = isSolidCore ? (0.45 + 0.45 * folMicro.a) : cardSample.g;
-            if (!isSolidCore) {
-                float leafAlpha = smoothstep(0.10, 0.42, leafVal);
-                if (leafAlpha < 0.04) {
-                    return float4(0.0, 0.0, 0.0, 0.0);
-                }
-                foliageCoverage = leafAlpha;
-            }
+            float3 cFreshClover = float3(0.088, 0.215, 0.034);
+            float3 cSilverSage  = float3(0.088, 0.128, 0.076);
+            float3 cBayOlive    = float3(0.058, 0.108, 0.025);
+            float3 cGoldenOak   = float3(0.225, 0.155, 0.034);
+            float3 cRustScrub   = float3(0.255, 0.088, 0.026);
 
-            float3 cFreshClover = float3(0.088, 0.215, 0.034); // 0.00: 鲜翠草灌丛
-            float3 cSilverSage  = float3(0.088, 0.128, 0.076); // 0.25: 灰蓝绿海岸鼠尾草/艾蒿
-            float3 cBayOlive    = float3(0.058, 0.108, 0.025); // 0.50: 深橄榄加州月桂/常绿栎
-            float3 cGoldenOak   = float3(0.225, 0.155, 0.034); // 0.75: 琥珀金秋谷橡树/野燕麦
-            float3 cRustScrub   = float3(0.255, 0.088, 0.026); // 1.00: 铁锈酒红漆树/秋红栎
-
-            float sp = clamp(in.autumnTint + (folMicro.b - 0.5) * 0.16, 0.0, 1.0);
+            float sp = clamp(in.autumnTint + (folWorld.b - 0.5) * 0.14, 0.0, 1.0);
             if (sp < 0.25) {
                 albedo = mix(cFreshClover, cSilverSage, sp / 0.25);
             } else if (sp < 0.50) {
@@ -233,78 +211,36 @@ extension SonomaShaderSource {
                 albedo = mix(cGoldenOak, cRustScrub, (sp - 0.75) / 0.25);
             }
 
-            float leafRelief = smoothstep(0.18, 0.90, leafVal);
-            albedo *= (0.42 + 0.85 * leafRelief) * (0.75 + 0.45 * folMicro.a) * in.lumaBias * (isSolidCore ? 0.74 : 1.0);
-            cavityAO *= (0.30 + 0.70 * leafRelief);
-            crownTranslucency = isSolidCore ? 0.15 : (0.65 * (1.0 - leafRelief * 0.40) * smoothstep(0.20, 0.95, in.ao));
+            albedo *= (0.48 + 0.78 * leafDetail) * in.lumaBias;
+            cavityAO *= mix(0.38, 1.0, leafDetail);
+            crownTranslucency = 0.52 * leafDetail * smoothstep(0.20, 0.95, in.ao);
         }
 
-        // 世界空间三维细枝叶法线微扰，赋予成片林冠与灌草丛自然碎点光影！
-        float3 wpLeaf = in.worldPos * 1.85;
-        float cl1 = sh_noise3(wpLeaf);
-        float leafMicroShade = smoothstep(0.15, 0.85, cl1 * 0.58 + folMicro.a * 0.42);
-        float3 dCluster = (float3(folMicro.b, folMicro.a, cardSample.b) - 0.5) * 1.45;
-
-        albedo *= (0.58 + 0.68 * leafMicroShade);
-        cavityAO *= (0.52 + 0.48 * leafMicroShade);
-        N = normalize(geomN + dCluster * 0.72);
+        // 微法线严格乘以距离衰减 detailAtten，远山自动平滑为零闪烁宏观球冠法线
+        float3 nPerturb = (float3(folMeso.b, folMeso.a, folWorld.b) - 0.5) * (0.58 * detailAtten);
+        float3 N = normalize(geomN + nPerturb);
 
         float ndotl = max(dot(N, L), 0.0);
-        float shadow = sh_sampleShadow(in.worldPos, N, u, shadowTex);
         float gobo = sh_cloudGobo(in.worldPos, u, cloudTex, smp);
-        float directMask = shadow * gobo;
 
-        // 半球天光漫射严格乘以树冠腹腔遮蔽 cavityAO，彻底杜绝塑料绿球感！
-        float hemi = 0.42 + 0.58 * N.y;
-        float westSkyGI = max(-N.x, 0.0) * 0.18 * (1.0 - u.timeAndFactors.z);
-        float3 ambient = (u.ambientSky.xyz * hemi + u.skyHorizonWest.xyz * westSkyGI) * cavityAO;
+        // ★ 森林漫天霞光双半球间接补光：黄昏背阴林冠浸润温润琥珀霞光与清透暮蓝天光，层次清晰绝不黑成一团墨块！
+        float hemi = 0.48 + 0.52 * geomN.y;
+        float sunHemi = smoothstep(-0.60, 0.85, dot(geomN, L));
+        float3 warmBounce = u.skyHorizonWest.xyz * sunHemi * (0.18 + 0.32 * u.timeAndFactors.w) * (1.0 - u.timeAndFactors.z);
+        float3 coolFill   = u.skyHorizonEast.xyz * (1.0 - sunHemi) * (0.12 + 0.16 * u.timeAndFactors.w) * (1.0 - u.timeAndFactors.z);
+        float treeAO = mix(0.30, 1.0, cavityAO);
+        float3 ambient = (u.ambientSky.xyz * hemi + warmBounce + coolFill) * treeAO;
 
-        // 斜阳穿透树梢叶片边缘的金琥珀次表面透射（原片左侧红杉金尖与右下秋橡树发光的核心物理来源！）
-        float forwardSSS = pow(clamp(dot(V, -L + N * 0.42), 0.0, 1.0), 2.6);
-        float rimSun = pow(1.0 - max(dot(N, V), 0.0), 2.4) * smoothstep(-0.15, 0.65, dot(N, L));
-        float3 sssGlow = albedo * float3(1.55, 1.28, 0.58) * u.sunColor.xyz
-                       * (forwardSSS * 0.65 + rimSun * 0.55) * crownTranslucency * (0.25 + 0.75 * shadow) * gobo;
+        // 100% 视角无关的太阳冠层包裹透射光（仅取决于树冠几何朝向与太阳夹角，运镜移动时零闪烁！）
+        float sunCanopyWrap = smoothstep(-0.28, 0.72, dot(geomN, L));
+        float3 sssGlow = albedo * float3(1.45, 1.22, 0.56) * u.sunColor.xyz
+                       * (sunCanopyWrap * 0.48) * crownTranslucency * gobo;
 
-        float3 lit = albedo * (ambient + u.sunColor.xyz * ndotl * directMask * mix(0.55, 1.0, cavityAO))
+        float3 lit = albedo * (ambient + u.sunColor.xyz * ndotl * gobo * mix(0.52, 1.0, cavityAO))
                    + sssGlow;
 
         lit = sh_applyAerialPerspective(lit, in.worldPos, u);
-        return float4(max(lit, 0.0), foliageCoverage);
-    }
-
-    // 远景 (>295m) 密林专用 Early-Z HSR 极速片元：省去微松针子采样掩码，100% 触发 Apple GPU 隐藏面硬件剔除！
-    fragment float4 sh_far_tree_fragment(
-        SHTreeVaryings in [[stage_in]],
-        constant SHUniforms& u [[buffer(0)]],
-        texture2d<float> foliageTex [[texture(0)]],
-        texture2d<float> cloudTex   [[texture(1)]],
-        texture2d<float> barkTex    [[texture(2)]],
-        depth2d<float>   shadowTex  [[texture(3)]],
-        sampler smp [[sampler(0)]]
-    ) {
-        uint mat = uint(in.materialID);
-        float3 N = normalize(in.normal);
-        float3 V = normalize(u.camPos.xyz - in.worldPos);
-        float3 L = normalize(u.sunDirAndFog.xyz);
-        if (mat == 12u) {
-            float3 trunkCol = barkTex.sample(smp, in.uv).rgb * 0.45 * in.ao;
-            float3 lit = trunkCol * (u.ambientSky.xyz * 0.5 + u.sunColor.xyz * max(dot(N, L), 0.0));
-            return float4(max(sh_applyAerialPerspective(lit, in.worldPos, u), 0.0), 1.0);
-        }
-        float2 cardUV = clamp(in.uv, float2(0.04), float2(0.96));
-        float needleVal = foliageTex.sample(smp, cardUV).r;
-        float3 deepConifer = float3(0.016, 0.040, 0.016);
-        float3 warmSunTip  = float3(0.115, 0.162, 0.036);
-        float tipBlend = smoothstep(0.32, 0.96, in.localHeight) * (0.35 + 0.65 * in.autumnTint);
-        float3 albedo = mix(deepConifer, warmSunTip, tipBlend * needleVal) * (0.55 + 0.65 * needleVal) * in.lumaBias;
-        float cavityAO = pow(clamp(in.ao, 0.05, 1.0), 1.25) * (0.32 + 0.68 * needleVal);
-        float ndotl = max(dot(N, L), 0.0);
-        float gobo = sh_cloudGobo(in.worldPos, u, cloudTex, smp);
-        float3 ambient = u.ambientSky.xyz * (0.42 + 0.58 * N.y) * cavityAO;
-        float forwardSSS = pow(clamp(dot(V, -L + N * 0.40), 0.0, 1.0), 2.8);
-        float3 lit = albedo * (ambient + u.sunColor.xyz * ndotl * gobo * mix(0.55, 1.0, cavityAO))
-                   + albedo * float3(1.4, 1.2, 0.55) * u.sunColor.xyz * forwardSSS * 0.35 * in.localHeight * gobo;
-        return float4(max(sh_applyAerialPerspective(lit, in.worldPos, u), 0.0), 1.0);
+        return float4(max(lit, 0.0), 1.0);
     }
 
     // =========================================================================
@@ -573,17 +509,15 @@ extension SonomaShaderSource {
                      + bloom2.sample(lsmp, in.uv).rgb * 0.26;
         float3 combined = max(hdr + bloom * 0.52, 0.0);
 
-        // 极轻柔航拍光学镜头暗角（凸显中心温暖葡萄园光斑）
+        // 极轻微航拍镜头自然渐晕（不压暗四角树林细节）
         float2 centered = in.uv - 0.5;
-        float vig = 1.0 - dot(centered, centered) * 0.22;
+        float vig = 1.0 - dot(centered, centered) * 0.10;
         combined *= vig;
 
-        // 大画幅风光胶片色调映射：ACES 高光柔顺滚降 + 胶片暗部沉稳压实（Film Toe）+ 叶绿素自然去荧光校准
-        float3 mapped = sh_acesFilm(combined * 1.10);
-        mapped = pow(max(mapped, 1e-6), float3(1.08)); // 压实暗部薄雾灰，拉出单反实拍深邃反差
+        // 宽动态单反 HDR 胶片曲线：高光琥珀金柔顺滚降，暗部温润清透见细节（移除死黑压暗幂次！）
+        float3 mapped = sh_acesFilm(combined * 1.16);
         float luma = dot(mapped, float3(0.2126, 0.7152, 0.0722));
-        // 轻微收束高饱和数码黄绿向温暖电影胶片色调靠拢
-        mapped = mix(float3(luma), mapped, 0.94);
+        mapped = mix(float3(luma), mapped, 0.96);
 
         float3 gammaCol = pow(max(mapped, 1e-6), float3(1.0 / 2.2));
         float dither = (fract(sin(dot(in.position.xy, float2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;

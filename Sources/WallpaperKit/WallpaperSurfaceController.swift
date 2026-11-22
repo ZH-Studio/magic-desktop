@@ -92,9 +92,9 @@ public final class WallpaperSurfaceController: NSObject, NSWindowDelegate {
 
 public final class WallpaperSurfaceView: NSView {
     private let metalLayer = CAMetalLayer()
-    /// 桌面动态壁纸黄金渲染分辨率上限：长边 1920px（1080p 2x MSAA 结合 Display P3 硬件缩放上屏），
-    /// 远观视觉锐度与 4K 完全一致，而 GPU 着色像素与 WindowServer 桌面合成带宽降低 68%！
-    public static let maxDrawableLongEdge: CGFloat = 1920
+    /// 桌面动态壁纸超清渲染分辨率上限：长边 2560px（2.5K QHD 结合 4x Memoryless MSAA 与 Display P3 广色域），
+    /// 兼顾近景细密草叶/树枝/礁石的 Retina 级锐利质感与极低 WindowServer 合成带宽！
+    public static let maxDrawableLongEdge: CGFloat = 2560
     /// GPU 在途命令背压计数：防止系统重负载时壁纸队列堆积拖慢 WindowServer 鼠标/窗口响应
     private let inFlightLock = NSLock()
     private var inFlightFrames = 0

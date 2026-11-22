@@ -114,8 +114,8 @@ final class SolarSaverView: ScreenSaverView {
         guard let layer = metalLayer else { return }
         let nativeScale = convertToBacking(NSRect(x: 0, y: 0, width: 1, height: 1)).width
         let longEdge = max(frame.width, frame.height) * nativeScale
-        let scale = (longEdge > 1920 && max(frame.width, frame.height) > 0)
-            ? (1920.0 / max(frame.width, frame.height))
+        let scale = (longEdge > 2560 && max(frame.width, frame.height) > 0)
+            ? (2560.0 / max(frame.width, frame.height))
             : nativeScale
         layer.contentsScale = scale
         layer.frame = CGRect(origin: .zero, size: frame.size)
