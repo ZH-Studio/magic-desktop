@@ -1,7 +1,7 @@
 import Foundation
 import simd
 
-/// 真三维立体葡萄藤垄、端头牵引木桩、鞍部蜿蜒木栅栏与林荫酒庄小屋构建器
+/// 实拍级细密三维葡萄藤垄（主丘横向顺拱梯田垄 + 次丘顺坡微斜垄）、鞍部牧场细木栅栏与酒庄小屋构建器
 public enum SonomaVineyardBuilder {
 
     public struct BuildStats: Sendable {
@@ -13,90 +13,89 @@ public enum SonomaVineyardBuilder {
     public static func appendVineyardsFenceAndHomestead(into acc: inout SonomaMeshAccumulator) -> BuildStats {
         var rowCount = 0
 
-        // 1. 第 1 主葡萄园圆拱山丘：纵向翻越山脊的扇形微弧立体葡萄藤垄
-        let mainSpacing: Float = 3.15
-        var baseX: Float = -128.0
-        while baseX <= 74.0 {
-            if appendMainHillVineRow(baseX: baseX, into: &acc) {
+        // 1. ★ 第 1 主葡萄园圆拱山丘：严格复刻 Apple 原片从左向右横跨山坡的细密水平微弧藤垄（间距 2.08m，约 92 层细腻横纹！）
+        let mainRowSpacing: Float = 2.08
+        var baseZ: Float = -96.0
+        while baseZ <= 106.0 {
+            if appendMainHillHorizontalVineRow(baseZ: baseZ, into: &acc) {
                 rowCount += 1
             }
-            baseX += mainSpacing
+            baseZ += mainRowSpacing
         }
 
-        // 2. 第 2 叠中景圆丘：略偏斜交织的第二片立体葡萄藤垄
-        let upperSpacing: Float = 3.40
-        var uBaseX: Float = -78.0
-        while uBaseX <= 92.0 {
+        // 2. 第 2 叠中景圆丘：更细密柔和的秋铜色葡萄藤垄（间距 1.85m，避免远看粗条斑马纹）
+        let upperSpacing: Float = 1.85
+        var uBaseX: Float = -86.0
+        while uBaseX <= 96.0 {
             if appendUpperHillVineRow(baseX: uBaseX, into: &acc) {
                 rowCount += 1
             }
             uBaseX += upperSpacing
         }
 
-        // 3. 远中景第 3 翠绿草丘左侧局部点缀远景细藤垄，丰富中远景农田细节
-        var farBaseX: Float = -56.0
-        while farBaseX <= 18.0 {
-            if appendFarMeadowVineRow(baseX: farBaseX, into: &acc) {
-                rowCount += 1
-            }
-            farBaseX += 4.6
-        }
-
-        // 4. 右下鞍部蜿蜒木桩横栏
+        // 3. 右下鞍部蜿蜒牧场低矮细木栅栏
         let postCount = appendSaddleRanchFence(into: &acc)
 
-        // 5. 第 2 叠丘橡树群下的石木酒庄小屋与远谷零星农庄窗点
+        // 4. 第 2 叠丘橡树荫下的石木酒庄小屋与远谷零星暖窗
         appendHomesteadAndValleyLights(into: &acc)
 
         return BuildStats(vineRowCount: rowCount, fencePostCount: postCount)
     }
 
-    // MARK: - 真三维 5 截面圆拱梯形葡萄藤垄挤压（烘焙垄沟 Cavity AO 消除塑料感）
+    // MARK: - 主山丘横向微弧细密葡萄藤垄（横跨 X，随山体微弯，叶片轮廓参差自然）
 
-    private static func appendMainHillVineRow(baseX: Float, into acc: inout SonomaMeshAccumulator) -> Bool {
-        let zStart: Float = -102.0
-        let zEnd: Float = 128.0
-        let stepZ: Float = 3.8
+    private static func appendMainHillHorizontalVineRow(baseZ: Float, into acc: inout SonomaMeshAccumulator) -> Bool {
+        let xStart: Float = -142.0
+        let xEnd: Float = 96.0
+        let stepX: Float = 3.2
 
-        var path: [SIMD3<Float>] = []
-        var z = zStart
-        while z <= zEnd {
-            // 随山势呈现柔和扇形弧度（原片标志性“竖琴弦”微弯走势）
-            let x = baseX + 0.065 * (z - 10.0) + 0.00034 * baseX * (z + 85.0) + 2.4 * sin((z + 60.0) * 0.018)
-            if SonomaTerrainBuilder.mainVineyardMask(x: x, z: z) > 0.48 {
-                let y = SonomaTerrainBuilder.terrainHeight(x: x, z: z)
-                path.append(SIMD3<Float>(x, y, z))
-            } else if path.count >= 4 {
-                break
-            } else {
-                path.removeAll(keepingCapacity: true)
+        var segment: [SIMD3<Float>] = []
+        var addedAny = false
+        var x = xStart
+
+        func flushSegment() {
+            guard segment.count >= 4 else {
+                segment.removeAll(keepingCapacity: true)
+                return
             }
-            z += stepZ
+            let rowSeed = SonomaNoise.hash2i(Int32(baseZ * 10), Int32(segment[0].x), seed: 311)
+            extrudeVineRow(
+                path: segment,
+                halfWidth: 0.44,
+                height: 0.78,
+                variant: rowSeed * 0.90,
+                addEndPosts: true,
+                into: &acc
+            )
+            addedAny = true
+            segment.removeAll(keepingCapacity: true)
         }
 
-        guard path.count >= 5 else { return false }
-        let rowSeed = SonomaNoise.hash2i(Int32(baseX * 10), 17, seed: 301)
-        extrudeVineRow(
-            path: path,
-            halfWidth: 0.72,
-            height: 1.22,
-            variant: rowSeed * 0.85,
-            addEndPosts: true,
-            into: &acc
-        )
-        return true
+        while x <= xEnd {
+            // 原片主丘藤垄一气呵成连绵横跨整座圆拱山脊，无生硬人工断口
+            let curveZ = baseZ - 0.00082 * (x + 12.0) * (x + 12.0) + 1.5 * sin((x + 80.0) * 0.022)
+            if SonomaTerrainBuilder.mainVineyardMask(x: x, z: curveZ) > 0.44 {
+                let y = SonomaTerrainBuilder.terrainHeight(x: x, z: curveZ)
+                segment.append(SIMD3<Float>(x, y, curveZ))
+            } else {
+                flushSegment()
+            }
+            x += stepX
+        }
+        flushSegment()
+        return addedAny
     }
 
     private static func appendUpperHillVineRow(baseX: Float, into acc: inout SonomaMeshAccumulator) -> Bool {
-        let zStart: Float = 156.0
-        let zEnd: Float = 262.0
-        let stepZ: Float = 4.5
+        let zStart: Float = 154.0
+        let zEnd: Float = 260.0
+        let stepZ: Float = 4.2
 
         var path: [SIMD3<Float>] = []
         var z = zStart
         while z <= zEnd {
-            let x = baseX - 0.11 * (z - 210.0) + 1.8 * cos((z - 150.0) * 0.025)
-            if SonomaTerrainBuilder.upperVineyardMask(x: x, z: z) > 0.42 {
+            let x = baseX - 0.14 * (z - 208.0) + 1.5 * cos((z - 150.0) * 0.026)
+            if SonomaTerrainBuilder.upperVineyardMask(x: x, z: z) > 0.40 {
                 let y = SonomaTerrainBuilder.terrainHeight(x: x, z: z)
                 path.append(SIMD3<Float>(x, y, z))
             } else if path.count >= 4 {
@@ -111,38 +110,16 @@ public enum SonomaVineyardBuilder {
         let rowSeed = SonomaNoise.hash2i(Int32(baseX * 10), 53, seed: 347)
         extrudeVineRow(
             path: path,
-            halfWidth: 0.76,
-            height: 1.26,
-            variant: rowSeed * 0.85,
+            halfWidth: 0.42,
+            height: 0.62,
+            variant: 0.58 + rowSeed * 0.38,
             addEndPosts: false,
             into: &acc
         )
         return true
     }
 
-    private static func appendFarMeadowVineRow(baseX: Float, into acc: inout SonomaMeshAccumulator) -> Bool {
-        var path: [SIMD3<Float>] = []
-        var z: Float = 565.0
-        while z <= 675.0 {
-            let x = baseX + 0.08 * (z - 610.0)
-            let y = SonomaTerrainBuilder.terrainHeight(x: x, z: z)
-            path.append(SIMD3<Float>(x, y, z))
-            z += 8.0
-        }
-        guard path.count >= 4 else { return false }
-        let rowSeed = SonomaNoise.hash2i(Int32(baseX * 10), 89, seed: 389)
-        extrudeVineRow(
-            path: path,
-            halfWidth: 0.90,
-            height: 1.25,
-            variant: 0.55 + rowSeed * 0.35,
-            addEndPosts: false,
-            into: &acc
-        )
-        return true
-    }
-
-    /// 5 节点横截面挤压：左根(AO=0.25) -> 左肩(AO=0.80) -> 垄冠顶(AO=1.0) -> 右肩(AO=0.80) -> 右根(AO=0.25)
+    /// 5 节点横截面挤压：左根(AO=0.22) -> 左肩(AO=0.76) -> 参差叶冠顶(AO=1.0) -> 右肩(AO=0.76) -> 右根(AO=0.22)
     private static func extrudeVineRow(
         path: [SIMD3<Float>],
         halfWidth: Float,
@@ -165,31 +142,30 @@ public enum SonomaVineyardBuilder {
             var tangent = next - prev
             tangent.y = 0
             let tLen = simd_length(tangent)
-            let dirZ = tLen > 1e-4 ? tangent / tLen : SIMD3<Float>(0, 0, 1)
-            let side = SIMD3<Float>(-dirZ.z, 0, dirZ.x) // 指向垄右侧
+            let dirT = tLen > 1e-4 ? tangent / tLen : SIMD3<Float>(1, 0, 0)
+            let side = SIMD3<Float>(-dirT.z, 0, dirT.x)
             let groundUp = SonomaTerrainBuilder.terrainNormal(x: p.x, z: p.z)
 
-            // 首尾 2 个节点自然收矮圆滑落地，避免生硬切面
             let endTaper: Float
             if i == 0 || i == nPts - 1 {
-                endTaper = 0.42
+                endTaper = 0.40
             } else if i == 1 || i == nPts - 2 {
-                endTaper = 0.84
+                endTaper = 0.82
             } else {
                 endTaper = 1.0
             }
 
-            // 藤冠自然蓬松微起伏
-            let puff = 0.90 + 0.22 * SonomaNoise.valueNoise2D(p.x * 0.35, p.z * 0.35, seed: 419)
-            let h = height * endTaper * puff
-            let hw = halfWidth * (0.85 + 0.15 * endTaper)
+            // 单株葡萄藤丛高低疏密波动（打破机械均匀长条感！）
+            let bushClump = 0.76 + 0.42 * SonomaNoise.valueNoise2D(p.x * 0.55, p.z * 0.55, seed: 419)
+            let h = height * endTaper * bushClump
+            let hw = halfWidth * (0.82 + 0.26 * bushClump) * (0.85 + 0.15 * endTaper)
 
             let offsets: [(sx: Float, sy: Float, nx: Float, ny: Float, ao: Float, u: Float)] = [
-                (-hw,        -0.12, -0.88, 0.47, 0.25, 0.00),
-                (-hw * 0.68, h * 0.76, -0.68, 0.73, 0.80, 0.25),
+                (-hw,        -0.10, -0.88, 0.47, 0.22, 0.00),
+                (-hw * 0.66, h * 0.74, -0.68, 0.73, 0.78, 0.25),
                 ( 0.0,       h,         0.00, 1.00, 1.00, 0.50),
-                ( hw * 0.68, h * 0.76,  0.68, 0.73, 0.80, 0.75),
-                ( hw,        -0.12,  0.88, 0.47, 0.25, 1.00),
+                ( hw * 0.66, h * 0.74,  0.68, 0.73, 0.78, 0.75),
+                ( hw,        -0.10,  0.88, 0.47, 0.22, 1.00),
             ]
 
             for prof in offsets {
@@ -198,7 +174,7 @@ public enum SonomaVineyardBuilder {
                 acc.vertices.append(SonomaVertex(
                     position: pos,
                     normal: nrm,
-                    uv: SIMD2<Float>(prof.u, cumDist * 0.32),
+                    uv: SIMD2<Float>(prof.u, cumDist * 0.42),
                     material: .vineFoliage,
                     variant: variant,
                     ao: prof.ao
@@ -221,48 +197,48 @@ public enum SonomaVineyardBuilder {
 
         if addEndPosts, let first = path.first, let last = path.last {
             acc.addBox(
-                center: first + SIMD3<Float>(0, 0.62, 0),
-                size: SIMD3<Float>(0.16, 1.45, 0.16),
+                center: first + SIMD3<Float>(0, 0.45, 0),
+                size: SIMD3<Float>(0.12, 1.05, 0.12),
                 material: .woodPostFence,
                 variant: 0.2,
-                bottomAO: 0.35
+                bottomAO: 0.32
             )
             acc.addBox(
-                center: last + SIMD3<Float>(0, 0.62, 0),
-                size: SIMD3<Float>(0.16, 1.45, 0.16),
+                center: last + SIMD3<Float>(0, 0.45, 0),
+                size: SIMD3<Float>(0.12, 1.05, 0.12),
                 material: .woodPostFence,
                 variant: 0.2,
-                bottomAO: 0.35
+                bottomAO: 0.32
             )
         }
     }
 
-    // MARK: - 右下鞍部蜿蜒牧场木栅栏（Split-Rail Fence）
+    // MARK: - 右下鞍部蜿蜒牧场木栅栏（精致低调深褐细木栏）
 
     private static func appendSaddleRanchFence(into acc: inout SonomaMeshAccumulator) -> Int {
         var posts: [SIMD3<Float>] = []
         var z: Float = -196.0
         while z <= 74.0 {
-            let x = SonomaTerrainBuilder.fencePathX(z: z) + 1.35
+            let x = SonomaTerrainBuilder.fencePathX(z: z) + 1.15
             let y = SonomaTerrainBuilder.terrainHeight(x: x, z: z)
             posts.append(SIMD3<Float>(x, y, z))
-            z += 5.4
+            z += 4.6
         }
 
         for i in 0..<posts.count {
             let p = posts[i]
             acc.addBox(
-                center: p + SIMD3<Float>(0, 0.65, 0),
-                size: SIMD3<Float>(0.20, 1.55, 0.20),
+                center: p + SIMD3<Float>(0, 0.52, 0),
+                size: SIMD3<Float>(0.15, 1.25, 0.15),
                 yaw: 0.36,
                 material: .woodPostFence,
                 variant: 0.45,
-                bottomAO: 0.32
+                bottomAO: 0.28
             )
             if i + 1 < posts.count {
                 let q = posts[i + 1]
-                appendFenceRail(from: p + SIMD3<Float>(0, 1.12, 0), to: q + SIMD3<Float>(0, 1.12, 0), into: &acc)
-                appendFenceRail(from: p + SIMD3<Float>(0, 0.62, 0), to: q + SIMD3<Float>(0, 0.62, 0), into: &acc)
+                appendFenceRail(from: p + SIMD3<Float>(0, 0.92, 0), to: q + SIMD3<Float>(0, 0.92, 0), into: &acc)
+                appendFenceRail(from: p + SIMD3<Float>(0, 0.48, 0), to: q + SIMD3<Float>(0, 0.48, 0), into: &acc)
             }
         }
         return posts.count
@@ -273,52 +249,46 @@ public enum SonomaVineyardBuilder {
         let len = simd_length(dir)
         guard len > 0.1 else { return }
         let fwd = dir / len
-        let side = simd_normalize(SIMD3<Float>(-fwd.z, 0, fwd.x)) * 0.06
-        let up = SIMD3<Float>(0, 0.07, 0)
+        let side = simd_normalize(SIMD3<Float>(-fwd.z, 0, fwd.x)) * 0.045
+        let up = SIMD3<Float>(0, 0.055, 0)
 
-        // 顶面与两侧面构成轻量立体横栏
-        acc.addQuad(a - side + up, b - side + up, b + side + up, a + side + up, material: .woodPostFence, variant: 0.55, ao0: 0.95, ao1: 0.95, ao2: 0.95, ao3: 0.95)
-        acc.addQuad(a - side - up, b - side - up, b - side + up, a - side + up, material: .woodPostFence, variant: 0.40, ao0: 0.55, ao1: 0.55, ao2: 0.90, ao3: 0.90)
-        acc.addQuad(b + side - up, a + side - up, a + side + up, b + side + up, material: .woodPostFence, variant: 0.40, ao0: 0.55, ao1: 0.55, ao2: 0.90, ao3: 0.90)
+        acc.addQuad(a - side + up, b - side + up, b + side + up, a + side + up, material: .woodPostFence, variant: 0.55, ao0: 0.90, ao1: 0.90, ao2: 0.90, ao3: 0.90)
+        acc.addQuad(a - side - up, b - side - up, b - side + up, a - side + up, material: .woodPostFence, variant: 0.40, ao0: 0.50, ao1: 0.50, ao2: 0.85, ao3: 0.85)
+        acc.addQuad(b + side - up, a + side - up, a + side + up, b + side + up, material: .woodPostFence, variant: 0.40, ao0: 0.50, ao1: 0.50, ao2: 0.85, ao3: 0.85)
     }
-
-    // MARK: - 第 2 叠丘橡树荫下的索诺玛石木酒庄小屋与远谷暖窗
 
     private static func appendHomesteadAndValleyLights(into acc: inout SonomaMeshAccumulator) {
         let bx: Float = 8.0, bz: Float = 264.0
         let by = SonomaTerrainBuilder.terrainHeight(x: bx, z: bz) - 0.35
         let yaw: Float = -0.24
 
-        // 石木主屋墙体
         acc.addBox(
-            center: SIMD3<Float>(bx, by + 2.1, bz),
-            size: SIMD3<Float>(9.2, 4.2, 6.4),
+            center: SIMD3<Float>(bx, by + 1.9, bz),
+            size: SIMD3<Float>(8.6, 3.8, 6.0),
             yaw: yaw,
             material: .homesteadWall,
             variant: 0.25,
-            bottomAO: 0.38,
-            topAO: 0.88
+            bottomAO: 0.35,
+            topAO: 0.85
         )
 
-        // 双坡深灰木瓦屋顶
         let c = cos(yaw), s = sin(yaw)
         func xf(_ lx: Float, _ ly: Float, _ lz: Float) -> SIMD3<Float> {
             SIMD3<Float>(bx + lx * c + lz * s, by + ly, bz - lx * s + lz * c)
         }
-        let hw: Float = 5.1, hd: Float = 3.65, eaveY: Float = 4.15, ridgeY: Float = 6.25
+        let hw: Float = 4.8, hd: Float = 3.4, eaveY: Float = 3.75, ridgeY: Float = 5.65
         let eFL = xf(-hw, eaveY, -hd), eFR = xf(hw, eaveY, -hd)
         let eBL = xf(-hw, eaveY,  hd), eBR = xf(hw, eaveY,  hd)
         let rL  = xf(-hw, ridgeY,  0), rR  = xf(hw, ridgeY,  0)
 
-        acc.addQuad(eFL, eFR, rR, rL, material: .homesteadWall, variant: 0.78, ao0: 0.75, ao1: 0.75, ao2: 1.0, ao3: 1.0)
-        acc.addQuad(eBR, eBL, rL, rR, material: .homesteadWall, variant: 0.78, ao0: 0.75, ao1: 0.75, ao2: 1.0, ao3: 1.0)
+        acc.addQuad(eFL, eFR, rR, rL, material: .homesteadWall, variant: 0.78, ao0: 0.72, ao1: 0.72, ao2: 0.95, ao3: 0.95)
+        acc.addQuad(eBR, eBL, rL, rR, material: .homesteadWall, variant: 0.78, ao0: 0.72, ao1: 0.72, ao2: 0.95, ao3: 0.95)
 
-        // 面向相机一侧（-Z）的 3 扇温暖酒庄小窗
-        for wx in [-2.6, 0.0, 2.6] as [Float] {
-            let wc = xf(wx, 2.35, -3.24)
+        for wx in [-2.4, 0.0, 2.4] as [Float] {
+            let wc = xf(wx, 2.15, -3.04)
             acc.addBox(
                 center: wc,
-                size: SIMD3<Float>(0.95, 1.15, 0.12),
+                size: SIMD3<Float>(0.88, 1.05, 0.12),
                 yaw: yaw,
                 material: .homesteadWindow,
                 variant: 0.90,
@@ -327,16 +297,15 @@ public enum SonomaVineyardBuilder {
             )
         }
 
-        // 远中景山谷林缘零星散落的农庄微弱夜灯点（白天暗褐木色不显眼，入夜泛起温暖星火）
         let distantCottages: [(Float, Float)] = [
             (-82.0, 485.0), (58.0, 540.0), (-26.0, 745.0), (112.0, 690.0),
             (-165.0, 660.0), (205.0, 820.0), (-95.0, 920.0)
         ]
         for (idx, (cx, cz)) in distantCottages.enumerated() {
-            let cy = SonomaTerrainBuilder.terrainHeight(x: cx, z: cz) + 1.4
+            let cy = SonomaTerrainBuilder.terrainHeight(x: cx, z: cz) + 1.2
             acc.addBox(
                 center: SIMD3<Float>(cx, cy, cz),
-                size: SIMD3<Float>(1.6, 1.3, 1.6),
+                size: SIMD3<Float>(1.4, 1.1, 1.4),
                 yaw: Float(idx) * 0.5,
                 material: .homesteadWindow,
                 variant: 0.45,

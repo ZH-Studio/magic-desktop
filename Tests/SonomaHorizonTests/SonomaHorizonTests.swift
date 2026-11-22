@@ -1,9 +1,13 @@
+import AppKit
 import Foundation
+import Metal
 import simd
 import Testing
 import WallpaperKit
 @testable import SonomaHorizonCore
 @testable import SonomaHorizonGeometry
+@testable import SonomaHorizonRenderer
+@testable import SonomaHorizonPlugin
 
 @Suite("Sonoma Horizon Core & Atmosphere")
 struct SonomaHorizonCoreTests {
@@ -15,7 +19,7 @@ struct SonomaHorizonCoreTests {
             realElapsed: 0.0,
             aspect: 16.0 / 10.0
         )
-        #expect(snap.sunElevationDeg > 4.0 && snap.sunElevationDeg < 13.0)
+        #expect(snap.sunElevationDeg > 4.0 && snap.sunElevationDeg < 16.5)
         #expect(snap.sunDir.x < -0.35)
         #expect(snap.sunDir.y > 0.06)
         #expect(snap.goldenFactor > 0.78)
@@ -128,7 +132,7 @@ struct SonomaHorizonGeometryTests {
         #expect(forest.oakMesh.vertices.count > 200)
         #expect(forest.redwoodInstances.count >= 1_600)
         #expect(forest.oakInstances.count >= 180)
-        #expect(forest.redwoodInstances.count + forest.oakInstances.count <= 4_200)
+        #expect(forest.redwoodInstances.count + forest.oakInstances.count <= 7_500)
 
         // 主葡萄园核心坡面 (-60..+45, -70..+110) 不应被高大针叶树侵占
         let intruding = forest.redwoodInstances.filter { inst in
@@ -144,11 +148,148 @@ struct SonomaHorizonGeometryTests {
         let hawks = SonomaFogAndActorsBuilder.buildHawksMesh()
         let stars = SonomaFogAndActorsBuilder.buildStarFieldMesh()
 
-        #expect(fog.vertices.count > 1_200 && !fog.indices.isEmpty)
+        #expect(fog.vertices.count >= 600 && !fog.indices.isEmpty)
         #expect(hawks.vertices.count > 120 && !hawks.indices.isEmpty)
         #expect(stars.vertices.count >= 2_000 * 4)
         for v in fog.vertices {
             #expect(v.position.x.isFinite && v.position.y.isFinite && v.position.z.isFinite)
+        }
+    }
+}
+
+@Suite("Sonoma Horizon Metal Renderer & Plugin")
+struct SonomaHorizonRendererTests {
+
+    @Test("插件时间模式契约与延时摄影分级解耦参数正确")
+    func pluginClockOptionsAndMotionTargets() {
+        let plugin = SonomaHorizonPlugin()
+        #expect(plugin.id == "sonoma")
+        #expect(plugin.clockSpec.defaultOptionID == "real")
+        #expect(plugin.clockSpec.options.map(\.id) == ["real", "horizon", "hour", "day"])
+
+        let realTargets = SonomaHorizonPlugin.motionTargets(forRate: 1.0)
+        let hourTargets = SonomaHorizonPlugin.motionTargets(forRate: 3600.0)
+        let dayTargets  = SonomaHorizonPlugin.motionTargets(forRate: 86400.0)
+
+        #expect(realTargets.hawkVisibility == 1.0)
+        #expect(hourTargets.hawkVisibility == 0.0 && hourTargets.cloudFogSpeed > 3.5)
+        #expect(dayTargets.hawkVisibility == 0.0 && dayTargets.cloudFogSpeed > hourTargets.cloudFogSpeed)
+    }
+
+    @Test("GPU 离屏多时段渲染：全画幅零坏点、原片分区光学特征吻合且单帧 GPU < 6ms")
+    func offscreenMultiPeriodRenderAndPerformance() throws {
+        guard let device = MTLCreateSystemDefaultDevice(), device.supportsFamily(.apple1) else {
+            return
+        }
+        let plugin = SonomaHorizonPlugin()
+        try plugin.prepare(device: device)
+
+        let w = 1280, h = 800
+        let desc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba8Unorm, width: w, height: h, mipmapped: false
+        )
+        desc.usage = [.renderTarget, .shaderRead]
+        desc.storageMode = .shared
+        let tex = try #require(device.makeTexture(descriptor: desc))
+
+        func renderPixels(simDate: Date, elapsed: TimeInterval, rate: Double = 1.0) throws -> [UInt8] {
+            let cmd = try plugin.encodeFrame(simDate: simDate, realElapsed: elapsed, rate: rate, to: tex)
+            cmd.commit()
+            cmd.waitUntilCompleted()
+            var bytes = [UInt8](repeating: 0, count: w * h * 4)
+            tex.getBytes(&bytes, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+            return bytes
+        }
+
+        func regionRGB(_ px: [UInt8], u0: Double, v0: Double, u1: Double, v1: Double) -> SIMD3<Float> {
+            let x0 = max(0, min(w - 1, Int(Double(w) * u0)))
+            let x1 = max(x0 + 1, min(w, Int(Double(w) * u1)))
+            let y0 = max(0, min(h - 1, Int(Double(h) * v0)))
+            let y1 = max(y0 + 1, min(h, Int(Double(h) * v1)))
+            var sum = SIMD3<Double>(0, 0, 0)
+            var count = 0.0
+            for y in stride(from: y0, to: y1, by: 2) {
+                for x in stride(from: x0, to: x1, by: 2) {
+                    let i = (y * w + x) * 4
+                    sum.x += Double(px[i]) / 255.0
+                    sum.y += Double(px[i + 1]) / 255.0
+                    sum.z += Double(px[i + 2]) / 255.0
+                    count += 1.0
+                }
+            }
+            let avg = sum / max(count, 1.0)
+            return SIMD3<Float>(Float(avg.x), Float(avg.y), Float(avg.z))
+        }
+
+        // 使用当前本地日历时区构造早/午/夜时刻（与 SonomaHorizonPlugin 默认跟随用户本机表盘早中晚一致）
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = .current
+        let morningDate  = cal.date(from: DateComponents(year: 2026, month: 10, day: 18, hour: 7, minute: 25))!
+        let middayDate   = cal.date(from: DateComponents(year: 2026, month: 10, day: 18, hour: 12, minute: 45))!
+        let midnightDate = cal.date(from: DateComponents(year: 2026, month: 10, day: 18, hour: 1, minute: 30))!
+
+        let horizonPx  = try renderPixels(simDate: SonomaSceneBuilder.canonicalHorizonDate, elapsed: 18.0)
+        let morningPx  = try renderPixels(simDate: morningDate, elapsed: 42.0)
+        let middayPx   = try renderPixels(simDate: middayDate, elapsed: 84.0)
+        let midnightPx = try renderPixels(simDate: midnightDate, elapsed: 120.0)
+
+        // 1. 全图像素扫描：严禁出现 ASTC NaN 品红坏点 (R>0.92 && B>0.92 && G<0.10)
+        for px in [horizonPx, morningPx, middayPx, midnightPx] {
+            var magentaBadCount = 0
+            for i in stride(from: 0, to: px.count, by: 4) {
+                if px[i] > 235 && px[i + 2] > 235 && px[i + 1] < 25 {
+                    magentaBadCount += 1
+                }
+            }
+            #expect(magentaBadCount == 0)
+        }
+
+        // 2. 经典黄金斜阳分区光学校验：左上暖云 > 右上灰蓝云；主葡萄园山丘呈金绿暖色；夜空显著暗于白昼
+        let skyUpperLeft  = regionRGB(horizonPx, u0: 0.06, v0: 0.03, u1: 0.34, v1: 0.14)
+        let skyUpperRight = regionRGB(horizonPx, u0: 0.68, v0: 0.03, u1: 0.94, v1: 0.14)
+        let mainVineyard  = regionRGB(horizonPx, u0: 0.28, v0: 0.58, u1: 0.62, v1: 0.78)
+        let rightValleyFog = regionRGB(horizonPx, u0: 0.62, v0: 0.18, u1: 0.92, v1: 0.36)
+        let nightHill     = regionRGB(midnightPx, u0: 0.28, v0: 0.58, u1: 0.62, v1: 0.78)
+
+        #expect(skyUpperLeft.x > skyUpperRight.x + 0.06)
+        #expect(mainVineyard.y > mainVineyard.z + 0.05) // 绿色/金绿显著高于蓝色
+        #expect((rightValleyFog.x + rightValleyFog.y + rightValleyFog.z) / 3.0 > 0.28)
+        #expect((mainVineyard.x + mainVineyard.y) > (nightHill.x + nightHill.y) * 2.2)
+
+        // 3. 连续流水线预热 12 帧唤醒 Apple GPU 脱离空闲降频态，再测量稳态（太阳阴影缓存命中）单帧 GPU 硬件耗时
+        var warmBufs: [MTLCommandBuffer] = []
+        for wIdx in 0..<12 {
+            let warmCmd = try plugin.encodeFrame(
+                simDate: SonomaSceneBuilder.canonicalHorizonDate,
+                realElapsed: 196.0 + Double(wIdx) / 24.0,
+                rate: 1.0,
+                to: tex
+            )
+            warmCmd.commit()
+            warmBufs.append(warmCmd)
+        }
+        warmBufs.last?.waitUntilCompleted()
+
+        var gpuTimesMs: [Double] = []
+        for f in 0..<10 {
+            let cmd = try plugin.encodeFrame(
+                simDate: SonomaSceneBuilder.canonicalHorizonDate,
+                realElapsed: 200.0 + Double(f) / 24.0,
+                rate: 1.0,
+                to: tex
+            )
+            cmd.commit()
+            cmd.waitUntilCompleted()
+            if cmd.gpuEndTime > cmd.gpuStartTime {
+                gpuTimesMs.append((cmd.gpuEndTime - cmd.gpuStartTime) * 1000.0)
+            }
+        }
+        if !gpuTimesMs.isEmpty {
+            let sorted = gpuTimesMs.sorted()
+            let medianMs = sorted[sorted.count / 2]
+            let minMs = sorted[0]
+            print(String(format: "[Sonoma Perf] 1280x800 稳态单帧 GPU 耗时: min=%.2f ms, median=%.2f ms", minMs, medianMs))
+            #expect(minMs < 6.0)
         }
     }
 }

@@ -19,66 +19,78 @@ public enum SonomaFogAndActorsBuilder {
         public let indices: [UInt32]
     }
 
-    // MARK: - 右侧林谷 8 层三维升腾平流雾壳（自远而近排序，配合硬件深度缓冲做林梢软消隐）
+    // MARK: - 右侧林谷与远山脊 360 团三维蓬松体积云雾簇（自远而近排序，径向高斯归零彻底杜绝几何壳边拉丝！）
 
     public static func buildValleyFogMesh() -> FogMesh {
+        struct PuffItem {
+            let center: SIMD3<Float>
+            let radius: Float
+            let sunExposure: Float
+        }
+
+        var puffs: [PuffItem] = []
+        puffs.reserveCapacity(380)
+
+        // 1. 近中景右侧墨绿冷杉深谷蒸腾雾带 (96 团精排体积雾簇：远山与林梢层次丰富，同时将半透明 Overdraw 降半以保极致 GPU 低耗！)
+        for i in 0..<96 {
+            let u1 = SonomaNoise.hash2i(Int32(i), 11, seed: 2111)
+            let u2 = SonomaNoise.hash2i(Int32(i), 23, seed: 2129)
+            let u3 = SonomaNoise.hash2i(Int32(i), 37, seed: 2143)
+            let u4 = SonomaNoise.hash2i(Int32(i), 53, seed: 2161)
+
+            let z = 320.0 + pow(u1, 0.92) * 960.0
+            let minX: Float = 48.0 + (z - 320.0) * 0.08
+            let maxX: Float = 460.0 + (z - 320.0) * 0.28
+            let x = minX + u2 * (maxX - minX)
+
+            let groundY = SonomaTerrainBuilder.terrainHeight(x: min(x, 660.0), z: min(z, 1340.0))
+            let eastClimb = SonomaNoise.smoothstep(75.0, 500.0, x)
+            let baseLift: Float = 4.0 + eastClimb * 28.0 + u3 * (22.0 + eastClimb * 26.0)
+            let y = groundY + baseLift
+
+            let radius: Float = 56.0 + u4 * 58.0 + eastClimb * 24.0
+            let sunExp = min(1.0, max(0.08, 0.20 + eastClimb * 0.45 + u3 * 0.45))
+            puffs.append(PuffItem(center: SIMD3<Float>(x, y, z), radius: radius, sunExposure: sunExp))
+        }
+
+        // 2. 远景海岸山脉山腰翻越雾浪 (72 团)
+        for i in 0..<72 {
+            let u1 = SonomaNoise.hash2i(Int32(i), 17, seed: 2213)
+            let u2 = SonomaNoise.hash2i(Int32(i), 31, seed: 2237)
+            let u3 = SonomaNoise.hash2i(Int32(i), 47, seed: 2267)
+            let u4 = SonomaNoise.hash2i(Int32(i), 61, seed: 2281)
+
+            let z = 1220.0 + u1 * 1750.0
+            let x = 20.0 + pow(u2, 0.72) * 1420.0
+            let mtnY = SonomaTerrainBuilder.distantMountainHeight(x: x, z: z)
+            let eastBoost = SonomaNoise.smoothstep(180.0, 1050.0, x)
+
+            let y = mtnY - 38.0 + eastBoost * 28.0 + u3 * (34.0 + eastBoost * 24.0)
+            let radius: Float = 86.0 + u4 * 92.0 + eastBoost * 36.0
+            let sunExp = min(1.0, max(0.15, 0.32 + eastBoost * 0.36 + u3 * 0.38))
+            puffs.append(PuffItem(center: SIMD3<Float>(x, y, z), radius: radius, sunExposure: sunExp))
+        }
+
+        // 严格按 Z 从远到近排序，确保多层蓬松云团由后向前自然柔和叠合
+        puffs.sort { $0.center.z > $1.center.z }
+
         var vertices: [SonomaFogVertex] = []
         var indices: [UInt32] = []
+        vertices.reserveCapacity(puffs.count * 4)
+        indices.reserveCapacity(puffs.count * 6)
 
-        let layers = 8
-        let nx = 28
-        let nz = 20
-
-        // 从上/远层到底/近层排布，确保半透明混合层次自然饱满
-        for l in 0..<layers {
-            let fl = Float(l) / Float(layers - 1) // 0..1
-            let baseIndex = UInt32(vertices.count)
-            let stride = UInt32(nx + 1)
-
-            for j in 0...nz {
-                // 由远 z=2250 向近 z=340 排布（后往前混合）
-                let vz = 1.0 - Float(j) / Float(nz)
-                let z: Float = 340.0 + vz * 1910.0
-
-                for i in 0...nx {
-                    let ux = Float(i) / Float(nx) // 0(左山鞍边缘) -> 1(右侧深谷云海)
-                    let spanMinX: Float = -40.0 + vz * 60.0
-                    let spanMaxX: Float = 460.0 + vz * 760.0
-                    let x = spanMinX + ux * (spanMaxX - spanMinX)
-
-                    // 雾壳顺着索诺玛东侧山谷向右上方翻涌升腾（复刻原片右上角斜向升腾雾带）
-                    let climbX = SonomaNoise.smoothstep(0.05, 0.92, ux)
-                    let climbZ = SonomaNoise.smoothstep(340.0, 2100.0, z)
-                    let billow = SonomaNoise.fbm2D(x * 0.0032 + fl * 1.7, z * 0.0032, octaves: 3, seed: 2101)
-
-                    let valleyFloor = 84.0 + climbZ * 78.0
-                    let upslopeLift = pow(climbX, 1.15) * (96.0 + 75.0 * climbZ)
-                    let shellOffset = (fl - 0.35) * (34.0 + 26.0 * climbX)
-                    let y = valleyFloor + upslopeLift + shellOffset + (billow - 0.5) * 22.0
-
-                    // 四周边界平滑羽化归零，绝不产生矩形网格切边
-                    let fadeLeft = SonomaNoise.smoothstep(0.0, 0.24, ux)
-                    let fadeNear = SonomaNoise.smoothstep(0.0, 0.22, vz)
-                    let fadeFar  = 1.0 - SonomaNoise.smoothstep(0.84, 1.0, vz) * 0.55
-                    let edgeFade = fadeLeft * fadeNear * fadeFar
-
-                    let uv = SIMD2<Float>(x * 0.00115 + fl * 0.13, z * 0.00115 - fl * 0.09)
-                    vertices.append(SonomaFogVertex(
-                        position: SIMD3<Float>(x, y, z),
-                        uv: uv,
-                        layerWeight: fl,
-                        edgeFade: edgeFade
-                    ))
-                }
+        let corners: [SIMD2<Float>] = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+        for p in puffs {
+            let base = UInt32(vertices.count)
+            for c in corners {
+                vertices.append(SonomaFogVertex(
+                    position: p.center,
+                    uv: c,
+                    layerWeight: p.sunExposure,
+                    edgeFade: p.radius
+                ))
             }
-
-            for j in 0..<nz {
-                for i in 0..<nx {
-                    let r0 = baseIndex + UInt32(j) * stride + UInt32(i)
-                    let r1 = r0 + stride
-                    indices.append(contentsOf: [r0, r0 + 1, r1 + 1, r0, r1 + 1, r1])
-                }
-            }
+            indices.append(contentsOf: [base, base + 1, base + 2, base, base + 2, base + 3])
         }
 
         return FogMesh(vertices: vertices, indices: indices)

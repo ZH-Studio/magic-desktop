@@ -156,13 +156,13 @@ public enum SonomaSceneBuilder {
         let trueSunWorld: SIMD3<Float>
 
         if isCanonical {
-            // 原片黄金斜阳：太阳仰角 8.2°，从画面左上方穿过层积云裂隙斜掠葡萄园与右侧雾顶
-            let el: Float = 8.2 * .pi / 180.0
-            let az: Float = -62.0 * .pi / 180.0
+            // 原片黄金斜阳：太阳仰角 15.2°、方位角 -88°（同时照亮第 1 主山丘横向丝绒藤垄与第 2 叠山丘暖铜坡面，且无前排杂影）
+            let el: Float = 15.2 * .pi / 180.0
+            let az: Float = -88.0 * .pi / 180.0
             let d = simd_normalize(SIMD3<Float>(sin(az) * cos(el), sin(el), cos(az) * cos(el)))
             sunDir = d
             trueSunWorld = d
-            sunElDeg = 8.2
+            sunElDeg = 15.2
         } else {
             sunElDeg = Float(sky.sunElevationRad * 180.0 / .pi)
             trueSunWorld = sky.trueSunDir
@@ -419,15 +419,15 @@ public enum SonomaSceneBuilder {
         let nightHazeC = SIMD3<Float>(0.016, 0.026, 0.052)
         let nightAmb   = SIMD3<Float>(0.020, 0.030, 0.055)
 
-        // 2. 经典索诺玛黄金斜阳（精准对标 Apple 原片：左上柔和奶油暖金云隙 + 右上清透灰蓝层云 + 远山瑞利靛蓝霞雾）
-        let goldSun    = SIMD3<Float>(3.35, 2.38, 1.26)
-        let goldZenW   = SIMD3<Float>(0.42, 0.52, 0.68)
-        let goldZenE   = SIMD3<Float>(0.24, 0.34, 0.52)
-        let goldHorW   = SIMD3<Float>(1.28, 1.06, 0.78)
-        let goldHorE   = SIMD3<Float>(0.44, 0.53, 0.70)
-        let goldHazeW  = SIMD3<Float>(0.78, 0.68, 0.58)
-        let goldHazeC  = SIMD3<Float>(0.24, 0.36, 0.58)
-        let goldAmb    = SIMD3<Float>(0.22, 0.28, 0.38)
+        // 2. 经典索诺玛黄金斜阳（精准对标 Apple 原片：左上明亮奶油暖金云隙 + 右上浓郁紫灰蓝厚云底 + 远山深邃群青蓝雾 + 深暗林影）
+        let goldSun    = SIMD3<Float>(3.65, 2.42, 1.12)
+        let goldZenW   = SIMD3<Float>(0.24, 0.40, 0.68)
+        let goldZenE   = SIMD3<Float>(0.10, 0.20, 0.42)
+        let goldHorW   = SIMD3<Float>(0.96, 0.80, 0.58)
+        let goldHorE   = SIMD3<Float>(0.22, 0.32, 0.52)
+        let goldHazeW  = SIMD3<Float>(0.42, 0.48, 0.64)
+        let goldHazeC  = SIMD3<Float>(0.09, 0.21, 0.48)
+        let goldAmb    = SIMD3<Float>(0.11, 0.16, 0.26)
 
         // 3. 暖调午后/清晨过渡态（14°..30°）
         let warmSun    = SIMD3<Float>(2.45, 2.18, 1.72)
@@ -439,14 +439,14 @@ public enum SonomaSceneBuilder {
         let warmHazeC  = SIMD3<Float>(0.30, 0.44, 0.68)
         let warmAmb    = SIMD3<Float>(0.25, 0.33, 0.44)
 
-        // 4. 正午晴朗白昼（>30°：模拟相机自动收缩光圈压低直射光强，防止高仰角草坡与葡萄园过曝惨白）
-        let daySun     = SIMD3<Float>(1.78, 1.72, 1.56)
-        let dayZen     = SIMD3<Float>(0.16, 0.38, 0.76)
-        let dayHorW    = SIMD3<Float>(0.56, 0.68, 0.86)
-        let dayHorE    = SIMD3<Float>(0.50, 0.64, 0.84)
-        let dayHazeW   = SIMD3<Float>(0.42, 0.56, 0.76)
-        let dayHazeC   = SIMD3<Float>(0.32, 0.48, 0.72)
-        let dayAmb     = SIMD3<Float>(0.24, 0.32, 0.44)
+        // 4. 正午晴朗白昼（>30°：模拟相机自动收缩光圈压低直射光强，呈现沉稳清透的自然风光影调）
+        let daySun     = SIMD3<Float>(1.42, 1.38, 1.28)
+        let dayZen     = SIMD3<Float>(0.14, 0.34, 0.72)
+        let dayHorW    = SIMD3<Float>(0.48, 0.62, 0.82)
+        let dayHorE    = SIMD3<Float>(0.44, 0.58, 0.80)
+        let dayHazeW   = SIMD3<Float>(0.36, 0.50, 0.72)
+        let dayHazeC   = SIMD3<Float>(0.26, 0.42, 0.68)
+        let dayAmb     = SIMD3<Float>(0.19, 0.26, 0.38)
 
         if isCanonical {
             return AtmospherePalette(
