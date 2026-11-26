@@ -198,8 +198,8 @@ fragment float4 gg_sky_fragment(SkyVOut in [[stage_in]], constant GGFrameUniform
 
         // (a) 真实银河系（IAU J2000 银道坐标系：银心人马座 Gx、天鹅旋臂方向 Gy、北银极 Gz + 亿万微星沙颗粒！）
         const float3 galX = float3(-0.054876, -0.873437, -0.483835);
-        const float3 galY = float3(-0.494109,  0.444830,  0.746982);
         const float3 galZ = float3(-0.867666, -0.198076,  0.455984);
+        const float3 galY = normalize(cross(galZ, galX));
         float sinB = dot(eqDir, galZ); // 银纬正弦
         if (abs(sinB) < 0.42) {
             float galU = dot(eqDir, galX);
