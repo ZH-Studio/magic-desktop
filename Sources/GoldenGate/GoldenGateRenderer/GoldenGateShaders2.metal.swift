@@ -269,7 +269,8 @@ fragment float4 gg_ocean_fragment(OceanVOut in [[stage_in]],
 
     float3 seabedScene = opaqueSceneTex.sample(clampLinearSmp, refractUV).rgb;
     float3 extinction  = exp(-float3(2.65, 1.02, 0.96) * waterDepth); // 红光深吸，绿蓝均衡呈现正宗太平洋深碧海青色
-    float  moonLitFactor = clamp(smoothstep(-0.02, 0.16, u.moonDirAndIllum.y) * u.moonDirAndIllum.w, 0.0, 1.0);
+    float3 moonDirN    = normalize(u.moonDirAndIllum.xyz);
+    float  moonLitFactor = clamp(smoothstep(-0.02, 0.16, moonDirN.y) * u.moonDirAndIllum.w, 0.0, 1.0);
     float  dayLight    = clamp(1.0 - u.timeNightGolden.y * (0.64 - 0.28 * moonLitFactor), 0.36, 1.0);
     float  sunIrrad    = clamp(dot(float3(0.0, 1.0, 0.0), sunDir) * 0.58 + 0.36, 0.10, 0.95) * dayLight;
 
@@ -302,7 +303,7 @@ fragment float4 gg_ocean_fragment(OceanVOut in [[stage_in]],
     float specExpWide = mix(95.0,  38.0,  smoothstep(40.0, 900.0, dist));
     float sparkle = 0.30 + 1.05 * gg_noise(in.worldPos.xz * 2.6 + float2(-t * 1.25, t * 0.90));
     float sunSpec = (pow(nh, specExpCore) * 1.65 * sparkle + pow(nh, specExpWide) * 0.085) * waterShadow * reefSpecSuppress;
-    float nightMoonWaveBoost = mix(1.0, 1.35 + 0.55 * moonLitFactor, u.timeNightGolden.y);
+    float nightMoonWaveBoost = 1.0 + smoothstep(0.45, 0.95, u.timeNightGolden.y) * moonLitFactor * 0.85;
     col += u.sunColor.xyz * sunSpec * nightMoonWaveBoost;
 
     // 7. 实拍级双层连续流体海沫（100% 随三维波峰同速滚向岸边 + 水下乳化柔雾托底！）：
@@ -384,16 +385,16 @@ fragment float4 gg_ocean_fragment(OceanVOut in [[stage_in]],
         totalFoam = clamp(max(surfaceCap, milkyUnder), 0.0, 0.90);
 
         if (totalFoam > 0.005) {
+            float  foamDayLight     = mix(1.0, 0.16 + 0.24 * moonLitFactor, u.timeNightGolden.y);
             float3 dayShadowFoam    = u.ambientSky.xyz * 1.65 + float3(0.24, 0.30, 0.32);
             float3 goldenShadowFoam = u.ambientSky.xyz * 1.15 + float3(0.16, 0.135, 0.145);
-            float3 skyAmbientFoam   = mix(dayShadowFoam, goldenShadowFoam, u.timeNightGolden.z) * dayLight;
+            float3 skyAmbientFoam   = mix(dayShadowFoam, goldenShadowFoam, u.timeNightGolden.z) * foamDayLight;
 
             col = mix(col, mix(waterBody * 1.30, skyAmbientFoam, 0.72), milkyUnder * 0.68);
 
             float3 foamN   = normalize(n + float3((cloudFwd - 0.5) * 0.42, 0.34, (cloudBack - 0.5) * 0.42));
             float  sunRim  = pow(clamp(dot(foamN, sunDir) * 0.85 + 0.18 * (1.0 - u.timeNightGolden.z), 0.0, 1.0), 1.15) * waterShadow;
-            float  foamNightCap = mix(1.0, 0.62 + 0.38 * moonLitFactor, u.timeNightGolden.y);
-            float3 litWarm = mix(float3(0.86, 0.89, 0.91), float3(0.82, 0.58, 0.40), u.timeNightGolden.z) * (dayLight * foamNightCap)
+            float3 litWarm = mix(float3(0.86, 0.89, 0.91), float3(0.82, 0.58, 0.40), u.timeNightGolden.z) * foamDayLight
                            + u.sunColor.xyz * mix(0.18, 0.15, u.timeNightGolden.z);
             float3 capCol  = mix(skyAmbientFoam * 1.18, litWarm, sunRim);
 
@@ -525,11 +526,13 @@ fragment float4 gg_splash_fragment(SplashVOut in [[stage_in]],
 
     float3 v = normalize(u.camPos.xyz - in.worldPos);
     float3 sunDir = normalize(u.sunDirAndEl.xyz);
-    float dayLight = clamp(1.0 - u.timeNightGolden.y * 0.85, 0.10, 1.0);
-    float backLit  = pow(max(clamp(dot(-v, sunDir) * 0.65 + 0.35, 0.0, 1.0), 1e-4), 2.0);
+    float3 moonDirN = normalize(u.moonDirAndIllum.xyz);
+    float  moonLitFactor = clamp(smoothstep(-0.02, 0.16, moonDirN.y) * u.moonDirAndIllum.w, 0.0, 1.0);
+    float  foamDayLight  = mix(1.0, 0.16 + 0.24 * moonLitFactor, u.timeNightGolden.y);
+    float  backLit = pow(max(clamp(dot(-v, sunDir) * 0.65 + 0.35, 0.0, 1.0), 1e-4), 2.0);
 
-    float3 baseWhite = mix(float3(0.75, 0.80, 0.84), float3(0.82, 0.64, 0.48), u.timeNightGolden.z) * dayLight;
-    float3 col = baseWhite + u.sunColor.xyz * ((0.10 + 0.18 * backLit) * dayLight);
+    float3 baseWhite = mix(float3(0.75, 0.80, 0.84), float3(0.82, 0.64, 0.48), u.timeNightGolden.z) * foamDayLight;
+    float3 col = baseWhite + u.sunColor.xyz * ((0.10 + 0.18 * backLit) * foamDayLight);
     col = clamp(col, 0.0, 1.65);
 
     return float4(col, alpha);
@@ -730,8 +733,8 @@ fragment float4 gg_composite_fragment(FSOut in [[stage_in]],
     col *= expScale;
     float3 aces = clamp((col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14), 0.0, 1.0);
     if (u.timeNightGolden.y > 0.001) {
-        float3 shadowLift = aces / (aces + float3(0.18));
-        aces = mix(aces, max(aces, shadowLift * 0.24), u.timeNightGolden.y * 0.45);
+        float3 toeCurve = aces / (aces + float3(0.06));
+        aces = mix(aces, max(aces, toeCurve * 0.18), u.timeNightGolden.y * 0.45);
     }
 
     float3 srgb = pow(max(aces, 0.0), float3(1.0 / 1.75));

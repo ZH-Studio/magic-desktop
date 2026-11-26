@@ -288,7 +288,8 @@ fragment float4 gg_sky_fragment(SkyVOut in [[stage_in]], constant GGFrameUniform
             float  twink  = 0.72 + 0.28 * sin(u.timeNightGolden.x * (1.6 + fract(sHash * 19.0) * 2.2) + sHash * 50.0);
             float  pt     = smoothstep(0.26, 0.02, dStar) * (0.25 + 0.95 * magW) * twink;
             float3 stTint = mix(float3(0.82, 0.90, 1.12), float3(1.10, 0.94, 0.78), fract(sHash * 43.9));
-            col += stTint * pt * 2.10 * nightVis * horizonExtinct * (0.55 + 0.45 * u.trueSunAndClarity.w);
+            float3 cubeStar = stTint * pt * 1.60 * nightVis * horizonExtinct * (0.55 + 0.45 * u.trueSunAndClarity.w);
+            col += min(cubeStar, float3(1.08));
         }
     }
 
@@ -368,7 +369,7 @@ vertex StarVOut gg_star_vertex(GGActorVertexIn in [[stage_in]], constant GGFrame
 
     // 地平线以下或被真实月球圆盘实体遮挡的恒星直接裁剪！
     float3 moonDir = normalize(u.moonDirAndIllum.xyz);
-    bool occludedByMoon = (moonDir.y > 0.0 && u.moonDirAndIllum.w > 0.008 && dot(worldDir, moonDir) > 0.99984);
+    bool occludedByMoon = (moonDir.y > -0.018 && u.moonDirAndIllum.w > 0.008 && dot(worldDir, moonDir) > 0.99984);
     if (worldDir.y <= 0.005 || occludedByMoon) {
         o.pos = float4(2.0, 2.0, 2.0, 1.0);
         o.uv = float2(0.0);
@@ -733,10 +734,11 @@ fragment float4 gg_opaque_fragment(GGVOut in [[stage_in]],
     // 清晨与上午太阳位于东侧（大桥与海崖背后）时，朝西 (-X) 的桥塔、混凝土扶壁与礁石面自然接收来自太平洋海面的清透天蓝侧光，彻底消除逆光死灰感；
     // 夜间保留柔和海天星月漫射补光兜底（night == 0 时系数仍精确为 1.0，白昼零回归），避免西面礁石与海崖轮廓塌陷！
     float nightWestFill = mix(1.0, 0.42, u.timeNightGolden.y);
+    float dayWestBounce = clamp(-n.x * 0.65 + 0.35, 0.0, 1.0) * (1.0 - u.timeNightGolden.y);
     float westOceanBounce = clamp(-n.x * 0.65 + 0.35, 0.0, 1.0) * nightWestFill;
     float rockFacetContrast = (mat == 8 || mat == 11) ? (0.68 + 0.52 * pow(skyUp, 1.8) + 0.28 * westOceanBounce) : (0.85 + 0.42 * westOceanBounce);
-    // 白昼高仰角阳光照射广阔海面与海岸后，向大桥与混凝土竖直西立面反射柔和的海洋天光间接照明（Daytime Sea-Bounce Indirect GI）！
-    float sunHighBounce = clamp(sunDir.y, 0.0, 1.0) * westOceanBounce * ((mat == 1 || mat == 2 || mat == 4) ? 0.18 : 0.05);
+    // 白昼高仰角阳光照射广阔海面与海岸后，向大桥与混凝土竖直西立面反射柔和的海洋天光间接照明（Daytime Sea-Bounce Indirect GI，严格仅限白昼！）
+    float sunHighBounce = clamp(sunDir.y, 0.0, 1.0) * dayWestBounce * ((mat == 1 || mat == 2 || mat == 4) ? 0.18 : 0.05);
     float nightCliffLift = (mat == 6) ? 0.36 : ((mat == 8 || mat == 11) ? 0.24 : 0.12);
     float3 hemiAmbient = (u.ambientSky.xyz * ((0.40 + 0.95 * skyUp) * rockFacetContrast + nightCliffLift * u.timeNightGolden.y)
                         + u.sunColor.xyz * sunHighBounce
