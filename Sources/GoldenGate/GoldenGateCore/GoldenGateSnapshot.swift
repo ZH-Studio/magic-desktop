@@ -109,7 +109,7 @@ public struct GoldenGateSnapshot: Sendable {
         self.moonDir = moonDir
         self.moonIllumination = moonIllumination
         self.trueSunDir = trueSunDir ?? sunDir
-        self.sceneTrueSunDir = sceneTrueSunDir ?? sunDir
+        self.sceneTrueSunDir = sceneTrueSunDir ?? (nightFactor > 0.5 ? SIMD3<Float>(0, -1, 0) : sunDir)
         self.nightSkyClarity = nightSkyClarity
     }
 }
@@ -184,26 +184,38 @@ public enum GoldenGateSceneBuilder {
             sunElDeg = Float(sky.sunElevationRad * 180.0 / .pi)
             trueSunWorld = sky.moonLitSunDir
             sceneTrueSunWorld = sky.sceneTrueSunDir
-            if sunElDeg >= -6.5 {
-                let clampedEl = Float(max(sky.sunElevationRad, -3.5 * .pi / 180.0))
-                let sceneAz = Float(sky.sunAzimuthRad - bridgeAzimuthOffsetRad)
-                sunDir = simd_normalize(SIMD3<Float>(
-                    sin(sceneAz) * cos(clampedEl),
-                    sin(clampedEl),
-                    cos(sceneAz) * cos(clampedEl)
-                ))
-            } else if sky.moonDir.y > 0.015 && sky.moonIllumination > 0.03 {
+            let clampedEl = Float(max(sky.sunElevationRad, -3.5 * .pi / 180.0))
+            let sceneAz = Float(sky.sunAzimuthRad - bridgeAzimuthOffsetRad)
+            let twilightSunDir = simd_normalize(SIMD3<Float>(
+                sin(sceneAz) * cos(clampedEl),
+                sin(clampedEl),
+                cos(sceneAz) * cos(clampedEl)
+            ))
+            let nightLightDir: SIMD3<Float>
+            if sky.moonDir.y > 0.015 && sky.moonIllumination > 0.03 {
                 // 深夜且月亮在海平面以上：场景海面银波与礁石轮廓直接由天空中真实位置的月亮照亮
                 let clampedMoonY = max(sky.moonDir.y, 0.06)
-                sunDir = simd_normalize(SIMD3<Float>(sky.moonDir.x, clampedMoonY, sky.moonDir.z))
+                nightLightDir = simd_normalize(SIMD3<Float>(sky.moonDir.x, clampedMoonY, sky.moonDir.z))
             } else {
                 // 无月晴夜（新月或月亮已落海）：采用高空星光漫射方向，不在海面画假月光柱
-                sunDir = simd_normalize(SIMD3<Float>(-0.25, 0.65, 0.72))
+                nightLightDir = simd_normalize(SIMD3<Float>(-0.25, 0.65, 0.72))
+            }
+            let nightDirBlend = smoothstep(-5.5, -8.5, sunElDeg)
+            if nightDirBlend <= 0.0 {
+                sunDir = twilightSunDir
+            } else if nightDirBlend >= 1.0 {
+                sunDir = nightLightDir
+            } else {
+                let raw = simd_mix(twilightSunDir, nightLightDir, SIMD3<Float>(repeating: nightDirBlend))
+                    + SIMD3<Float>(0, 0.08 * sin(.pi * nightDirBlend), 0)
+                sunDir = simd_length_squared(raw) > 1e-6
+                    ? simd_normalize(raw)
+                    : (nightDirBlend < 0.5 ? twilightSunDir : nightLightDir)
             }
         }
 
         // 4. 基于太阳三维方位与夜间真实月光强度计算全物理大气色板
-        var palette = computeAtmospherePalette(sunElevationDeg: sunElDeg, sunDir: sunDir)
+        var palette = computeAtmospherePalette(sunElevationDeg: sunElDeg, solarDir: sceneTrueSunWorld)
         let moonAboveWeight = smoothstep(-0.015, 0.16, sky.moonDir.y)
         let activeMoonLight = moonAboveWeight * pow(sky.moonIllumination, 1.15)
         if palette.nightFactor > 0.05 && !isCanonicalSunset {
@@ -298,7 +310,7 @@ public enum GoldenGateSceneBuilder {
     public struct CelestialState: Sendable {
         public let sunElevationRad: Double
         public let sunAzimuthRad: Double
-        public let trueSunDir: SIMD3<Float>
+        public let trueSunDir: SIMD3<Float> // 兼容别名，等价于 moonLitSunDir
         public let sceneTrueSunDir: SIMD3<Float>
         public let moonLitSunDir: SIMD3<Float>
         public let eqAxisX: SIMD3<Float>
@@ -356,9 +368,9 @@ public enum GoldenGateSceneBuilder {
         return t * t * (3 - 2 * t)
     }
 
-    private static func computeAtmospherePalette(sunElevationDeg el: Float, sunDir: SIMD3<Float>) -> AtmospherePalette {
-        // 判断晨昏时太阳在西侧（日落，sunDir.x < 0）还是东侧（日出，sunDir.x > 0）：自动镜像东西天际霞光！
-        let isSunrise = sunDir.x > 0.05
+    private static func computeAtmospherePalette(sunElevationDeg el: Float, solarDir: SIMD3<Float>) -> AtmospherePalette {
+        // 判断晨昏时太阳在西侧（日落，solarDir.x < 0）还是东侧（日出，solarDir.x > 0）：自动镜像东西天际霞光！
+        let isSunrise = solarDir.x > 0.05
 
         let goldenHorizBright = isSunrise ? SIMD3<Float>(1.75, 0.68, 0.26) : SIMD3<Float>(1.95, 0.72, 0.14)
         let goldenHorizOpp    = SIMD3<Float>(0.18, 0.21, 0.30)
