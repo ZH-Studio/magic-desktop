@@ -1,5 +1,6 @@
 import Foundation
 import simd
+import WallpaperKit
 
 /// 索诺玛天际（Sonoma Horizon）全物理场景状态快照：
 /// 由本地真实时间精确驱动三维日照轨迹、四段自动曝光大气色板、高空云隙流光、晨昏山谷平流雾、昼行红尾鵟及 J2000 实时星空月相。
@@ -40,6 +41,7 @@ public struct SonomaSnapshot: Sendable {
     public let moonIllumination: Float
     public let trueSunDir: SIMD3<Float>
     public let nightSkyClarity: Float
+    public let sceneTrueSunDir: SIMD3<Float>
 
     public init(
         cameraPos: SIMD3<Float>,
@@ -72,7 +74,8 @@ public struct SonomaSnapshot: Sendable {
         moonDir: SIMD3<Float> = SIMD3<Float>(-0.3, -0.5, 0.8),
         moonIllumination: Float = 0.5,
         trueSunDir: SIMD3<Float>? = nil,
-        nightSkyClarity: Float = 1.0
+        nightSkyClarity: Float = 1.0,
+        sceneTrueSunDir: SIMD3<Float>? = nil
     ) {
         self.cameraPos = cameraPos
         self.cameraForward = cameraForward
@@ -105,6 +108,7 @@ public struct SonomaSnapshot: Sendable {
         self.moonIllumination = moonIllumination
         self.trueSunDir = trueSunDir ?? sunDir
         self.nightSkyClarity = nightSkyClarity
+        self.sceneTrueSunDir = sceneTrueSunDir ?? (nightFactor > 0.5 ? SIMD3<Float>(0, -1, 0) : sunDir)
     }
 }
 
@@ -112,10 +116,9 @@ public enum SonomaSceneBuilder {
     /// 经典原片定格哨兵时刻：精确锁定 Apple `Sonoma Horizon` 左上方低角暖金斜阳、游走云隙光与右侧蒸腾谷雾
     public static let canonicalHorizonDate = Date(timeIntervalSince1970: 1_792_368_600)
 
-    // 索诺玛山谷地理坐标（38.2919°N, 122.4580°W）；取景轴朝西南偏南 (-152°) 望向 Petaluma Gap 海岸山脉雾口：
-    // 使全天太阳从左侧晨光 -> 左前上方侧逆光(上午/正午) -> 右前侧暖阳(午后/黄昏)划过立体雕塑光弧，彻底杜绝镜头正后方平顺光！
-    private static let latitudeRad: Double = 38.2919 * .pi / 180.0
-    private static let valleyAzimuthOffsetRad: Double = -152.0 * .pi / 180.0
+    // 索诺玛山谷地理坐标（38.2919°N, 122.4580°W）；取景朝北偏西 (-12°)：
+    // 清晨朝阳从右侧雾谷升起穿透晨雾，下午至黄昏夕阳自然落在画面左上方完美复刻 Apple 原片，正午保持 >=42° 侧向立体雕塑光角！
+    private static let valleyAzimuthOffsetRad: Double = SkySiteConfig.sonomaHorizon.sceneAzimuthOffsetDeg * .pi / 180.0
 
     public static func makeSnapshot(
         simDate: Date,
@@ -150,11 +153,12 @@ public enum SonomaSceneBuilder {
         let up = simd_normalize(simd_cross(forward, right))
         let tanHalfFovY = tan(fovYDeg * 0.5 * .pi / 180.0)
 
-        // 2. 实时 J2000 天球赤道正交基、真太阳位置与 Meeus 月相历算
+        // 2. 实时 J2000 天球赤道正交基、真太阳位置与西南向观星标架下的 Meeus 月相历算
         let sky = celestialState(at: simDate, timeZone: timeZone)
         let sunDir: SIMD3<Float>
         let sunElDeg: Float
         let trueSunWorld: SIMD3<Float>
+        let sceneTrueSunWorld: SIMD3<Float>
 
         if isCanonical {
             // 原片黄金斜阳：太阳从左侧低角 (-96°, 仰角 11.5°) 斜掠山脊，将左红杉左缘、主山丘马鞍右峰与第 2 叠丘染成醇厚金琥珀！
@@ -163,44 +167,68 @@ public enum SonomaSceneBuilder {
             let d = simd_normalize(SIMD3<Float>(sin(az) * cos(el), sin(el), cos(az) * cos(el)))
             sunDir = d
             trueSunWorld = d
+            sceneTrueSunWorld = d
             sunElDeg = 11.5
         } else {
             sunElDeg = Float(sky.sunElevationRad * 180.0 / .pi)
-            trueSunWorld = sky.trueSunDir
-            if sunElDeg >= -6.5 {
-                let clampedEl = Float(max(sky.sunElevationRad, -2.5 * .pi / 180.0))
-                let sceneAz = Float(sky.sunAzimuthRad - valleyAzimuthOffsetRad)
-                sunDir = simd_normalize(SIMD3<Float>(
-                    sin(sceneAz) * cos(clampedEl),
-                    sin(clampedEl),
-                    cos(sceneAz) * cos(clampedEl)
-                ))
-            } else if sky.moonDir.y > 0.02 {
+            trueSunWorld = sky.moonLitSunDir
+            sceneTrueSunWorld = sky.sceneTrueSunDir
+            let clampedEl = Float(max(sky.sunElevationRad, -2.5 * .pi / 180.0))
+            var rawAz = Float(sky.sunAzimuthRad - valleyAzimuthOffsetRad)
+            // 归一化到 [-π, π]；当正午前后太阳靠近镜头正后方 (±π) 时，平滑保持 >=58° 侧向立体入射角，彻底杜绝正午平顺光死角！
+            while rawAz > .pi { rawAz -= 2.0 * .pi }
+            while rawAz < -.pi { rawAz += 2.0 * .pi }
+            let maxBackAngle: Float = 112.0 * .pi / 180.0
+            if abs(rawAz) > maxBackAngle {
+                let sgn: Float = rawAz >= 0 ? 1.0 : -1.0
+                rawAz = sgn * (maxBackAngle + tanh((abs(rawAz) - maxBackAngle) * 0.35) * 0.18)
+            }
+            let twilightSunDir = simd_normalize(SIMD3<Float>(
+                sin(rawAz) * cos(clampedEl),
+                sin(clampedEl),
+                cos(rawAz) * cos(clampedEl)
+            ))
+            let nightLightDir: SIMD3<Float>
+            if sky.moonDir.y > 0.015 && sky.moonIllumination > 0.03 {
                 let clampedMoonY = max(sky.moonDir.y, 0.08)
-                sunDir = simd_normalize(SIMD3<Float>(sky.moonDir.x, clampedMoonY, sky.moonDir.z))
+                nightLightDir = simd_normalize(SIMD3<Float>(sky.moonDir.x, clampedMoonY, sky.moonDir.z))
             } else {
-                sunDir = simd_normalize(SIMD3<Float>(-0.30, 0.68, 0.67))
+                nightLightDir = simd_normalize(SIMD3<Float>(-0.30, 0.68, 0.67))
+            }
+            let nightDirBlend = smoothstep(-5.5, -8.5, sunElDeg)
+            if nightDirBlend <= 0.0 {
+                sunDir = twilightSunDir
+            } else if nightDirBlend >= 1.0 {
+                sunDir = nightLightDir
+            } else {
+                let raw = simd_mix(twilightSunDir, nightLightDir, SIMD3<Float>(repeating: nightDirBlend))
+                    + SIMD3<Float>(0, 0.08 * sin(.pi * nightDirBlend), 0)
+                sunDir = simd_length_squared(raw) > 1e-6
+                    ? simd_normalize(raw)
+                    : (nightDirBlend < 0.5 ? twilightSunDir : nightLightDir)
             }
         }
 
         // 3. 四段相机自动曝光大气色板与夜间月光耦合
-        var palette = computeAtmospherePalette(sunElevationDeg: sunElDeg, sunDir: sunDir, isCanonical: isCanonical)
-        let moonAboveWeight = smoothstep(-0.01, 0.14, sky.moonDir.y)
-        let activeMoonLight = moonAboveWeight * pow(sky.moonIllumination, 1.25)
+        var palette = computeAtmospherePalette(sunElevationDeg: sunElDeg, solarDir: sceneTrueSunWorld, isCanonical: isCanonical)
+        let moonAboveWeight = smoothstep(-0.015, 0.16, sky.moonDir.y)
+        let activeMoonLight = moonAboveWeight * pow(sky.moonIllumination, 1.15)
         if palette.nightFactor > 0.05 && !isCanonical {
             let nightBlend = smoothstep(0.25, 0.95, palette.nightFactor)
-            let moonDirectScale = 0.08 + 1.20 * activeMoonLight
-            palette.sunColor = simd_mix(palette.sunColor, palette.sunColor * moonDirectScale, SIMD3<Float>(repeating: nightBlend))
-            let moonSkyGlow = SIMD3<Float>(0.013, 0.021, 0.040) * activeMoonLight * nightBlend
+            let moonSunBoost = SIMD3<Float>(0.85, 1.02, 1.35) * activeMoonLight
+            palette.sunColor = simd_mix(palette.sunColor, palette.sunColor * 0.85 + moonSunBoost, SIMD3<Float>(repeating: nightBlend))
+            let moonSkyGlow = SIMD3<Float>(0.024, 0.038, 0.072) * activeMoonLight * nightBlend
             palette.zenithWest  += moonSkyGlow * 0.75
             palette.zenithEast  += moonSkyGlow * 0.75
             palette.horizonWest += moonSkyGlow * 1.12
             palette.horizonEast += moonSkyGlow * 1.05
-            palette.ambientSky  += moonSkyGlow * 0.92
+            palette.hazeWarm    += moonSkyGlow * 0.85
+            palette.hazeCool    += moonSkyGlow * 0.95
+            palette.ambientSky  += moonSkyGlow * 1.40
         }
-        let nightSkyClarity: Float = 1.0 - 0.55 * activeMoonLight
+        let nightSkyClarity: Float = 1.0 - 0.36 * activeMoonLight
 
-        // 4. 索诺玛山谷平流雾与辐射雾日周期：清晨(5-9h)最浓，正午(11-15h)消散通透，傍晚太平洋海风翻越海岸山脉回涌
+        // 4. 索诺玛山谷平流雾与辐射雾日周期：清晨(5-9h)最浓，正午(11-15h)消散通透，傍晚太平洋海风翻越海岸山脉回涌；入夜云层疏透
         let fogDensity: Float
         let cloudDeckCoverage: Float
         if isCanonical {
@@ -208,8 +236,10 @@ public enum SonomaSceneBuilder {
             cloudDeckCoverage = 0.68
         } else {
             fogDensity = computeValleyFogDensity(at: simDate, sunElevationDeg: sunElDeg, timeZone: timeZone)
-            // 全天保持丰富的加州海岸层积云与地面游走巨幅云影（白天也有 ~58% 云量塑造山谷明暗光斑！）
-            cloudDeckCoverage = 0.58 + 0.12 * palette.goldenFactor - 0.16 * palette.nightFactor
+            // 全天保持丰富的加州海岸层积云与地面游走巨幅云影（白天 ~0.58..0.70，入夜平滑疏透至 0.19 以显露星河月相）
+            let dayCloud = 0.58 + 0.12 * palette.goldenFactor
+            let nightCloudFactor = Self.smoothstep(0.15, 0.85, palette.nightFactor)
+            cloudDeckCoverage = dayCloud * (1.0 - nightCloudFactor) + 0.19 * nightCloudFactor
         }
 
         // 5. 红尾鵟昼行生物钟与农舍夜间暖窗点亮
@@ -251,7 +281,8 @@ public enum SonomaSceneBuilder {
             moonDir: sky.moonDir,
             moonIllumination: sky.moonIllumination,
             trueSunDir: trueSunWorld,
-            nightSkyClarity: nightSkyClarity
+            nightSkyClarity: nightSkyClarity,
+            sceneTrueSunDir: sceneTrueSunWorld
         )
     }
 
@@ -273,12 +304,14 @@ public enum SonomaSceneBuilder {
         return max(0.54, min(1.32, raw))
     }
 
-    // MARK: - 天球历算（真太阳时、自洽本地恒星时 LST、Meeus 月球轨道与月相）
+    // MARK: - 天球历算（委托 WallpaperKit.SkyEphemeris：真太阳时、自洽本地恒星时 LST、Meeus 月球轨道与月相）
 
     public struct CelestialState: Sendable {
         public let sunElevationRad: Double
         public let sunAzimuthRad: Double
-        public let trueSunDir: SIMD3<Float>
+        public let trueSunDir: SIMD3<Float> // 兼容别名，等价于 moonLitSunDir
+        public let sceneTrueSunDir: SIMD3<Float>
+        public let moonLitSunDir: SIMD3<Float>
         public let eqAxisX: SIMD3<Float>
         public let eqAxisY: SIMD3<Float>
         public let eqAxisZ: SIMD3<Float>
@@ -287,108 +320,18 @@ public enum SonomaSceneBuilder {
     }
 
     public static func celestialState(at date: Date, timeZone: TimeZone = .current) -> CelestialState {
-        let jd = date.timeIntervalSince1970 / 86400.0 + 2440587.5
-        let n = jd - 2451545.0
-        let tCent = n / 36525.0
-        let deg2rad = Double.pi / 180.0
-
-        let meanLonDeg = fmod(280.460 + 0.9856474 * n, 360.0)
-        let meanAnomRad = fmod(357.528 + 0.9856003 * n, 360.0) * deg2rad
-        let sunEclLonRad = (meanLonDeg + 1.915 * sin(meanAnomRad) + 0.020 * sin(2.0 * meanAnomRad)) * deg2rad
-        let obliqRad = (23.43929 - 0.01300 * tCent) * deg2rad
-
-        let sinDec = sin(obliqRad) * sin(sunEclLonRad)
-        let dec = asin(max(-1.0, min(1.0, sinDec)))
-        let sunRA = atan2(cos(obliqRad) * sin(sunEclLonRad), cos(sunEclLonRad))
-
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = timeZone
-        let comps = cal.dateComponents([.hour, .minute, .second], from: date)
-        let localHours = Double(comps.hour ?? 12)
-                       + Double(comps.minute ?? 0) / 60.0
-                       + Double(comps.second ?? 0) / 3600.0
-
-        let bRad = 2.0 * .pi * (n - 81.0) / 365.0
-        let eotMinutes = 9.87 * sin(2.0 * bRad) - 7.53 * cos(bRad) - 1.5 * sin(bRad)
-        // 索诺玛经度 122.46°W，相对太平洋标准时中央经线 120°W 晚约 9.8 分钟（0.164h）
-        let solarTimeHours = localHours + eotMinutes / 60.0 - 0.164
-        let ha = (solarTimeHours - 12.0) * (15.0 * deg2rad)
-
-        let lst = sunRA + ha
-
-        let sinEl = sin(latitudeRad) * sin(dec) + cos(latitudeRad) * cos(dec) * cos(ha)
-        let el = asin(max(-1.0, min(1.0, sinEl)))
-        let yAz = -sin(ha) * cos(dec)
-        let xAz = sin(dec) * cos(latitudeRad) - cos(dec) * sin(latitudeRad) * cos(ha)
-        let az = atan2(yAz, xAz)
-
-        let cosLat = cos(latitudeRad), sinLat = sin(latitudeRad)
-        let cosLST = cos(lst), sinLST = sin(lst)
-        let cosOff = cos(valleyAzimuthOffsetRad), sinOff = sin(valleyAzimuthOffsetRad)
-
-        func enuToWorld(e: Double, u: Double, north: Double) -> SIMD3<Float> {
-            let wx = e * cosOff - north * sinOff
-            let wy = u
-            let wz = north * cosOff + e * sinOff
-            return simd_normalize(SIMD3<Float>(Float(wx), Float(wy), Float(wz)))
-        }
-
-        let eqAxisX = enuToWorld(e: -sinLST, u: cosLat * cosLST, north: -sinLat * cosLST)
-        let eqAxisY = enuToWorld(e:  cosLST, u: cosLat * sinLST, north: -sinLat * sinLST)
-        let eqAxisZ = enuToWorld(e:  0.0,    u: sinLat,          north:  cosLat)
-
-        func eqToWorld(_ qx: Double, _ qy: Double, _ qz: Double) -> SIMD3<Float> {
-            simd_normalize(eqAxisX * Float(qx) + eqAxisY * Float(qy) + eqAxisZ * Float(qz))
-        }
-
-        let sunEqX = cos(sunEclLonRad)
-        let sunEqY = cos(obliqRad) * sin(sunEclLonRad)
-        let sunEqZ = sin(obliqRad) * sin(sunEclLonRad)
-        let trueSunWorld = eqToWorld(sunEqX, sunEqY, sunEqZ)
-
-        func normRad(_ deg: Double) -> Double {
-            var d = fmod(deg, 360.0)
-            if d < 0 { d += 360.0 }
-            return d * deg2rad
-        }
-        let Lp = normRad(218.31645 + 481267.88123 * tCent)
-        let D  = normRad(297.85020 + 445267.11140 * tCent)
-        let M  = normRad(357.52911 +  35999.05029 * tCent)
-        let Mp = normRad(134.96340 + 477198.86751 * tCent)
-        let F  = normRad( 93.27210 + 483202.01753 * tCent)
-
-        let moonLonRad = Lp
-            + (6.28877 * sin(Mp)
-             + 1.27402 * sin(2.0 * D - Mp)
-             + 0.65831 * sin(2.0 * D)
-             + 0.21362 * sin(2.0 * Mp)
-             - 0.18512 * sin(M)
-             - 0.11433 * sin(2.0 * F)) * deg2rad
-
-        let moonLatRad = (5.12812 * sin(F)
-                        + 0.28060 * sin(Mp + F)
-                        + 0.27769 * sin(Mp - F)
-                        + 0.17324 * sin(2.0 * D - F)) * deg2rad
-
-        let cosB = cos(moonLatRad), sinB = sin(moonLatRad)
-        let cosL = cos(moonLonRad), sinL = sin(moonLonRad)
-        let moonEqX = cosB * cosL
-        let moonEqY = cos(obliqRad) * cosB * sinL - sin(obliqRad) * sinB
-        let moonEqZ = sin(obliqRad) * cosB * sinL + cos(obliqRad) * sinB
-        let moonWorld = eqToWorld(moonEqX, moonEqY, moonEqZ)
-
-        let cosElong = -(sunEqX * moonEqX + sunEqY * moonEqY + sunEqZ * moonEqZ)
-        let moonIllum = Float(max(0.0, min(1.0, 0.5 * (1.0 + cosElong))))
-
+        let sky = SkyEphemeris.compute(at: date, timeZone: timeZone, site: .sonomaHorizon)
         return CelestialState(
-            sunElevationRad: el,
-            sunAzimuthRad: az,
-            trueSunDir: trueSunWorld,
-            eqAxisX: eqAxisX,
-            eqAxisY: eqAxisY,
-            eqAxisZ: eqAxisZ,
-            moonDir: moonWorld,
-            moonIllumination: moonIllum
+            sunElevationRad: sky.sunElevationRad,
+            sunAzimuthRad: sky.sunAzimuthRad,
+            trueSunDir: sky.moonLitSunDir,
+            sceneTrueSunDir: sky.sceneTrueSunDir,
+            moonLitSunDir: sky.moonLitSunDir,
+            eqAxisX: sky.eqAxisX,
+            eqAxisY: sky.eqAxisY,
+            eqAxisZ: sky.eqAxisZ,
+            moonDir: sky.moonDir,
+            moonIllumination: sky.moonIllumination
         )
     }
 
@@ -409,17 +352,17 @@ public enum SonomaSceneBuilder {
 
     private static func computeAtmospherePalette(
         sunElevationDeg el: Float,
-        sunDir: SIMD3<Float>,
+        solarDir: SIMD3<Float>,
         isCanonical: Bool
     ) -> AtmospherePalette {
-        // 1. 静谧星夜基准
-        let nightSun   = SIMD3<Float>(0.10, 0.14, 0.24)
-        let nightZen   = SIMD3<Float>(0.008, 0.014, 0.032)
-        let nightHorW  = SIMD3<Float>(0.018, 0.028, 0.056)
-        let nightHorE  = SIMD3<Float>(0.015, 0.024, 0.048)
-        let nightHazeW = SIMD3<Float>(0.022, 0.034, 0.064)
-        let nightHazeC = SIMD3<Float>(0.016, 0.026, 0.052)
-        let nightAmb   = SIMD3<Float>(0.020, 0.030, 0.055)
+        // 1. 静谧星夜基准（略提清冷月银微光勾勒山脊轮廓而不失静谧夜色）
+        let nightSun   = SIMD3<Float>(0.10, 0.135, 0.22)
+        let nightZen   = SIMD3<Float>(0.012, 0.022, 0.056)
+        let nightHorW  = SIMD3<Float>(0.028, 0.044, 0.088)
+        let nightHorE  = SIMD3<Float>(0.024, 0.038, 0.078)
+        let nightHazeW = SIMD3<Float>(0.034, 0.052, 0.098)
+        let nightHazeC = SIMD3<Float>(0.028, 0.044, 0.086)
+        let nightAmb   = SIMD3<Float>(0.098, 0.132, 0.205)
 
         // 2. 经典索诺玛黄金斜阳（精准对标原片醇厚暖金琥珀色温 + 深邃群青远山 + 温润暗部天光托底）
         let goldSun    = SIMD3<Float>(3.95, 2.32, 0.92)
@@ -476,8 +419,8 @@ public enum SonomaSceneBuilder {
             return simd_mix(abc, d, SIMD3<Float>(repeating: tWarmToNoon))
         }
 
-        let westBias = max(0, -sunDir.x)
-        let eastBias = max(0, sunDir.x)
+        let westBias = max(0, -solarDir.x)
+        let eastBias = max(0, solarDir.x)
         let baseHorW = mix4(nightHorW, goldHorW, warmHorW, dayHorW)
         let baseHorE = mix4(nightHorE, goldHorE, warmHorE, dayHorE)
         let swapToEast = smoothstep(-0.2, 0.5, eastBias - westBias)

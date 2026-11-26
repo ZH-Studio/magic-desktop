@@ -207,13 +207,13 @@ public enum SonomaFogAndActorsBuilder {
         }
     }
 
-    // MARK: - J2000 真实亮星星座 + 2,200 颗银道富集恒星场
+    // MARK: - J2000 真实亮星星座（70 颗导航星表）+ 2,200 颗银道富集恒星场
 
     public static func buildStarFieldMesh() -> StarFieldMesh {
         var vertices: [SonomaStarVertex] = []
         var indices: [UInt32] = []
-        vertices.reserveCapacity(2_300 * 4)
-        indices.reserveCapacity(2_300 * 6)
+        vertices.reserveCapacity(2_350 * 4)
+        indices.reserveCapacity(2_350 * 6)
 
         func addStar(raHours: Float, decDeg: Float, lum: Float, colorTemp: Float, phase: Float) {
             let ra = raHours * (15.0 * .pi / 180.0)
@@ -231,27 +231,64 @@ public enum SonomaFogAndActorsBuilder {
             indices.append(contentsOf: [base, base + 1, base + 2, base, base + 2, base + 3])
         }
 
-        // 北半球标志性一等亮星（天狼、织女、大角、五车二、参宿四、参宿七、毕宿五、牛郎、天津四、北极星等）
-        let namedBrightStars: [(Float, Float, Float, Float)] = [
-            ( 6.752, -16.72, 2.40, 0.92), // Sirius
-            (18.615,  38.78, 1.85, 0.90), // Vega
-            (14.261,  19.18, 1.82, 0.22), // Arcturus
-            ( 5.278,  46.00, 1.78, 0.55), // Capella
-            ( 5.242,  -8.20, 1.75, 0.95), // Rigel
-            ( 7.655,   5.22, 1.65, 0.68), // Procyon
-            ( 5.919,   7.41, 1.62, 0.12), // Betelgeuse
-            (19.846,   8.87, 1.55, 0.78), // Altair
-            ( 4.599,  16.51, 1.50, 0.18), // Aldebaran
-            (20.690,  45.28, 1.48, 0.88), // Deneb
-            ( 2.530,  89.26, 1.15, 0.60), // Polaris
-            (11.062,  61.75, 1.25, 0.52), // Dubhe
-            (13.792,  49.31, 1.28, 0.86), // Alkaid
-            ( 0.675,  56.54, 1.20, 0.35), // Schedar (Cassiopeia)
-            ( 3.791,  24.11, 1.18, 0.92), // Alcyone (Pleiades)
+        // J2000 70 颗全天主要亮星与导航星座（Yale Bright Star Catalog 实测 RA_deg / Dec_deg / Vmag / B-V 色指数）
+        let namedBrightStars: [(raDeg: Float, decDeg: Float, vMag: Float, bv: Float)] = [
+            // 小熊座（Polaris, Kochab, Pherkad）
+            ( 37.95,  89.26,  1.98,  0.60), (222.68,  74.16,  2.08,  1.47), (230.18,  71.83,  3.05,  0.06),
+            // 大熊座（北斗七星 Big Dipper：天枢、天璇、天玑、天权、玉衡、开阳、瑶光）
+            (165.93,  61.75,  1.79,  1.07), (165.46,  56.38,  2.37, -0.02), (178.46,  53.69,  2.44,  0.00),
+            (183.86,  57.03,  3.31,  0.08), (193.51,  55.96,  1.77, -0.02), (200.98,  54.93,  2.27,  0.02),
+            (206.89,  49.31,  1.86, -0.19),
+            // 仙后座（标志性 W 五星）
+            (  2.29,  59.15,  2.27,  0.34), ( 10.13,  56.54,  2.23,  1.17), ( 14.18,  60.72,  2.47, -0.15),
+            ( 21.45,  60.24,  2.68,  0.13), ( 28.60,  63.67,  3.37, -0.15),
+            // 夏季大三角与天鹅座北十字（Vega, Altair, Deneb, Sadr, Albireo, Gienah, Delta Cyg）
+            (279.23,  38.78,  0.03,  0.00), (297.70,   8.87,  0.77,  0.22), (310.36,  45.28,  1.25,  0.09),
+            (305.56,  40.26,  2.20,  0.67), (292.68,  27.96,  3.08,  1.13), (296.24,  45.13,  2.87, -0.03),
+            (311.55,  33.97,  2.46,  1.03),
+            // 飞马座秋季四边形与仙女座星链（Alpheratz, Mirach, Almach, Markab, Scheat, Algenib）
+            (  2.10,  29.09,  2.06, -0.11), ( 17.43,  35.62,  2.06,  1.58), ( 30.97,  42.33,  2.26,  1.37),
+            (346.19,  15.21,  2.49, -0.04), (345.94,  28.08,  2.42,  1.67), (  3.31,  15.18,  2.83, -0.23),
+            // 英仙座与御夫座（Mirfak, Algol, Capella, Menkalinan, Hassaleh）
+            ( 51.08,  49.86,  1.79,  0.48), ( 47.04,  40.96,  2.12, -0.05), ( 79.17,  45.99,  0.08,  0.80),
+            ( 89.88,  44.95,  1.90,  0.02), ( 74.25,  33.17,  2.69,  1.53),
+            // 金牛座与昴星团七姊妹（Aldebaran, Elnath, Alcyone 簇）
+            ( 68.98,  16.51,  0.85,  1.54), ( 81.57,  28.61,  1.65, -0.13), ( 56.87,  24.11,  2.87, -0.09),
+            ( 57.29,  24.05,  3.63, -0.08), ( 56.22,  24.11,  3.70, -0.11),
+            // 猎户座璀璨群星（Betelgeuse, Rigel, Bellatrix, Alnilam, Alnitak, Mintaka, Saiph）
+            ( 88.79,   7.41,  0.42,  1.85), ( 78.63,  -8.20,  0.13, -0.03), ( 81.28,   6.35,  1.64, -0.22),
+            ( 84.05,  -1.20,  1.70, -0.19), ( 85.19,  -1.94,  1.77, -0.21), ( 83.00,  -0.30,  2.23, -0.20),
+            ( 86.94,  -9.67,  2.06, -0.17),
+            // 大犬座、小犬座与双子座（Sirius, Adhara, Wezen, Procyon, Castor, Pollux, Alhena）
+            (101.29, -16.72, -1.46,  0.00), (104.66, -28.97,  1.50, -0.21), (107.10, -26.39,  1.84,  0.67),
+            (114.83,   5.22,  0.34,  0.42), (113.65,  31.89,  1.58,  0.03), (116.33,  28.03,  1.14,  1.00),
+            ( 99.43,  16.40,  1.93,  0.00),
+            // 狮子座、牧夫座与室女座（Regulus, Denebola, Algieba, Arcturus, Spica, Alphecca）
+            (152.09,  11.97,  1.35, -0.11), (177.26,  14.57,  2.14,  0.09), (154.99,  19.84,  2.08,  1.15),
+            (213.92,  19.18, -0.05,  1.23), (201.30, -11.16,  0.97, -0.23), (233.67,  26.71,  2.23, -0.02),
+            // 天蝎座、人马座与南鱼座（Antares, Graffias, Shaula, Kaus Australis, Nunki, Fomalhaut）
+            (247.35, -26.43,  1.06,  1.83), (240.08, -22.62,  2.32, -0.12), (263.40, -37.10,  1.63, -0.22),
+            (276.04, -34.38,  1.85, -0.03), (283.82, -26.30,  2.02, -0.22), (344.41, -29.62,  1.16,  0.09),
+            // 白羊、鲸鱼、天龙、武仙与飞马座导航星（Hamal, Diphda, Eltanin, Rasalgethi, Enif）
+            ( 31.79,  23.46,  2.00,  1.15), ( 10.90, -17.99,  2.02,  1.02), (269.15,  51.49,  2.23,  1.52),
+            (247.55,  21.49,  2.77,  0.94), (326.05,   9.88,  2.39,  1.52),
         ]
         for (idx, s) in namedBrightStars.enumerated() {
-            addStar(raHours: s.0, decDeg: s.1, lum: s.2, colorTemp: s.3, phase: Float(idx) * 0.7)
+            let flux = pow(Float(2.512), max(-1.6, min(2.5, 1.5 - s.vMag)))
+            let lum = min(2.75, max(0.65, 0.70 + 0.68 * pow(max(flux, 0.05), 0.58)))
+            let colorTemp: Float
+            if s.bv <= 0.0 {
+                colorTemp = 0.5 + min(1.0, max(0.0, -s.bv / 0.25)) * 0.5
+            } else {
+                colorTemp = 0.5 - min(1.0, max(0.0, s.bv / 1.85)) * 0.5
+            }
+            addStar(raHours: s.raDeg / 15.0, decDeg: s.decDeg, lum: lum, colorTemp: colorTemp, phase: Float(idx) * 0.7)
         }
+
+        // IAU 银道坐标系（用于 700 颗银道富集星野；其余 1,500 颗均匀全天分布）
+        let galZ = SIMD3<Float>(-0.867666, -0.198076,  0.455984)
+        let galX = SIMD3<Float>(-0.054876, -0.873437, -0.483835)
+        let galY = simd_normalize(simd_cross(galZ, galX))
 
         // 2,200 颗按银道面富集与视星等幂律分布的背景星野
         for i in 0..<2_200 {
@@ -260,9 +297,30 @@ public enum SonomaFogAndActorsBuilder {
             let u3 = SonomaNoise.hash2i(Int32(i), 3, seed: 8039)
             let u4 = SonomaNoise.hash2i(Int32(i), 4, seed: 8053)
 
-            let raHours = u1 * 24.0
-            let sinDec = max(-0.999, min(0.999, u2 * 2.0 - 1.0))
-            let decDeg = asin(sinDec) * 180.0 / .pi
+            let raHours: Float
+            let decDeg: Float
+            if i < 700 {
+                // 银道带高斯集中（|sin b| < ~0.25，沿银河带形成丰富星点层）
+                let u5 = SonomaNoise.hash2i(Int32(i), 5, seed: 8069)
+                let galLon = u1 * 2.0 * .pi
+                let z1 = max(1e-4, u2), z2 = u5
+                let gauss = sqrt(-2.0 * log(z1)) * cos(2.0 * .pi * z2)
+                let sinB = max(-0.98, min(0.98, gauss * 0.12))
+                let cosB = sqrt(max(0.0, 1.0 - sinB * sinB))
+                let eqDir = simd_normalize(
+                    galX * (cosB * cos(galLon)) +
+                    galY * (cosB * sin(galLon)) +
+                    galZ * sinB
+                )
+                var raRad = atan2(eqDir.y, eqDir.x)
+                if raRad < 0 { raRad += 2.0 * .pi }
+                raHours = raRad * 12.0 / .pi
+                decDeg = asin(max(-0.999, min(0.999, eqDir.z))) * 180.0 / .pi
+            } else {
+                raHours = u1 * 24.0
+                let sinDec = max(-0.999, min(0.999, u2 * 2.0 - 1.0))
+                decDeg = asin(sinDec) * 180.0 / .pi
+            }
 
             // 幂律亮度：绝大多数微暗星点缀天幕，少数中亮星勾勒层次
             let lum = 0.14 + 0.95 * pow(u3, 4.2)
