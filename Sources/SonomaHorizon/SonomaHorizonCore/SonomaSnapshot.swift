@@ -27,7 +27,7 @@ public struct SonomaSnapshot: Sendable {
     public let nightFactor: Float        // 0 = 白昼/斜阳，1 = 深夜
     public let goldenFactor: Float       // 0..1 晨昏琥珀金散射强度
     public let fogDensity: Float         // 0.35..1.35 右侧山谷平流雾浓度（清晨辐射冷却最浓，正午消散，傍晚海风回涌）
-    public let cloudDeckCoverage: Float  // 0.25..0.85 高空层积云覆盖率与地面游走云影对比度
+    public let cloudDeckCoverage: Float  // 0.19..0.70 高空层积云覆盖率与地面游走云影对比度（入夜自动疏透）
     public let windTime: Float           // 森林树梢、草坡与葡萄藤微风连续积分相位秒数
     public let cloudFogTime: Float       // 高空流云、地面云隙光斑与峡谷平流雾连续积分相位秒数
     public let hawkVisibility: Float     // 0..1 昼行红尾鵟可见度（太阳 <= -4° 归巢为 0；快进延时下平滑退场）
@@ -117,7 +117,7 @@ public enum SonomaSceneBuilder {
     public static let canonicalHorizonDate = Date(timeIntervalSince1970: 1_792_368_600)
 
     // 索诺玛山谷地理坐标（38.2919°N, 122.4580°W）；取景朝北偏西 (-12°)：
-    // 清晨朝阳从右侧雾谷升起穿透晨雾，下午至黄昏夕阳自然落在画面左上方完美复刻 Apple 原片，正午保持 >=42° 侧向立体雕塑光角！
+    // 清晨朝阳从右侧雾谷升起穿透晨雾，下午至黄昏夕阳自然落在画面左上方完美复刻 Apple 原片，正午平滑过渡至高仰角立体光！
     private static let valleyAzimuthOffsetRad: Double = SkySiteConfig.sonomaHorizon.sceneAzimuthOffsetDeg * .pi / 180.0
 
     public static func makeSnapshot(
@@ -175,26 +175,23 @@ public enum SonomaSceneBuilder {
             sceneTrueSunWorld = sky.sceneTrueSunDir
             let clampedEl = Float(max(sky.sunElevationRad, -2.5 * .pi / 180.0))
             var rawAz = Float(sky.sunAzimuthRad - valleyAzimuthOffsetRad)
-            // 归一化到 [-π, π]；当正午前后太阳靠近镜头正后方 (±π) 时，平滑保持 >=58° 侧向立体入射角，彻底杜绝正午平顺光死角！
+            // 归一化到 [-π, π]；正午前后太阳转至镜头后方 (±π) 时，平滑抬升等效入射仰角至 >=62° 高顶光，既避免平顺光死角又彻底消除 ±π 方位翻转跳变！
             while rawAz > .pi { rawAz -= 2.0 * .pi }
             while rawAz < -.pi { rawAz += 2.0 * .pi }
             let maxBackAngle: Float = 112.0 * .pi / 180.0
-            if abs(rawAz) > maxBackAngle {
-                let sgn: Float = rawAz >= 0 ? 1.0 : -1.0
-                rawAz = sgn * (maxBackAngle + tanh((abs(rawAz) - maxBackAngle) * 0.35) * 0.18)
-            }
+            let backMix = smoothstep(maxBackAngle, .pi, abs(rawAz))
+            let sculptedEl = max(clampedEl, 62.0 * .pi / 180.0)
+            let effEl = clampedEl + (sculptedEl - clampedEl) * backMix
             let twilightSunDir = simd_normalize(SIMD3<Float>(
-                sin(rawAz) * cos(clampedEl),
-                sin(clampedEl),
-                cos(rawAz) * cos(clampedEl)
+                sin(rawAz) * cos(effEl),
+                sin(effEl),
+                cos(rawAz) * cos(effEl)
             ))
-            let nightLightDir: SIMD3<Float>
-            if sky.moonDir.y > 0.015 && sky.moonIllumination > 0.03 {
-                let clampedMoonY = max(sky.moonDir.y, 0.08)
-                nightLightDir = simd_normalize(SIMD3<Float>(sky.moonDir.x, clampedMoonY, sky.moonDir.z))
-            } else {
-                nightLightDir = simd_normalize(SIMD3<Float>(-0.30, 0.68, 0.67))
-            }
+            let starlightDir = simd_normalize(SIMD3<Float>(-0.30, 0.68, 0.67))
+            let moonVisWeight = smoothstep(0.0, 0.08, sky.moonDir.y) * smoothstep(0.01, 0.06, sky.moonIllumination)
+            let moonLitDir = simd_normalize(SIMD3<Float>(sky.moonDir.x, max(sky.moonDir.y, 0.08), sky.moonDir.z))
+            let rawNight = simd_mix(starlightDir, moonLitDir, SIMD3<Float>(repeating: moonVisWeight))
+            let nightLightDir = simd_length_squared(rawNight) > 1e-6 ? simd_normalize(rawNight) : starlightDir
             let nightDirBlend = smoothstep(-5.5, -8.5, sunElDeg)
             if nightDirBlend <= 0.0 {
                 sunDir = twilightSunDir

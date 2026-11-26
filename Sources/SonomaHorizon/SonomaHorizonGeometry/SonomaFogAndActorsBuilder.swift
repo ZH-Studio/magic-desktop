@@ -207,7 +207,7 @@ public enum SonomaFogAndActorsBuilder {
         }
     }
 
-    // MARK: - J2000 真实亮星星座（70 颗导航星表）+ 2,200 颗银道富集恒星场
+    // MARK: - J2000 真实亮星星座（69 颗导航星表）+ 2,200 颗银道富集恒星场
 
     public static func buildStarFieldMesh() -> StarFieldMesh {
         var vertices: [SonomaStarVertex] = []
@@ -215,10 +215,8 @@ public enum SonomaFogAndActorsBuilder {
         vertices.reserveCapacity(2_350 * 4)
         indices.reserveCapacity(2_350 * 6)
 
-        func addStar(raHours: Float, decDeg: Float, lum: Float, colorTemp: Float, phase: Float) {
-            let ra = raHours * (15.0 * .pi / 180.0)
-            let dec = decDeg * (.pi / 180.0)
-            let dir = SIMD3<Float>(cos(dec) * cos(ra), cos(dec) * sin(ra), sin(dec))
+        func addStar(eqDir: SIMD3<Float>, lum: Float, colorTemp: Float, phase: Float) {
+            let dir = simd_normalize(eqDir)
             let eq = SIMD4<Float>(dir.x, dir.y, dir.z, lum)
             let base = UInt32(vertices.count)
             let corners: [SIMD2<Float>] = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
@@ -231,7 +229,14 @@ public enum SonomaFogAndActorsBuilder {
             indices.append(contentsOf: [base, base + 1, base + 2, base, base + 2, base + 3])
         }
 
-        // J2000 70 颗全天主要亮星与导航星座（Yale Bright Star Catalog 实测 RA_deg / Dec_deg / Vmag / B-V 色指数）
+        func addStar(raHours: Float, decDeg: Float, lum: Float, colorTemp: Float, phase: Float) {
+            let ra = raHours * (15.0 * .pi / 180.0)
+            let dec = decDeg * (.pi / 180.0)
+            let dir = SIMD3<Float>(cos(dec) * cos(ra), cos(dec) * sin(ra), sin(dec))
+            addStar(eqDir: dir, lum: lum, colorTemp: colorTemp, phase: phase)
+        }
+
+        // J2000 69 颗全天主要亮星与导航星座（Yale Bright Star Catalog 实测 RA_deg / Dec_deg / Vmag / B-V 色指数）
         let namedBrightStars: [(raDeg: Float, decDeg: Float, vMag: Float, bv: Float)] = [
             // 小熊座（Polaris, Kochab, Pherkad）
             ( 37.95,  89.26,  1.98,  0.60), (222.68,  74.16,  2.08,  1.47), (230.18,  71.83,  3.05,  0.06),
@@ -242,7 +247,7 @@ public enum SonomaFogAndActorsBuilder {
             // 仙后座（标志性 W 五星）
             (  2.29,  59.15,  2.27,  0.34), ( 10.13,  56.54,  2.23,  1.17), ( 14.18,  60.72,  2.47, -0.15),
             ( 21.45,  60.24,  2.68,  0.13), ( 28.60,  63.67,  3.37, -0.15),
-            // 夏季大三角与天鹅座北十字（Vega, Altair, Deneb, Sadr, Albireo, Gienah, Delta Cyg）
+            // 夏季大三角与天鹅座北十字（Vega, Altair, Deneb, Sadr, Albireo, Delta Cyg, Gienah）
             (279.23,  38.78,  0.03,  0.00), (297.70,   8.87,  0.77,  0.22), (310.36,  45.28,  1.25,  0.09),
             (305.56,  40.26,  2.20,  0.67), (292.68,  27.96,  3.08,  1.13), (296.24,  45.13,  2.87, -0.03),
             (311.55,  33.97,  2.46,  1.03),
@@ -266,15 +271,15 @@ public enum SonomaFogAndActorsBuilder {
             // 狮子座、牧夫座与室女座（Regulus, Denebola, Algieba, Arcturus, Spica, Alphecca）
             (152.09,  11.97,  1.35, -0.11), (177.26,  14.57,  2.14,  0.09), (154.99,  19.84,  2.08,  1.15),
             (213.92,  19.18, -0.05,  1.23), (201.30, -11.16,  0.97, -0.23), (233.67,  26.71,  2.23, -0.02),
-            // 天蝎座、人马座与南鱼座（Antares, Graffias, Shaula, Kaus Australis, Nunki, Fomalhaut）
+            // 天蝎座、人马座与南鱼座（Antares, Dschubba, Shaula, Kaus Australis, Nunki, Fomalhaut）
             (247.35, -26.43,  1.06,  1.83), (240.08, -22.62,  2.32, -0.12), (263.40, -37.10,  1.63, -0.22),
             (276.04, -34.38,  1.85, -0.03), (283.82, -26.30,  2.02, -0.22), (344.41, -29.62,  1.16,  0.09),
-            // 白羊、鲸鱼、天龙、武仙与飞马座导航星（Hamal, Diphda, Eltanin, Rasalgethi, Enif）
+            // 白羊、鲸鱼、天龙、武仙与飞马座导航星（Hamal, Diphda, Eltanin, Kornephoros, Enif）
             ( 31.79,  23.46,  2.00,  1.15), ( 10.90, -17.99,  2.02,  1.02), (269.15,  51.49,  2.23,  1.52),
             (247.55,  21.49,  2.77,  0.94), (326.05,   9.88,  2.39,  1.52),
         ]
         for (idx, s) in namedBrightStars.enumerated() {
-            let flux = pow(Float(2.512), max(-1.6, min(2.5, 1.5 - s.vMag)))
+            let flux = pow(Float(2.512), max(-2.5, min(2.5, 1.5 - s.vMag)))
             let lum = min(2.75, max(0.65, 0.70 + 0.68 * pow(max(flux, 0.05), 0.58)))
             let colorTemp: Float
             if s.bv <= 0.0 {
@@ -297,8 +302,10 @@ public enum SonomaFogAndActorsBuilder {
             let u3 = SonomaNoise.hash2i(Int32(i), 3, seed: 8039)
             let u4 = SonomaNoise.hash2i(Int32(i), 4, seed: 8053)
 
-            let raHours: Float
-            let decDeg: Float
+            // 幂律亮度：绝大多数微暗星点缀天幕，少数中亮星勾勒层次
+            let lum = 0.14 + 0.95 * pow(u3, 4.2)
+            let temp = u4
+
             if i < 700 {
                 // 银道带高斯集中（|sin b| < ~0.25，沿银河带形成丰富星点层）
                 let u5 = SonomaNoise.hash2i(Int32(i), 5, seed: 8069)
@@ -312,20 +319,13 @@ public enum SonomaFogAndActorsBuilder {
                     galY * (cosB * sin(galLon)) +
                     galZ * sinB
                 )
-                var raRad = atan2(eqDir.y, eqDir.x)
-                if raRad < 0 { raRad += 2.0 * .pi }
-                raHours = raRad * 12.0 / .pi
-                decDeg = asin(max(-0.999, min(0.999, eqDir.z))) * 180.0 / .pi
+                addStar(eqDir: eqDir, lum: lum, colorTemp: temp, phase: Float(i) * 0.37)
             } else {
-                raHours = u1 * 24.0
+                let raHours = u1 * 24.0
                 let sinDec = max(-0.999, min(0.999, u2 * 2.0 - 1.0))
-                decDeg = asin(sinDec) * 180.0 / .pi
+                let decDeg = asin(sinDec) * 180.0 / .pi
+                addStar(raHours: raHours, decDeg: decDeg, lum: lum, colorTemp: temp, phase: Float(i) * 0.37)
             }
-
-            // 幂律亮度：绝大多数微暗星点缀天幕，少数中亮星勾勒层次
-            let lum = 0.14 + 0.95 * pow(u3, 4.2)
-            let temp = u4
-            addStar(raHours: raHours, decDeg: decDeg, lum: lum, colorTemp: temp, phase: Float(i) * 0.37)
         }
 
         return StarFieldMesh(vertices: vertices, indices: indices)
