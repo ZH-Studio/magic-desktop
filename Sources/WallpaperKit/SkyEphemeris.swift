@@ -2,7 +2,7 @@ import Foundation
 import simd
 
 /// 观测站地理与方位标定参数（支持白昼地理取景方位与夜间天球观星方位独立解耦）。
-public struct SkySiteConfig: Sendable {
+public struct SkySiteConfig: Sendable, Equatable {
     public let latitudeDeg: Double
     public let solarTimeMeridianOffsetHours: Double
     public let sceneAzimuthOffsetDeg: Double
@@ -38,7 +38,7 @@ public struct SkySiteConfig: Sendable {
 }
 
 /// 统一天球坐标与 Meeus 月相历算结果（白昼太阳方向与西南向观星标架正交自洽）。
-public struct SkyEphemerisState: Sendable {
+public struct SkyEphemerisState: Sendable, Equatable {
     public let sunElevationRad: Double
     public let sunAzimuthRad: Double
     public let sunElevationDeg: Double
@@ -85,10 +85,11 @@ public enum SkyEphemeris {
 
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = timeZone
-        let comps = cal.dateComponents([.hour, .minute, .second], from: date)
+        let comps = cal.dateComponents([.hour, .minute, .second, .nanosecond], from: date)
         let localHours = Double(comps.hour ?? 12)
             + Double(comps.minute ?? 0) / 60.0
             + Double(comps.second ?? 0) / 3600.0
+            + Double(comps.nanosecond ?? 0) / 3_600_000_000_000.0
 
         let bRad = 2.0 * .pi * (n - 81.0) / 365.0
         let eotMinutes = 9.87 * sin(2.0 * bRad) - 7.53 * cos(bRad) - 1.5 * sin(bRad)
@@ -176,7 +177,7 @@ public enum SkyEphemeris {
         let mEnuU = (cosLat * cosLST) * moonEqX + (cosLat * sinLST) * moonEqY + sinLat * moonEqZ
         let mEnuN = (-sinLat * cosLST) * moonEqX + (-sinLat * sinLST) * moonEqY + cosLat * moonEqZ
         var mAzDeg = atan2(mEnuE, mEnuN) * 180.0 / .pi
-        if mAzDeg < 0 { mAzDeg += 360.0 }
+        if mAzDeg < 0 { mAzDeg += 360.0 } else if mAzDeg == 0 { mAzDeg = 0.0 }
         let mElDeg = asin(max(-1.0, min(1.0, mEnuU))) * 180.0 / .pi
 
         // 真实月相照明比例（0=新月，0.5=上下弦月，1=满月）
@@ -184,7 +185,7 @@ public enum SkyEphemeris {
         let moonIllum = Float(max(0.0, min(1.0, 0.5 * (1.0 + cosElong))))
 
         var sunAzDeg = az * 180.0 / .pi
-        if sunAzDeg < 0 { sunAzDeg += 360.0 }
+        if sunAzDeg < 0 { sunAzDeg += 360.0 } else if sunAzDeg == 0 { sunAzDeg = 0.0 }
 
         return SkyEphemerisState(
             sunElevationRad: el,
