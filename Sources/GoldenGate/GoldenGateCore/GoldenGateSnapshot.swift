@@ -1,5 +1,6 @@
 import Foundation
 import simd
+import WallpaperKit
 
 /// 金门场景全物理状态快照：由当前时间精确驱动三维日照轨迹、大气散射色温、月光夜灯以及 NOAA 混合半日潮潮位。
 public struct GoldenGateSnapshot: Sendable {
@@ -38,8 +39,9 @@ public struct GoldenGateSnapshot: Sendable {
     public let eqAxisZ: SIMD3<Float>     // Dec=+90° 北天极（北极星轴心）在当前场景世界系中的三维单位向量
     public let moonDir: SIMD3<Float>     // 月球在当前场景世界系中的真实三维单位方向（y > 0 即位于地平线以上）
     public let moonIllumination: Float   // 真实朔望月相照明比（0 = 新月朔，0.5 = 上/下弦月，1 = 满月望）
-    public let trueSunDir: SIMD3<Float>  // 未截断的真实太阳三维世界方向（驱动月球 3D 球面真实弯月/凸月/满月明暗界线）
-    public let nightSkyClarity: Float    // 夜空银河与星系清晰度（无月晴夜 = 1.0，满月当空受月光散射压制为 ~0.42）
+    public let trueSunDir: SIMD3<Float>  // 与 moonDir 同标架（西南观星标架）的真实太阳三维世界方向（驱动月球 3D 球面明暗界线）
+    public let sceneTrueSunDir: SIMD3<Float> // 白昼地理取景标架下的未截断真实太阳三维世界方向（驱动白昼太阳圆盘）
+    public let nightSkyClarity: Float    // 夜空银河与星系清晰度（无月晴夜 = 1.0，满月当空受月光散射压制为 0.64）
 
     public init(
         cameraPos: SIMD3<Float>,
@@ -73,6 +75,7 @@ public struct GoldenGateSnapshot: Sendable {
         moonDir: SIMD3<Float> = SIMD3<Float>(-0.4, -0.5, 0.7),
         moonIllumination: Float = 0.5,
         trueSunDir: SIMD3<Float>? = nil,
+        sceneTrueSunDir: SIMD3<Float>? = nil,
         nightSkyClarity: Float = 1.0
     ) {
         self.cameraPos = cameraPos
@@ -106,6 +109,7 @@ public struct GoldenGateSnapshot: Sendable {
         self.moonDir = moonDir
         self.moonIllumination = moonIllumination
         self.trueSunDir = trueSunDir ?? sunDir
+        self.sceneTrueSunDir = sceneTrueSunDir ?? sunDir
         self.nightSkyClarity = nightSkyClarity
     }
 }
@@ -114,9 +118,8 @@ public enum GoldenGateSceneBuilder {
     /// 经典原片定格时间戳（哨兵时刻：精确锁定 Apple `Golden Gate Sunset` 的夕阳方位与中低潮露滩水位）
     public static let canonicalSunsetDate = Date(timeIntervalSince1970: 1_772_330_700)
 
-    // 金门海峡纬度 37.8199°N；桥轴线相对真北偏西约 14°
-    private static let latitudeRad: Double = 37.8199 * .pi / 180.0
-    private static let bridgeAzimuthOffsetRad: Double = -14.0 * .pi / 180.0
+    // 金门海峡桥轴线相对真北偏西约 14°（委托 WallpaperKit.SkySiteConfig.goldenGate 统一标定）
+    private static let bridgeAzimuthOffsetRad: Double = SkySiteConfig.goldenGate.sceneAzimuthOffsetDeg * .pi / 180.0
 
     public static func makeSnapshot(
         simDate: Date,
@@ -163,21 +166,24 @@ public enum GoldenGateSceneBuilder {
         let up = simd_normalize(simd_cross(forward, right))
         let tanHalfFovY = tan(fovYDeg * 0.5 * .pi / 180.0)
 
-        // 3. 实时 J2000 天球赤道基向量、三维太阳轨迹与 Meeus 真实月球轨道/月相历算
+        // 3. 实时 J2000 天球赤道基向量、白昼三维太阳轨迹与西南向观星标架下的 Meeus 月球轨道/月相历算
         let sky = celestialState(at: simDate, timeZone: timeZone)
         let sunDir: SIMD3<Float>
         let sunElDeg: Float
         let trueSunWorld: SIMD3<Float>
+        let sceneTrueSunWorld: SIMD3<Float>
         if isCanonicalSunset {
             let el: Float = 2.4 * .pi / 180.0
             let az: Float = -54.0 * .pi / 180.0
             let d = simd_normalize(SIMD3<Float>(sin(az) * cos(el), sin(el), cos(az) * cos(el)))
             sunDir = d
             trueSunWorld = d
+            sceneTrueSunWorld = d
             sunElDeg = 2.4
         } else {
             sunElDeg = Float(sky.sunElevationRad * 180.0 / .pi)
-            trueSunWorld = sky.trueSunDir
+            trueSunWorld = sky.moonLitSunDir
+            sceneTrueSunWorld = sky.sceneTrueSunDir
             if sunElDeg >= -6.5 {
                 let clampedEl = Float(max(sky.sunElevationRad, -3.5 * .pi / 180.0))
                 let sceneAz = Float(sky.sunAzimuthRad - bridgeAzimuthOffsetRad)
@@ -186,33 +192,35 @@ public enum GoldenGateSceneBuilder {
                     sin(clampedEl),
                     cos(sceneAz) * cos(clampedEl)
                 ))
-            } else if sky.moonDir.y > 0.02 {
-                // 深夜且月亮在海平面以上：场景海面银波与礁石轮廓直接由天空中真实位置的月亮照亮！
+            } else if sky.moonDir.y > 0.015 && sky.moonIllumination > 0.03 {
+                // 深夜且月亮在海平面以上：场景海面银波与礁石轮廓直接由天空中真实位置的月亮照亮
                 let clampedMoonY = max(sky.moonDir.y, 0.06)
                 sunDir = simd_normalize(SIMD3<Float>(sky.moonDir.x, clampedMoonY, sky.moonDir.z))
             } else {
-                // 无月晴夜（新月或月亮已落海）：采用微弱天顶星光漫射方向，不在海面画假月光柱
+                // 无月晴夜（新月或月亮已落海）：采用高空星光漫射方向，不在海面画假月光柱
                 sunDir = simd_normalize(SIMD3<Float>(-0.25, 0.65, 0.72))
             }
         }
 
         // 4. 基于太阳三维方位与夜间真实月光强度计算全物理大气色板
         var palette = computeAtmospherePalette(sunElevationDeg: sunElDeg, sunDir: sunDir)
-        let moonAboveWeight = smoothstep(-0.01, 0.14, sky.moonDir.y)
-        let activeMoonLight = moonAboveWeight * pow(sky.moonIllumination, 1.25)
+        let moonAboveWeight = smoothstep(-0.015, 0.16, sky.moonDir.y)
+        let activeMoonLight = moonAboveWeight * pow(sky.moonIllumination, 1.15)
         if palette.nightFactor > 0.05 && !isCanonicalSunset {
-            // 夜晚月光直射强度与夜空散射亮度严格随真实月相与月亮仰角变化：满月皎洁银亮，无月夜深邃墨黑、星河最璀璨！
+            // 无月晴夜保持清透深蓝夜空与礁石岸线轮廓；月升起后随真实月相与仰角叠加清冷银白月辉
             let nightBlend = smoothstep(0.25, 0.95, palette.nightFactor)
-            let moonDirectScale = 0.06 + 1.25 * activeMoonLight
-            palette.sunColor = simd_mix(palette.sunColor, palette.sunColor * moonDirectScale, SIMD3<Float>(repeating: nightBlend))
-            let moonSkyGlow = SIMD3<Float>(0.014, 0.022, 0.042) * activeMoonLight * nightBlend
+            let moonSunBoost = SIMD3<Float>(0.88, 1.04, 1.38) * activeMoonLight
+            palette.sunColor = simd_mix(palette.sunColor, palette.sunColor * 0.85 + moonSunBoost, SIMD3<Float>(repeating: nightBlend))
+            let moonSkyGlow = SIMD3<Float>(0.026, 0.040, 0.074) * activeMoonLight * nightBlend
             palette.zenithWest  += moonSkyGlow * 0.75
             palette.zenithEast  += moonSkyGlow * 0.75
             palette.horizonWest += moonSkyGlow * 1.15
             palette.horizonEast += moonSkyGlow * 1.05
-            palette.ambientSky  += moonSkyGlow * 0.95
+            palette.hazeWarm    += moonSkyGlow * 0.85
+            palette.hazeCool    += moonSkyGlow * 0.95
+            palette.ambientSky  += moonSkyGlow * 1.45
         }
-        let nightSkyClarity: Float = 1.0 - 0.56 * activeMoonLight
+        let nightSkyClarity: Float = 1.0 - 0.36 * activeMoonLight
 
         // 5. 西部海鸥昼行性生物钟（Diurnal Ecology）：日落后民用暮光末期（太阳 <= -4.0°）全部归巢栖息，夜间绝无飞鸟！
         let diurnalBirdFactor = isCanonicalSunset ? Float(1.0) : smoothstep(-4.0, 1.2, sunElDeg)
@@ -250,6 +258,7 @@ public enum GoldenGateSceneBuilder {
             moonDir: sky.moonDir,
             moonIllumination: sky.moonIllumination,
             trueSunDir: trueSunWorld,
+            sceneTrueSunDir: sceneTrueSunWorld,
             nightSkyClarity: nightSkyClarity
         )
     }
@@ -284,12 +293,14 @@ public enum GoldenGateSceneBuilder {
         return (clampedH, energy)
     }
 
-    // MARK: - 实时本地天球坐标变换、太阳位置与 Meeus 月球轨道/月相历算
+    // MARK: - 实时本地天球坐标变换、太阳位置与 Meeus 月球轨道/月相历算（委托 WallpaperKit.SkyEphemeris）
 
     public struct CelestialState: Sendable {
         public let sunElevationRad: Double
         public let sunAzimuthRad: Double
         public let trueSunDir: SIMD3<Float>
+        public let sceneTrueSunDir: SIMD3<Float>
+        public let moonLitSunDir: SIMD3<Float>
         public let eqAxisX: SIMD3<Float>
         public let eqAxisY: SIMD3<Float>
         public let eqAxisZ: SIMD3<Float>
@@ -305,117 +316,23 @@ public enum GoldenGateSceneBuilder {
         return (s.sunElevationRad, s.sunAzimuthRad)
     }
 
-    /// 一次性精确解算当前时刻本地恒星时（LST）、J2000 天球正交基向量、太阳地平坐标及 Meeus 月球三维方位与月相。
+    /// 委托共享 `SkyEphemeris` 解算金门站 J2000 天球赤道基向量、白昼太阳地平坐标及西南观星标架下的 Meeus 月球方位与月相。
     public static func celestialState(
         at date: Date,
         timeZone: TimeZone = .current
     ) -> CelestialState {
-        let jd = date.timeIntervalSince1970 / 86400.0 + 2440587.5
-        let n = jd - 2451545.0
-        let tCent = n / 36525.0
-        let deg2rad = Double.pi / 180.0
-
-        // 1. 太阳赤经、赤纬与均时差（Equation of Time）
-        let meanLonDeg = fmod(280.460 + 0.9856474 * n, 360.0)
-        let meanAnomRad = fmod(357.528 + 0.9856003 * n, 360.0) * deg2rad
-        let sunEclLonRad = (meanLonDeg + 1.915 * sin(meanAnomRad) + 0.020 * sin(2.0 * meanAnomRad)) * deg2rad
-        let obliqRad = (23.43929 - 0.01300 * tCent) * deg2rad
-
-        let sinDec = sin(obliqRad) * sin(sunEclLonRad)
-        let dec = asin(max(-1.0, min(1.0, sinDec)))
-        let sunRA = atan2(cos(obliqRad) * sin(sunEclLonRad), cos(sunEclLonRad))
-
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = timeZone
-        let comps = cal.dateComponents([.hour, .minute, .second], from: date)
-        let localHours = Double(comps.hour ?? 12)
-                       + Double(comps.minute ?? 0) / 60.0
-                       + Double(comps.second ?? 0) / 3600.0
-
-        let bRad = 2.0 * .pi * (n - 81.0) / 365.0
-        let eotMinutes = 9.87 * sin(2.0 * bRad) - 7.53 * cos(bRad) - 1.5 * sin(bRad)
-        let solarTimeHours = localHours + eotMinutes / 60.0 - 0.22
-        let ha = (solarTimeHours - 12.0) * (15.0 * deg2rad)
-
-        // 与真太阳时严格自洽的本地恒星时 LST = RA_sun + HA_sun（保证四季星空与昼夜时刻 100% 吻合！）
-        let lst = sunRA + ha
-
-        let sinEl = sin(latitudeRad) * sin(dec) + cos(latitudeRad) * cos(dec) * cos(ha)
-        let el = asin(max(-1.0, min(1.0, sinEl)))
-        let yAz = -sin(ha) * cos(dec)
-        let xAz = sin(dec) * cos(latitudeRad) - cos(dec) * sin(latitudeRad) * cos(ha)
-        let az = atan2(yAz, xAz)
-
-        // 2. 构造 J2000 赤道基向量在场景世界空间 (X, Y, Z) 中的三维方向（严格正交矩阵）
-        let cosLat = cos(latitudeRad), sinLat = sin(latitudeRad)
-        let cosLST = cos(lst), sinLST = sin(lst)
-        let cosOff = cos(bridgeAzimuthOffsetRad), sinOff = sin(bridgeAzimuthOffsetRad)
-
-        func enuToWorld(e: Double, u: Double, north: Double) -> SIMD3<Float> {
-            let wx = e * cosOff - north * sinOff
-            let wy = u
-            let wz = north * cosOff + e * sinOff
-            return simd_normalize(SIMD3<Float>(Float(wx), Float(wy), Float(wz)))
-        }
-
-        let eqAxisX = enuToWorld(e: -sinLST, u: cosLat * cosLST, north: -sinLat * cosLST)
-        let eqAxisY = enuToWorld(e:  cosLST, u: cosLat * sinLST, north: -sinLat * sinLST)
-        let eqAxisZ = enuToWorld(e:  0.0,    u: sinLat,          north:  cosLat)
-
-        func eqToWorld(_ qx: Double, _ qy: Double, _ qz: Double) -> SIMD3<Float> {
-            simd_normalize(eqAxisX * Float(qx) + eqAxisY * Float(qy) + eqAxisZ * Float(qz))
-        }
-
-        let sunEqX = cos(sunEclLonRad)
-        let sunEqY = cos(obliqRad) * sin(sunEclLonRad)
-        let sunEqZ = sin(obliqRad) * sin(sunEclLonRad)
-        let trueSunWorld = eqToWorld(sunEqX, sunEqY, sunEqZ)
-
-        // 3. Meeus 月球黄道轨道历算（含主椭圆差、出差、二均差与交点黄纬，精度 < 0.3°）
-        func normRad(_ deg: Double) -> Double {
-            var d = fmod(deg, 360.0)
-            if d < 0 { d += 360.0 }
-            return d * deg2rad
-        }
-        let Lp = normRad(218.31645 + 481267.88123 * tCent)
-        let D  = normRad(297.85020 + 445267.11140 * tCent)
-        let M  = normRad(357.52911 +  35999.05029 * tCent)
-        let Mp = normRad(134.96340 + 477198.86751 * tCent)
-        let F  = normRad( 93.27210 + 483202.01753 * tCent)
-
-        let moonLonRad = Lp
-            + (6.28877 * sin(Mp)
-             + 1.27402 * sin(2.0 * D - Mp)
-             + 0.65831 * sin(2.0 * D)
-             + 0.21362 * sin(2.0 * Mp)
-             - 0.18512 * sin(M)
-             - 0.11433 * sin(2.0 * F)) * deg2rad
-
-        let moonLatRad = (5.12812 * sin(F)
-                        + 0.28060 * sin(Mp + F)
-                        + 0.27769 * sin(Mp - F)
-                        + 0.17324 * sin(2.0 * D - F)) * deg2rad
-
-        let cosB = cos(moonLatRad), sinB = sin(moonLatRad)
-        let cosL = cos(moonLonRad), sinL = sin(moonLonRad)
-        let moonEqX = cosB * cosL
-        let moonEqY = cos(obliqRad) * cosB * sinL - sin(obliqRad) * sinB
-        let moonEqZ = sin(obliqRad) * cosB * sinL + cos(obliqRad) * sinB
-        let moonWorld = eqToWorld(moonEqX, moonEqY, moonEqZ)
-
-        // 真实月相照明比例（0=新月，0.5=上下弦月，1=满月）
-        let cosElong = -(sunEqX * moonEqX + sunEqY * moonEqY + sunEqZ * moonEqZ)
-        let moonIllum = Float(max(0.0, min(1.0, 0.5 * (1.0 + cosElong))))
-
+        let sky = SkyEphemeris.compute(at: date, timeZone: timeZone, site: .goldenGate)
         return CelestialState(
-            sunElevationRad: el,
-            sunAzimuthRad: az,
-            trueSunDir: trueSunWorld,
-            eqAxisX: eqAxisX,
-            eqAxisY: eqAxisY,
-            eqAxisZ: eqAxisZ,
-            moonDir: moonWorld,
-            moonIllumination: moonIllum
+            sunElevationRad: sky.sunElevationRad,
+            sunAzimuthRad: sky.sunAzimuthRad,
+            trueSunDir: sky.moonLitSunDir,
+            sceneTrueSunDir: sky.sceneTrueSunDir,
+            moonLitSunDir: sky.moonLitSunDir,
+            eqAxisX: sky.eqAxisX,
+            eqAxisY: sky.eqAxisY,
+            eqAxisZ: sky.eqAxisZ,
+            moonDir: sky.moonDir,
+            moonIllumination: sky.moonIllumination
         )
     }
 
@@ -516,16 +433,16 @@ public enum GoldenGateSceneBuilder {
             goldenFactor: 0.35
         )
 
-        // 夜晚：保留清透海上月光与微弱旧金山城市天际漫射，让礁石、海浪银波与大桥夜景灯光层次分明！
+        // 夜晚：无月晴夜保留清晰可见的深蓝夜空、海崖礁石轮廓与旧金山城区微暖夜空辉光；有月夜进一步叠加月银清辉
         let night = AtmospherePalette(
-            sunColor:     SIMD3<Float>(0.22, 0.28, 0.42),   // 清冷海上月光直射
-            zenithWest:   SIMD3<Float>(0.008, 0.014, 0.036),
-            zenithEast:   SIMD3<Float>(0.012, 0.018, 0.042),
-            horizonWest:  SIMD3<Float>(0.024, 0.036, 0.068),
-            horizonEast:  SIMD3<Float>(0.042, 0.040, 0.062),// 东侧旧金山城区微暖夜空辉光
-            hazeWarm:     SIMD3<Float>(0.038, 0.042, 0.065),
-            hazeCool:     SIMD3<Float>(0.022, 0.030, 0.052),
-            ambientSky:   SIMD3<Float>(0.038, 0.052, 0.088),
+            sunColor:     SIMD3<Float>(0.11, 0.14, 0.24),
+            zenithWest:   SIMD3<Float>(0.015, 0.026, 0.062),
+            zenithEast:   SIMD3<Float>(0.020, 0.032, 0.070),
+            horizonWest:  SIMD3<Float>(0.038, 0.056, 0.105),
+            horizonEast:  SIMD3<Float>(0.062, 0.064, 0.102),
+            hazeWarm:     SIMD3<Float>(0.068, 0.076, 0.112),
+            hazeCool:     SIMD3<Float>(0.042, 0.060, 0.098),
+            ambientSky:   SIMD3<Float>(0.105, 0.138, 0.215),
             nightFactor:  1.0,
             goldenFactor: 0.0
         )

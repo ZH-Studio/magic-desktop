@@ -37,6 +37,7 @@ let package = Package(
         // MARK: - 壁纸包 2：金门日落（独立目录层次 Sources/GoldenGate/）
         .target(
             name: "GoldenGateCore",
+            dependencies: ["WallpaperKit"],
             path: "Sources/GoldenGate/GoldenGateCore"
         ),
         .target(
@@ -59,6 +60,7 @@ let package = Package(
         // MARK: - 壁纸包 3：索诺玛天际（独立目录层次 Sources/SonomaHorizon/）
         .target(
             name: "SonomaHorizonCore",
+            dependencies: ["WallpaperKit"],
             path: "Sources/SonomaHorizon/SonomaHorizonCore"
         ),
         .target(

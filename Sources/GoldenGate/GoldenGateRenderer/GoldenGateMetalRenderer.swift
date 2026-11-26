@@ -109,6 +109,7 @@ public final class GoldenGateMetalRenderer {
         var hazeWarm: SIMD4<Float>
         var hazeCool: SIMD4<Float>
         var ambientSky: SIMD4<Float>
+        var sceneTrueSunDir: SIMD4<Float> // xyz=白昼地理取景标架下的未截断真实太阳三维方向
     }
 
     public init?(device explicitDevice: MTLDevice? = nil, bundle explicitBundle: Bundle? = nil) {
@@ -515,7 +516,8 @@ public final class GoldenGateMetalRenderer {
             skyHorizonEast: pack(snapshot.skyHorizonEast),
             hazeWarm: pack(snapshot.hazeWarmColor),
             hazeCool: pack(snapshot.hazeCoolColor),
-            ambientSky: pack(snapshot.ambientSkyColor)
+            ambientSky: pack(snapshot.ambientSkyColor),
+            sceneTrueSunDir: pack(snapshot.sceneTrueSunDir)
         )
     }
 
