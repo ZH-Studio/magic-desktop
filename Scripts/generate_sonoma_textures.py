@@ -133,60 +133,78 @@ def build_soil_grass_textures(n: int):
 
 
 def build_foliage_clusters_texture(n: int):
-    print("正在烘焙植物学分叉松针大枝与碎橡叶枝簇图集 sh_foliage_clusters ...")
+    print("正在烘焙植物学羽状分叉红杉松针枝与多团簇裂叶橡树枝簇图集 sh_foliage_clusters ...")
     rng = np.random.default_rng(4109)
 
-    # 1. R 通道：海岸红杉/道格拉斯冷杉真实羽状分叉松针大枝卡片 (v=0 枝根 -> v=0.92 枝梢, 四周留空防缠绕)
+    # 1. R 通道：海岸红杉/道格拉斯冷杉真实修长锥形羽状松针枝席 (v=0.06 枝根 -> v=0.95 纤细枝尖)
+    # 摒弃半圆蒲扇形！采用中央微弯主枝轴 + 两侧长短交错二三级斜生细针小枝，形成尖削参差的真实松柏羽枝轮廓！
     rw_img = Image.new("L", (n, n), 0)
     rw_draw = ImageDraw.Draw(rw_img)
 
-    def draw_needle_spray(x0, y0, angle, length, needle_len, density_mul=1.0):
-        steps = max(14, int(length / 4.5))
-        pts = []
+    def draw_fine_needle_twig(x0, y0, angle, length, needle_len, lum_scale=1.0):
+        steps = max(10, int(length / 3.8))
         cur_x, cur_y = x0, y0
-        cur_ang = angle
-        for s in range(steps + 1):
+        cur_a = angle
+        pts = [(cur_x, cur_y)]
+        for s in range(1, steps + 1):
             t = s / steps
-            pts.append((cur_x, cur_y))
-            # 细小枝条微弯
-            cur_ang += (rng.random() - 0.5) * 0.07
+            cur_a += (rng.random() - 0.5) * 0.08
             step_d = length / steps
-            cur_x += math.cos(cur_ang) * step_d
-            cur_y += math.sin(cur_ang) * step_d
-            if s >= 1:
-                taper = math.sin(min(1.0, t * 1.15) * math.pi * 0.88) * 0.85 + 0.15
-                n_len = needle_len * taper * (0.78 + 0.44 * rng.random())
-                # 海岸红杉特征：小枝两侧呈羽状斜向前方 (约 38°~52°) 密生扁平针叶
-                for side in (-1.0, 1.0):
-                    for sub in range(2):
-                        na = cur_ang + side * (0.68 + 0.22 * rng.random()) + (sub - 0.5) * 0.12
-                        nx = cur_x + math.cos(na) * n_len
-                        ny = cur_y + math.sin(na) * n_len
-                        lum = int((165 + 85 * rng.random()) * density_mul)
-                        rw_draw.line([(cur_x, cur_y), (nx, ny)], fill=min(255, lum), width=max(2, n // 340))
-        if len(pts) >= 2:
-            rw_draw.line(pts, fill=int(215 * density_mul), width=max(2, n // 260))
-
-    # 主枝丛从基部 (0.50*n, 0.10*n) 放射生出 38 条参差细密小羽枝，每根小羽枝密生毫米级细松针（消除粗大扇叶感，呈现真实航拍毛茸茸千针树丛！）
-    for b in range(38):
-        fb = b / 37.0
-        base_ang = math.pi * 0.14 + fb * math.pi * 0.72 + (rng.random() - 0.5) * 0.12
-        start_r = n * (0.03 + 0.12 * rng.random())
-        sx = n * 0.50 + math.cos(base_ang) * start_r * 0.55
-        sy = n * 0.14 + math.sin(base_ang) * start_r * 0.45 + fb * n * 0.06
-        b_len = n * (0.28 + 0.16 * math.sin(fb * math.pi) + 0.12 * rng.random())
-        draw_needle_spray(sx, sy, base_ang, b_len, needle_len=n * 0.018, density_mul=0.92)
-        # 二级分叉细松针刷
-        for sub_t in (0.36, 0.68):
-            mx = sx + math.cos(base_ang) * (b_len * sub_t)
-            my = sy + math.sin(base_ang) * (b_len * sub_t)
+            cur_x += math.cos(cur_a) * step_d
+            cur_y += math.sin(cur_a) * step_d
+            pts.append((cur_x, cur_y))
+            env = math.sin(min(1.0, t * 1.12) * math.pi * 0.86) * 0.82 + 0.18
+            nl = needle_len * env * (0.72 + 0.52 * rng.random())
+            # 海岸红杉二列羽状扁平针叶：沿小枝两侧呈 40°~58° 紧密排列
             for side in (-1.0, 1.0):
-                sa = base_ang + side * (0.42 + 0.24 * rng.random())
-                draw_needle_spray(mx, my, sa, b_len * (0.48 - 0.18 * sub_t), needle_len=n * 0.014, density_mul=0.86)
+                for k in range(2):
+                    na = cur_a + side * (0.72 + 0.26 * rng.random()) + (k - 0.5) * 0.14
+                    nx = cur_x + math.cos(na) * nl
+                    ny = cur_y + math.sin(na) * nl
+                    if 0.04 * n < nx < 0.96 * n and 0.04 * n < ny < 0.96 * n:
+                        lum = int(min(255, (155 + 95 * rng.random()) * lum_scale))
+                        rw_draw.line([(cur_x, cur_y), (nx, ny)], fill=lum, width=max(1, n // 420))
+        if len(pts) >= 2:
+            rw_draw.line(pts, fill=int(min(255, 205 * lum_scale)), width=max(2, n // 340))
 
-    rw_arr = np.asarray(rw_img.filter(ImageFilter.GaussianBlur(radius=0.55)), dtype=np.float32) / 255.0
+    # 绘制 3 条从基部微散开的修长主羽枝骨（中央最长直达 0.93n，左右副枝斜伸至 0.72n，构成饱满而不呆板的锥形大松枝）
+    fronds = [
+        (0.50 * n, 0.07 * n, math.pi * 0.50, 0.83 * n, 1.00),
+        (0.47 * n, 0.09 * n, math.pi * 0.63, 0.60 * n, 0.90),
+        (0.53 * n, 0.09 * n, math.pi * 0.37, 0.60 * n, 0.90),
+        (0.45 * n, 0.12 * n, math.pi * 0.73, 0.42 * n, 0.82),
+        (0.55 * n, 0.12 * n, math.pi * 0.27, 0.42 * n, 0.82),
+    ]
+    for fx0, fy0, fang, flen, fscale in fronds:
+        spine_steps = 26
+        sx, sy = fx0, fy0
+        sa = fang
+        spine_pts = [(sx, sy)]
+        for st in range(1, spine_steps + 1):
+            t = st / spine_steps
+            sa += (rng.random() - 0.5) * 0.045
+            sx += math.cos(sa) * (flen / spine_steps)
+            sy += math.sin(sa) * (flen / spine_steps)
+            spine_pts.append((sx, sy))
+            # 沿主枝轴向两侧交替生出参差不齐的二级羽状松针小枝（越往枝尖越短窄，形成天然宝塔锯齿边！）
+            conifer_taper = (1.0 - 0.82 * (t ** 1.08)) * (0.68 + 0.64 * rng.random())
+            sub_len = flen * 0.34 * conifer_taper
+            if sub_len > n * 0.022:
+                for side in (-1.0, 1.0):
+                    if rng.random() < 0.88:
+                        twig_a = sa + side * (0.62 + 0.28 * rng.random() - 0.18 * t)
+                        draw_fine_needle_twig(
+                            sx, sy, twig_a, sub_len,
+                            needle_len=n * (0.016 - 0.005 * t),
+                            lum_scale=fscale * (0.78 + 0.22 * t)
+                        )
+        rw_draw.line(spine_pts, fill=int(225 * fscale), width=max(2, n // 280))
+        # 顶梢纤细松针束
+        draw_fine_needle_twig(sx, sy, sa, n * 0.065 * fscale, needle_len=n * 0.012, lum_scale=fscale)
 
-    # 2. G 通道：加州谷橡树/白杨/野灌 1200 片微小点彩碎叶云卡片 (烟花/满天星状细碎透空真叶片簇！)
+    rw_arr = np.asarray(rw_img.filter(ImageFilter.GaussianBlur(radius=0.5)), dtype=np.float32) / 255.0
+
+    # 2. G 通道：加州谷橡树/白杨多子团云朵状碎叶簇 (5~7 个蓬松叶球有机抱团，外缘散落细碎真实裂叶与自然天窗孔隙！)
     oak_img = Image.new("L", (n, n), 0)
     oak_draw = ImageDraw.Draw(oak_img)
 
@@ -195,7 +213,7 @@ def build_foliage_clusters_texture(n: int):
         segs = 10
         for k in range(segs):
             th = (k / segs) * 2.0 * math.pi
-            lobe = 1.0 + 0.22 * math.cos(th * 5.0)
+            lobe = 1.0 + 0.24 * math.cos(th * 5.0)
             lx = math.cos(th) * rx * lobe
             ly = math.sin(th) * ry * lobe
             px = cx + lx * math.cos(angle) - ly * math.sin(angle)
@@ -203,44 +221,46 @@ def build_foliage_clusters_texture(n: int):
             pts.append((px, py))
         oak_draw.polygon(pts, fill=lum)
 
-    leaf_clusters = []
-    for b in range(18):
-        base_ang = math.pi * 0.08 + (b / 17.0) * math.pi * 0.84 + (rng.random() - 0.5) * 0.12
-        bx, by = n * 0.50, n * 0.22
-        b_len = n * (0.28 + 0.18 * rng.random())
-        b_pts = [(bx, by)]
-        cur_a = base_ang
-        for st in range(1, 10):
-            cur_a += (rng.random() - 0.5) * 0.30
-            bx += math.cos(cur_a) * (b_len / 9.0)
-            by += math.sin(cur_a) * (b_len / 9.0)
-            b_pts.append((bx, by))
-            if st >= 2:
-                leaf_clusters.append((bx, by, 0.52 + 0.48 * (st / 9.0)))
-        oak_draw.line(b_pts, fill=125, width=max(1, n // 380))
+    # 7 个不规则错落的子叶团核心（模拟老橡树花椰菜般的分团云朵冠层，中心密实不透底、外周蓬松碎裂）
+    sub_lobes = [
+        (0.50 * n, 0.52 * n, 0.16 * n, 1.00),
+        (0.33 * n, 0.46 * n, 0.13 * n, 0.90),
+        (0.67 * n, 0.47 * n, 0.13 * n, 0.92),
+        (0.40 * n, 0.68 * n, 0.12 * n, 0.95),
+        (0.61 * n, 0.67 * n, 0.12 * n, 0.94),
+        (0.26 * n, 0.60 * n, 0.095 * n, 0.84),
+        (0.74 * n, 0.61 * n, 0.095 * n, 0.85),
+        (0.50 * n, 0.32 * n, 0.12 * n, 0.80),
+    ]
+    # 细木分叉枝干连接各子叶团
+    for lx, ly, _, _ in sub_lobes:
+        oak_draw.line([(0.50 * n, 0.14 * n), (lx, ly)], fill=135, width=max(2, n // 320))
 
     for layer in range(3):
-        count = 420 if layer < 2 else 360
-        for _ in range(count):
-            anchor = leaf_clusters[int(rng.integers(0, len(leaf_clusters)))]
-            spread = n * (0.095 if layer == 0 else (0.072 if layer == 1 else 0.055))
-            lx = anchor[0] + rng.normal(0.0, spread * 0.55)
-            ly = anchor[1] + rng.normal(0.0, spread * 0.50)
-            if lx < n * 0.06 or lx > n * 0.94 or ly < n * 0.06 or ly > n * 0.94:
-                continue
-            ang = rng.random() * 2.0 * math.pi
-            rx = n * (0.007 + 0.008 * rng.random())
-            ry = rx * (0.55 + 0.28 * rng.random())
-            base_lum = (115 + 55 * rng.random()) if layer == 0 else ((158 + 60 * rng.random()) if layer == 1 else (198 + 56 * rng.random()))
-            draw_oak_leaf(lx, ly, ang, rx, ry, int(min(255, base_lum * anchor[2])))
+        per_lobe = 95 if layer < 2 else 75
+        for cx, cy, rad, l_w in sub_lobes:
+            for _ in range(per_lobe):
+                r_jit = rad * (0.95 if layer == 0 else (0.82 if layer == 1 else 0.68))
+                lx = cx + rng.normal(0.0, r_jit * 0.58)
+                ly = cy + rng.normal(0.0, r_jit * 0.54)
+                if lx < n * 0.05 or lx > n * 0.95 or ly < n * 0.05 or ly > n * 0.95:
+                    continue
+                ang = rng.random() * 2.0 * math.pi
+                rx = n * (0.008 + 0.009 * rng.random())
+                ry = rx * (0.54 + 0.28 * rng.random())
+                base_lum = (128 + 52 * rng.random()) if layer == 0 else ((168 + 55 * rng.random()) if layer == 1 else (205 + 50 * rng.random()))
+                draw_oak_leaf(lx, ly, ang, rx, ry, int(min(255, base_lum * l_w)))
 
     oak_arr = np.asarray(oak_img.filter(ImageFilter.GaussianBlur(radius=0.45)), dtype=np.float32) / 255.0
 
-    # 3. B 通道：叶片/松针个体色相冷暖微扰；A 通道：无缝平铺葡萄藤叶簇微观细节（供 mat=6 葡萄藤垄采样）
+    # 3. B 通道：叶片个体色相微扰；A 通道：高对比单株葡萄藤掌状裂叶团簇密度（供 VSP 葡萄藤篱镂空剪影与凹凸受光采样）
     hue_var = periodic_fbm(n, 16, 4, seed=4201)
-    vine_d1, _, vine_id = periodic_worley(n, 48, seed=4231)
-    vine_fine = periodic_fbm(n, 96, 3, seed=4259)
-    vine_leaf = np.clip(np.sqrt(np.maximum(0.0, 1.0 - np.clip(vine_d1 * 1.5, 0.0, 1.0) ** 2)) * 0.65 + vine_fine * 0.42, 0.08, 0.98)
+    vine_d1, vine_edge, vine_id = periodic_worley(n, 36, seed=4231)
+    vine_sub, _, _ = periodic_worley(n, 84, seed=4243)
+    vine_fine = periodic_fbm(n, 112, 3, seed=4259)
+    clump_core = np.clip(1.0 - vine_d1 * 1.35, 0.0, 1.0)
+    sub_lobes_v = np.clip(1.0 - vine_sub * 1.45, 0.0, 1.0)
+    vine_leaf = np.clip(clump_core * 0.52 + sub_lobes_v * 0.30 + vine_fine * 0.34 - 0.08, 0.02, 0.99)
     leaf_tint = np.clip(hue_var * 0.72 + vine_id * 0.28, 0.0, 1.0)
 
     rgba = np.zeros((n, n, 4), dtype=np.uint8)

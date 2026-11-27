@@ -23,6 +23,7 @@ public final class SonomaMetalRenderer {
     let skyPipeline: MTLRenderPipelineState
     let starPipeline: MTLRenderPipelineState
     let opaquePipeline: MTLRenderPipelineState
+    let vinePipeline: MTLRenderPipelineState
     let treePipeline: MTLRenderPipelineState
     let farTreePipeline: MTLRenderPipelineState
     let hawkPipeline: MTLRenderPipelineState
@@ -38,6 +39,10 @@ public final class SonomaMetalRenderer {
     let opaqueVB: MTLBuffer
     let opaqueIB: MTLBuffer
     let opaqueIndexCount: Int
+
+    let vineVB: MTLBuffer
+    let vineIB: MTLBuffer
+    let vineIndexCount: Int
 
     let nearRedwoodVB: MTLBuffer
     let nearRedwoodIB: MTLBuffer
@@ -117,6 +122,7 @@ public final class SonomaMetalRenderer {
         var hazeWarm: SIMD4<Float>
         var hazeCool: SIMD4<Float>
         var ambientSky: SIMD4<Float>
+        var sceneTrueSunDir: SIMD4<Float>
     }
 
     public convenience init?(device: MTLDevice) {
@@ -232,7 +238,12 @@ public final class SonomaMetalRenderer {
             opaquePipeline = try makePipeline(
                 vertex: "sh_opaque_vertex", fragment: "sh_opaque_fragment",
                 colorFormat: .rgba16Float, vertexDesc: opaqueVD, blending: false,
-                samples: sampleCount, depthFormat: .depth32Float
+                alphaToCoverage: false, samples: sampleCount, depthFormat: .depth32Float
+            )
+            vinePipeline = try makePipeline(
+                vertex: "sh_opaque_vertex", fragment: "sh_vine_fragment",
+                colorFormat: .rgba16Float, vertexDesc: opaqueVD, blending: false,
+                alphaToCoverage: true, samples: sampleCount, depthFormat: .depth32Float
             )
             treePipeline = try makePipeline(
                 vertex: "sh_tree_vertex", fragment: "sh_tree_fragment",
@@ -309,27 +320,33 @@ public final class SonomaMetalRenderer {
             guard let shTex = device.makeTexture(descriptor: shDesc) else { throw SHRenderError.metalSetup }
             shadowDepthTex = shTex
 
-            // 4. 构建静态三维网格（含近景 42 组青苔露头石、倒伏枯木、老藤干与 5400+ 簇真三维野草穗场）与双精度 LOD 森林缓冲
-            var staticAcc = SonomaMeshAccumulator(reserveVertices: 160_000, reserveIndices: 480_000)
+            // 4. 构建静态三维网格（纯不透明地形/草石木桩走 100% Early-Z HSR；架空葡萄藤篱独立走 Alpha-to-Coverage）
+            var staticAcc = SonomaMeshAccumulator(reserveVertices: 120_000, reserveIndices: 360_000)
+            var vineAcc   = SonomaMeshAccumulator(reserveVertices: 48_000,  reserveIndices: 160_000)
             SonomaTerrainBuilder.appendTerrainAndMountains(into: &staticAcc)
-            SonomaVineyardBuilder.appendVineyardsFenceAndHomestead(into: &staticAcc)
+            SonomaVineyardBuilder.appendVineyardsFenceAndHomestead(into: &staticAcc, vineFoliageInto: &vineAcc)
             SonomaForegroundDetailBuilder.appendForegroundDetails(into: &staticAcc)
 
             guard let ovb = device.makeBuffer(bytes: staticAcc.vertices, length: MemoryLayout<SonomaVertex>.stride * staticAcc.vertices.count),
-                  let oib = device.makeBuffer(bytes: staticAcc.indices, length: MemoryLayout<UInt32>.size * staticAcc.indices.count) else {
+                  let oib = device.makeBuffer(bytes: staticAcc.indices, length: MemoryLayout<UInt32>.size * staticAcc.indices.count),
+                  let vvb = device.makeBuffer(bytes: vineAcc.vertices, length: max(48, MemoryLayout<SonomaVertex>.stride * vineAcc.vertices.count)),
+                  let vib = device.makeBuffer(bytes: vineAcc.indices, length: max(16, MemoryLayout<UInt32>.size * vineAcc.indices.count)) else {
                 throw SHRenderError.metalSetup
             }
             opaqueVB = ovb
             opaqueIB = oib
             opaqueIndexCount = staticAcc.indices.count
+            vineVB = vvb
+            vineIB = vib
+            vineIndexCount = vineAcc.indices.count
 
             let forest = SonomaForestBuilder.buildForest()
-            let nearRedwoods = forest.redwoodInstances.filter { $0.posAndScale.z <= 285.0 }
-            let farRedwoods  = forest.redwoodInstances.filter { $0.posAndScale.z > 285.0 }
+            let nearRedwoods = forest.redwoodInstances.filter { $0.posAndScale.z <= 195.0 }
+            let farRedwoods  = forest.redwoodInstances.filter { $0.posAndScale.z > 195.0 }
             let orderedRedwoods = nearRedwoods + farRedwoods
 
-            let nearOaks = forest.oakInstances.filter { $0.posAndScale.z <= 310.0 }
-            let farOaks  = forest.oakInstances.filter { $0.posAndScale.z > 310.0 }
+            let nearOaks = forest.oakInstances.filter { $0.posAndScale.z <= 265.0 }
+            let farOaks  = forest.oakInstances.filter { $0.posAndScale.z > 265.0 }
             let orderedOaks = nearOaks + farOaks
 
             guard let nrvb = device.makeBuffer(bytes: forest.nearRedwoodMesh.vertices, length: MemoryLayout<SonomaVertex>.stride * forest.nearRedwoodMesh.vertices.count),
@@ -516,7 +533,8 @@ public final class SonomaMetalRenderer {
             skyHorizonEast: pack(snapshot.skyHorizonEast),
             hazeWarm: pack(snapshot.hazeWarmColor),
             hazeCool: pack(snapshot.hazeCoolColor),
-            ambientSky: pack(snapshot.ambientSkyColor)
+            ambientSky: pack(snapshot.ambientSkyColor),
+            sceneTrueSunDir: pack(snapshot.sceneTrueSunDir)
         )
     }
 
@@ -564,6 +582,13 @@ public final class SonomaMetalRenderer {
                 type: .triangle, indexCount: opaqueIndexCount, indexType: .uint32,
                 indexBuffer: opaqueIB, indexBufferOffset: 0
             )
+            if vineIndexCount > 0 {
+                encSh.setVertexBuffer(vineVB, offset: 0, index: 1)
+                encSh.drawIndexedPrimitives(
+                    type: .triangle, indexCount: vineIndexCount, indexType: .uint32,
+                    indexBuffer: vineIB, indexBufferOffset: 0
+                )
+            }
 
             encSh.setRenderPipelineState(shadowTreePipeline)
             let totalRedwoods = redwoodNearCount + redwoodFarCount
@@ -631,7 +656,7 @@ public final class SonomaMetalRenderer {
             )
         }
 
-        // 1C. 五重起伏山脉、78+ 真三维葡萄藤垄、木栅栏与酒庄小屋
+        // 1C. 五重起伏山脉、木栅栏、露头山石与酒庄小屋（100% 纯不透明硬件 Early-Z HSR 极速通道）
         enc1.setRenderPipelineState(opaquePipeline)
         enc1.setDepthStencilState(opaqueDepthState)
         enc1.setVertexBuffer(opaqueVB, offset: 0, index: 1)
@@ -645,6 +670,16 @@ public final class SonomaMetalRenderer {
             type: .triangle, indexCount: opaqueIndexCount, indexType: .uint32,
             indexBuffer: opaqueIB, indexBufferOffset: 0
         )
+
+        // 1C-2. 架空 VSP 葡萄藤叶篱（独立 Alpha-to-Coverage 参差葡萄叶丛剪影通道）
+        if vineIndexCount > 0 {
+            enc1.setRenderPipelineState(vinePipeline)
+            enc1.setVertexBuffer(vineVB, offset: 0, index: 1)
+            enc1.drawIndexedPrimitives(
+                type: .triangle, indexCount: vineIndexCount, indexType: .uint32,
+                indexBuffer: vineIB, indexBufferOffset: 0
+            )
+        }
 
         // 1D. 双精度 LOD 森林：先绘远山 100% Early-Z 密林打底，再绘近中景 4x MSAA + fwidth 抗锯齿点彩千针/满天星碎叶森林！
         enc1.setFragmentTexture(foliageClustersTex, index: 0)
@@ -728,7 +763,7 @@ public final class SonomaMetalRenderer {
         }
 
         // ---- Pass 3-5: Dual-Kawase 多级 HDR 柔和泛光 + ACES Filmic 色调映射输出 ----
-        func runPostPass(pipeline: MTLRenderPipelineState, outTex: MTLTexture, step: SIMD2<Float>? = nil, inputs: [MTLTexture]) throws {
+        func runPostPass(pipeline: MTLRenderPipelineState, outTex: MTLTexture, step: SIMD2<Float>? = nil, bindUniforms: Bool = false, inputs: [MTLTexture]) throws {
             let rp = MTLRenderPassDescriptor()
             rp.colorAttachments[0].texture = outTex
             rp.colorAttachments[0].loadAction = .dontCare
@@ -737,6 +772,10 @@ public final class SonomaMetalRenderer {
             enc.setRenderPipelineState(pipeline)
             if var st = step {
                 enc.setFragmentBytes(&st, length: MemoryLayout<SIMD2<Float>>.stride, index: 0)
+            } else if bindUniforms {
+                withUnsafeBytes(of: &uniforms) { raw in
+                    enc.setFragmentBytes(raw.baseAddress!, length: raw.count, index: 0)
+                }
             }
             for (idx, t) in inputs.enumerated() {
                 enc.setFragmentTexture(t, index: idx)
@@ -756,7 +795,7 @@ public final class SonomaMetalRenderer {
             step: SIMD2<Float>(2.0 / Float(max(b1.width, 1)), 2.0 / Float(max(b1.height, 1))),
             inputs: [b1]
         )
-        try runPostPass(pipeline: compositePipeline, outTex: target, inputs: [hdr, b0, b1, b2])
+        try runPostPass(pipeline: compositePipeline, outTex: target, bindUniforms: true, inputs: [hdr, b0, b1, b2])
 
         return cmd
     }

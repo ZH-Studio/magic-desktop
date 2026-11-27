@@ -17,6 +17,7 @@ extension SonomaShaderSource {
         float2 uv;
         float3 color;
         float  alpha;
+        float  lum;
     };
 
     vertex SHStarVaryings sh_star_vertex(
@@ -32,11 +33,14 @@ extension SonomaShaderSource {
         );
 
         float night = u.timeAndFactors.z;
-        if (worldDir.y < 0.01 || night < 0.04) {
+        float3 moonDir = normalize(u.moonDirAndIllum.xyz);
+        bool occludedByMoon = (moonDir.y > -0.018 && u.moonDirAndIllum.w > 0.008 && dot(worldDir, moonDir) > 0.99984);
+        if (worldDir.y < 0.005 || night < 0.04 || occludedByMoon) {
             out.position = float4(2.0, 2.0, 2.0, 1.0);
             out.uv = float2(0.0);
             out.color = float3(0.0);
             out.alpha = 0.0;
+            out.lum = 0.0;
             return out;
         }
 
@@ -47,37 +51,46 @@ extension SonomaShaderSource {
             out.uv = float2(0.0);
             out.color = float3(0.0);
             out.alpha = 0.0;
+            out.lum = 0.0;
             return out;
         }
 
         float lum = in.eqDirAndLum.w;
-        float pxRadius = clamp(1.35 + lum * 0.85, 1.35, 3.2);
+        float resScale = clamp(u.resAndTan.y / 1200.0, 0.55, 1.6);
+        float pxRadius = (1.50 + max(0.0, lum - 0.90) * 0.75) * resScale;
         float2 ndcOffset = in.quadAndColor.xy * pxRadius * 2.0 / max(u.resAndTan.xy, float2(1.0));
         clip.xy += ndcOffset * clip.w;
         clip.z = 0.9997 * clip.w;
 
         float temp = in.quadAndColor.z;
-        float3 warmStar = float3(1.00, 0.78, 0.56);
-        float3 whiteStar = float3(0.96, 0.97, 1.00);
-        float3 blueStar = float3(0.74, 0.86, 1.00);
+        float3 warmStar = float3(1.22, 0.72, 0.45);
+        float3 whiteStar = float3(0.98, 0.99, 1.02);
+        float3 blueStar = float3(0.74, 0.86, 1.22);
         float3 c = (temp < 0.5) ? mix(warmStar, whiteStar, temp * 2.0)
                                 : mix(whiteStar, blueStar, (temp - 0.5) * 2.0);
 
         float twinkle = 0.82 + 0.18 * sin(u.timeAndFactors.x * 2.4 + in.quadAndColor.w);
-        float horExtinct = smoothstep(0.01, 0.20, worldDir.y);
+        float horExtinct = smoothstep(0.005, 0.12, worldDir.y);
+        float nightVis = smoothstep(0.05, 0.65, night);
+        float clarityMod = 0.68 + 0.32 * u.trueSunAndClarity.w;
 
         out.position = clip;
         out.uv = in.quadAndColor.xy;
-        out.color = c * lum * twinkle * night * u.trueSunAndClarity.w * horExtinct * 0.95;
+        out.color = c * lum * twinkle * nightVis * clarityMod * horExtinct * 1.55;
         out.alpha = 1.0;
+        out.lum = lum;
         return out;
     }
 
     fragment float4 sh_star_fragment(SHStarVaryings in [[stage_in]]) {
-        float r2 = dot(in.uv, in.uv);
-        if (r2 > 1.0) discard_fragment();
-        float psf = exp(-r2 * 4.2);
-        return float4(in.color * psf, 1.0);
+        if (in.alpha <= 0.0) discard_fragment();
+        float r = length(in.uv);
+        if (r > 1.0) discard_fragment();
+        float core = exp(-r * r * 7.5);
+        float spike = (exp(-abs(in.uv.x) * 14.0) * exp(-abs(in.uv.y) * 2.8)
+                     + exp(-abs(in.uv.y) * 14.0) * exp(-abs(in.uv.x) * 2.8))
+                    * smoothstep(1.65, 2.40, in.lum) * 0.24 * smoothstep(1.0, 0.72, r);
+        return float4(clamp(in.color * (core + spike), 0.0, 8.0), 1.0);
     }
 
     // =========================================================================
@@ -183,8 +196,9 @@ extension SonomaShaderSource {
         float4 folWorld   = foliageTex.sample(smp, in.worldPos.xz * 0.085 + float2(in.worldPos.y * 0.055));
 
         float rawAlpha = isSolidCore ? 1.0 : ((mat == 10u) ? cardSample.r : cardSample.g);
-        float aaWindow = max(fwidth(rawAlpha) * 2.0, 0.22);
-        float cutoff = (mat == 11u && in.autumnTint > 0.78) ? 0.22 : 0.16;
+        float aaWindow = max(fwidth(rawAlpha) * 1.8, 0.16);
+        // 调高橡树边缘碎叶镂空阈值 (0.24)，把卡片外圈平滑过渡裁成毛茸茸的透空真碎叶轮廓，彻底消灭圆土豆边缘！
+        float cutoff = (mat == 10u) ? 0.15 : 0.24;
         float foliageCoverage = isSolidCore ? 1.0 : clamp((rawAlpha - cutoff) / aaWindow + 0.5, 0.0, 1.0);
         if (foliageCoverage < 0.02) {
             return float4(0.0, 0.0, 0.0, 0.0);
@@ -199,39 +213,42 @@ extension SonomaShaderSource {
         float fineSpeckle = 0.52 + 0.78 * ((mat == 10u) ? subTex.r : subTex.g);
 
         if (mat == 10u) {
-            // ★ 深化海岸红杉阴阳面高对比：背阴侧沉入浓郁深墨松绿，向阳左侧针尖闪耀醇厚夕阳金铜火彩！
-            float3 deepConifer = float3(0.008, 0.020, 0.008);
-            float3 midRedwood  = float3(0.032, 0.062, 0.012);
-            float3 warmSunTip  = float3(0.145, 0.148, 0.022);
-            float tipBlend = smoothstep(0.20, 0.96, in.localHeight) * (0.35 + 0.65 * in.autumnTint);
+            // ★ 深化海岸红杉阴阳面高对比：背阴侧沉入浓郁深墨松绿，向阳左侧树冠与尖梢闪耀原片同款醇厚夕阳金琥珀火彩！
+            float3 deepConifer = float3(0.008, 0.022, 0.008);
+            float3 midRedwood  = float3(0.038, 0.072, 0.013);
+            float3 warmSunTip  = float3(0.185, 0.168, 0.024);
+            float tipBlend = smoothstep(0.14, 0.92, in.localHeight) * (0.42 + 0.58 * in.autumnTint);
             float3 baseHue = mix(deepConifer, mix(midRedwood, warmSunTip, tipBlend), leafDetail);
             albedo = baseHue * fineSpeckle * in.lumaBias;
-            cavityAO *= mix(0.28, 1.0, leafDetail);
-            crownTranslucency = (0.24 + 0.62 * in.localHeight) * leafDetail;
+            cavityAO *= mix(0.26, 1.0, leafDetail);
+            crownTranslucency = (0.28 + 0.68 * in.localHeight) * leafDetail;
         } else {
-            float3 cFreshClover = float3(0.052, 0.135, 0.020);
-            float3 cSilverSage  = float3(0.058, 0.088, 0.048);
-            float3 cBayOlive    = float3(0.038, 0.074, 0.015);
-            float3 cGoldenOak   = float3(0.185, 0.125, 0.024);
-            float3 cRustScrub   = float3(0.215, 0.072, 0.018);
+            // 沉稳温润的加州原生阔叶色板（严禁高饱和荧光柠檬黄！对标原片深橄榄绿、暖金赭秋叶与铁锈褐老橡树！）
+            float3 cFreshClover = float3(0.042, 0.088, 0.015);
+            float3 cSilverSage  = float3(0.048, 0.072, 0.032);
+            float3 cGoldenAlder = float3(0.086, 0.112, 0.016); // 沉稳暖橄榄金（告别荧光绿球！）
+            float3 cGoldenOak   = float3(0.118, 0.082, 0.016); // 醇厚深秋金褐谷橡树
+            float3 cRustScrub   = float3(0.145, 0.052, 0.014); // 铁锈棕红秋橡叶
 
             float sp = clamp(in.autumnTint + (folWorld.b - 0.5) * 0.14, 0.0, 1.0);
-            if (sp < 0.25) {
-                albedo = mix(cFreshClover, cSilverSage, sp / 0.25);
-            } else if (sp < 0.50) {
-                albedo = mix(cSilverSage, cBayOlive, (sp - 0.25) / 0.25);
-            } else if (sp < 0.75) {
-                albedo = mix(cBayOlive, cGoldenOak, (sp - 0.50) / 0.25);
+            if (sp < 0.24) {
+                albedo = mix(cFreshClover, cSilverSage, sp / 0.24);
+            } else if (sp < 0.52) {
+                albedo = mix(cSilverSage, cGoldenAlder, (sp - 0.24) / 0.28);
+            } else if (sp < 0.76) {
+                albedo = mix(cGoldenAlder, cGoldenOak, (sp - 0.52) / 0.24);
             } else {
-                albedo = mix(cGoldenOak, cRustScrub, (sp - 0.75) / 0.25);
+                albedo = mix(cGoldenOak, cRustScrub, (sp - 0.76) / 0.24);
             }
 
-            albedo *= fineSpeckle * in.lumaBias;
-            cavityAO *= mix(0.32, 1.0, leafDetail);
-            crownTranslucency = 0.55 * leafDetail * smoothstep(0.18, 0.95, in.ao);
+            float fineLeafGrain = 0.58 + 0.66 * smoothstep(0.14, 0.88, subTex.g * 0.52 + cardSample.g * 0.48);
+            albedo *= fineLeafGrain * in.lumaBias;
+            cavityAO *= mix(0.38, 1.0, smoothstep(0.12, 0.85, cardSample.g));
+            crownTranslucency = 0.52 * leafDetail * smoothstep(0.18, 0.95, in.ao);
         }
 
-        float3 nPerturb = (float3(cardSample.b, folWorld.a, folWorld.b) - 0.5) * (0.52 * detailAtten);
+        float nStrength = (mat == 11u ? 0.44 : 0.50) * detailAtten;
+        float3 nPerturb = (float3(cardSample.b, folWorld.a, subTex.g) - 0.5) * nStrength;
         float3 N = normalize(geomN + nPerturb);
 
         float ndotl = max(dot(N, L), 0.0);
@@ -279,13 +296,13 @@ extension SonomaShaderSource {
         float leafVal = smoothstep(0.12, 0.85, (mat == 10u) ? cs.r : cs.g);
         float3 albedo;
         if (mat == 10u) {
-            float3 deepC = float3(0.011, 0.026, 0.010);
-            float3 sunC  = float3(0.098, 0.122, 0.022);
-            float tb = smoothstep(0.26, 0.96, in.localHeight) * (0.38 + 0.62 * in.autumnTint);
-            albedo = mix(deepC, sunC, tb * leafVal) * (0.52 + 0.65 * leafVal) * in.lumaBias;
+            float3 deepC = float3(0.010, 0.024, 0.009);
+            float3 sunC  = float3(0.155, 0.145, 0.022);
+            float tb = smoothstep(0.20, 0.94, in.localHeight) * (0.42 + 0.58 * in.autumnTint);
+            albedo = mix(deepC, sunC, tb * leafVal) * (0.52 + 0.68 * leafVal) * in.lumaBias;
         } else {
-            float3 olive = float3(0.045, 0.084, 0.018);
-            float3 gold  = float3(0.195, 0.132, 0.026);
+            float3 olive = float3(0.036, 0.068, 0.014);
+            float3 gold  = float3(0.115, 0.080, 0.018);
             albedo = mix(olive, gold, in.autumnTint) * (0.48 + 0.68 * leafVal) * in.lumaBias;
         }
         float cavityAO = mix(0.32, 1.0, pow(clamp(in.ao, 0.06, 1.0), 1.2) * (0.38 + 0.62 * leafVal));
@@ -489,14 +506,15 @@ extension SonomaShaderSource {
         float localLit = clamp(0.42 + 0.38 * (-in.quadCorner.x * 0.55 + in.quadCorner.y * 0.85) + 0.38 * in.sunWeight, 0.0, 1.0);
         float mieGlow  = pow(max(dot(V, sDir), 0.0), 3.0) * 0.38 + 0.24;
 
+        float nightMoon = clamp(smoothstep(-0.02, 0.16, normalize(u.moonDirAndIllum.xyz).y) * u.moonDirAndIllum.w, 0.0, 1.0);
         float3 shadowFog = mix(
             float3(0.38, 0.45, 0.60),
-            float3(0.018, 0.028, 0.054) * (0.45 + u.moonDirAndIllum.w),
+            mix(float3(0.036, 0.054, 0.092), float3(0.072, 0.098, 0.152), nightMoon),
             night
         );
         float3 sunlitFog = mix(
             float3(1.06, 0.98, 0.88) + u.sunColor.xyz * 0.14 * mieGlow,
-            float3(0.065, 0.092, 0.155) * (0.35 + u.moonDirAndIllum.w),
+            mix(float3(0.052, 0.074, 0.124), float3(0.118, 0.152, 0.222), nightMoon),
             night
         );
         float3 fogCol = mix(shadowFog, sunlitFog, localLit * smoothstep(0.20, 0.85, puffShape + 0.22));
@@ -553,6 +571,7 @@ extension SonomaShaderSource {
 
     fragment float4 sh_composite_fragment(
         SHPostVaryings in [[stage_in]],
+        constant SHUniforms& u [[buffer(0)]],
         texture2d<float> hdrTex   [[texture(0)]],
         texture2d<float> bloom0   [[texture(1)]],
         texture2d<float> bloom1   [[texture(2)]],
@@ -570,11 +589,17 @@ extension SonomaShaderSource {
         float vig = 1.0 - dot(centered, centered) * 0.10;
         combined *= vig;
 
-        // 宽动态单反 HDR 胶片曲线 + 原片温暖奶油金分色调色（高光微暖琥珀，暗部温润清透见细节）
-        float3 mapped = sh_acesFilm(combined * 1.14);
+        // 宽动态单反 HDR 胶片曲线 + 夜间人眼暗适应曝光/暗部趾保护 + 原片温暖奶油金分色调色
+        float night = u.timeAndFactors.z;
+        float expScale = mix(1.14, 1.48, night);
+        float3 mapped = sh_acesFilm(combined * expScale);
+        if (night > 0.001) {
+            float3 toeCurve = mapped / (mapped + float3(0.055));
+            mapped = mix(mapped, max(mapped, toeCurve * 0.16), night * 0.45);
+        }
         float luma = dot(mapped, float3(0.2126, 0.7152, 0.0722));
         float3 warmHighlightTint = float3(1.045, 0.995, 0.915);
-        mapped *= mix(float3(1.0), warmHighlightTint, smoothstep(0.15, 0.75, luma));
+        mapped *= mix(float3(1.0), warmHighlightTint, smoothstep(0.15, 0.75, luma) * (1.0 - night));
         mapped = mix(float3(luma), mapped, 0.97);
 
         float3 gammaCol = pow(max(mapped, 1e-6), float3(1.0 / 2.2));

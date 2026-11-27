@@ -10,7 +10,7 @@ public enum SonomaForegroundDetailBuilder {
     public static func appendForegroundDetails(into acc: inout SonomaMeshAccumulator) {
         appendMossyOutcropClusters(into: &acc)
         appendFallenMossyLogs(into: &acc)
-        appendForegroundOldVineTrunks(into: &acc)
+        append3DWildGrassField(into: &acc)
     }
 
     // MARK: - 1. 42 组母子幂律风化青苔露头山石（吸收金门铁律 2：腰线以下梯形外扩沉土重力基座，杜绝浮球感！）
@@ -229,34 +229,34 @@ public enum SonomaForegroundDetailBuilder {
     private static func append3DWildGrassField(into acc: inout SonomaMeshAccumulator) {
         var grassSeq: UInt32 = 4000
 
-        // A. 右下近景荒草斜坡丰茂真三维草浪簇 (围绕露头青苔石、篱笆沿线与冲沟密集簇拥，株体丰满立体！)
-        for gx in stride(from: Float(34.0), through: Float(202.0), by: 2.05) {
-            for gz in stride(from: Float(-230.0), through: Float(30.0), by: 2.05) {
+        // A. 右下近景荒草斜坡自然三维草穗簇 (步长 2.65m 兼顾近景毛茸草感与极速 TBDR 光栅化！)
+        for gx in stride(from: Float(34.0), through: Float(196.0), by: 2.65) {
+            for gz in stride(from: Float(-228.0), through: Float(24.0), by: 2.65) {
                 grassSeq &+= 1
                 let r1 = SonomaNoise.hash2i(Int32(grassSeq), 3, seed: 4111)
                 let r2 = SonomaNoise.hash2i(Int32(grassSeq), 11, seed: 4127)
-                let px = gx + (r1 - 0.5) * 1.9
-                let pz = gz + (r2 - 0.5) * 1.9
+                let px = gx + (r1 - 0.5) * 2.2
+                let pz = gz + (r2 - 0.5) * 2.2
 
                 let fx = SonomaTerrainBuilder.fencePathX(z: pz)
-                guard px > fx - 2.4 else { continue }
+                guard px > fx - 2.2 else { continue }
 
-                let distAtten = 1.0 - SonomaNoise.smoothstep(-35.0, 32.0, pz) * 0.55
+                let distAtten = 1.0 - SonomaNoise.smoothstep(-42.0, 24.0, pz) * 0.65
                 let clump = SonomaNoise.fbm2D(px * 0.045, pz * 0.045, octaves: 3, seed: 4153)
-                guard SonomaNoise.hash2i(Int32(grassSeq), 19, seed: 4177) < (0.56 + 0.44 * clump) * distAtten else {
+                guard SonomaNoise.hash2i(Int32(grassSeq), 19, seed: 4177) < (0.50 + 0.42 * clump) * distAtten else {
                     continue
                 }
 
                 let species = SonomaNoise.fbm2D(px * 0.022 + 1.7, pz * 0.022 - 2.3, octaves: 3, seed: 4201)
-                let jitterSp = min(0.98, max(0.01, species + (r1 - 0.5) * 0.26))
+                let jitterSp = min(0.96, max(0.02, species + (r1 - 0.5) * 0.22))
                 let bladeH: Float = (jitterSp > 0.28 && jitterSp < 0.62)
-                    ? (0.78 + r2 * 0.68)
-                    : (0.48 + r2 * 0.56)
+                    ? (0.52 + r2 * 0.45)
+                    : (0.36 + r2 * 0.38)
 
                 appendGrassTuft(
                     x: px, z: pz,
                     height: bladeH,
-                    spread: 0.68 + r1 * 0.52,
+                    spread: 0.52 + r1 * 0.36,
                     speciesVariant: jitterSp,
                     seed: grassSeq,
                     into: &acc

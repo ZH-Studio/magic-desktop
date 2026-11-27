@@ -31,6 +31,7 @@ enum SonomaShaderSource {
         float4   hazeWarm;
         float4   hazeCool;
         float4   ambientSky;
+        float4   sceneTrueSunDir;  // 与 GGFrameUniforms 布局对齐保留字段
     };
 
     struct SHVertexIn {
@@ -47,7 +48,11 @@ enum SonomaShaderSource {
         float4 windAndOcc;  // x=windPhase, y=windFlex, z=groundOcclusion, w=pad
     };
 
-    // ---- 连续无奇点 3D 哈希噪声（用于夜空三维银河尘埃带，彻底杜绝 atan2 割线拉丝） ----
+    // ---- 连续无奇点 3D 哈希噪声与 2D 微星沙哈希（用于夜空三维银河尘埃带与 Cube-Sphere 星场，彻底杜绝 atan2 割线拉丝） ----
+    inline float sh_hash2(float2 p) {
+        return fract(sin(dot(p, float2(127.1, 311.7))) * 43758.5453123);
+    }
+
     inline float sh_hash3(float3 p) {
         p = fract(p * float3(0.1031, 0.1030, 0.0973));
         p += dot(p, p.yxz + 33.33);
@@ -111,25 +116,26 @@ enum SonomaShaderSource {
         float g2 = cloudTex.sample(smp, uvSub).g;
         float movingCloud = g1 * 0.62 + g2 * 0.38;
 
-        // 原片聚光分布：马鞍口右侧隆起峰 (+12, +32) 与左肩峰 (-65, +35) 沐浴灿烂暖金光斑，前坡下部柔和沉入树影与云影！
-        float spotMain  = exp(-dot((worldPos.xz - float2(8.0, 34.0)) / float2(78.0, 44.0),
-                                   (worldPos.xz - float2(8.0, 34.0)) / float2(78.0, 44.0)));
-        float spotWest  = exp(-dot((worldPos.xz - float2(-68.0, 36.0)) / float2(58.0, 38.0),
-                                   (worldPos.xz - float2(-68.0, 36.0)) / float2(58.0, 38.0)));
-        float spotUpper = exp(-dot((worldPos.xz - float2(14.0, 218.0)) / float2(84.0, 52.0),
-                                   (worldPos.xz - float2(14.0, 218.0)) / float2(84.0, 52.0)));
-        float spotLeft  = exp(-dot((worldPos.xz - float2(-118.0, 185.0)) / float2(88.0, 92.0),
-                                   (worldPos.xz - float2(-118.0, 185.0)) / float2(88.0, 92.0)));
+        // 原片聚光分布：主山丘马鞍脊背 (+12, +36) 与左肩峰 (-64, +36) 沐浴温暖金琥珀斜阳聚焦带，前坡与谷底沉入深沉树影与云影对比！
+        float spotMain  = exp(-dot((worldPos.xz - float2(12.0, 34.0)) / float2(52.0, 26.0),
+                                   (worldPos.xz - float2(12.0, 34.0)) / float2(52.0, 26.0)));
+        float spotWest  = exp(-dot((worldPos.xz - float2(-64.0, 36.0)) / float2(42.0, 25.0),
+                                   (worldPos.xz - float2(-64.0, 36.0)) / float2(42.0, 25.0)));
+        float spotUpper = exp(-dot((worldPos.xz - float2(10.0, 210.0)) / float2(68.0, 40.0),
+                                   (worldPos.xz - float2(10.0, 210.0)) / float2(68.0, 40.0)));
+        float spotLeft  = exp(-dot((worldPos.xz - float2(-114.0, 175.0)) / float2(82.0, 86.0),
+                                   (worldPos.xz - float2(-114.0, 175.0)) / float2(82.0, 86.0)));
         float spotFar   = exp(-dot((worldPos.xz - float2(4.0, 635.0)) / float2(112.0, 105.0),
                                    (worldPos.xz - float2(4.0, 635.0)) / float2(112.0, 105.0)));
-        float heroClear = max(max(max(spotMain * 1.15, spotWest * 0.95), spotUpper * 0.94), max(spotLeft * 0.90, spotFar * 0.98));
+        float heroClear = max(max(max(spotMain * 1.18, spotWest * 0.96), spotUpper * 0.94), max(spotLeft * 0.92, spotFar * 0.98));
 
-        float biasWeight = mix(0.48, 0.78, u.timeAndFactors.w) * (1.0 - u.timeAndFactors.z);
+        // ★ 全天候大光比戏剧性流云阴影（白天与黄昏均保持 4:1 明暗聚光对比，让山峦与葡萄园全天富有呼吸感，绝不平晒如绿西瓜！）
+        float biasWeight = mix(0.55, 0.80, u.timeAndFactors.w) * (1.0 - u.timeAndFactors.z);
         float coverage = u.cloudHawkHome.x;
-        float cloudField = movingCloud * (1.08 - biasWeight * clamp(heroClear, 0.0, 1.0));
-        float shadowMask = smoothstep(1.0 - coverage - 0.12, 1.0 - coverage + 0.16, cloudField);
-        float minTrans = mix(mix(0.32, 0.36, u.timeAndFactors.w), 0.58, u.timeAndFactors.z);
-        return mix(1.0, minTrans, shadowMask * 0.86);
+        float cloudField = movingCloud * (1.10 - biasWeight * clamp(heroClear, 0.0, 1.0));
+        float shadowMask = smoothstep(1.0 - coverage - 0.10, 1.0 - coverage + 0.14, cloudField);
+        float minTrans = mix(mix(0.20, 0.26, u.timeAndFactors.w), 0.84, u.timeAndFactors.z);
+        return mix(1.0, minTrans, shadowMask * 0.90);
     }
 
     // ---- 4-Tap Rotated Poisson 柔和太阳阴影采样（节省 56% 纹理带宽，边缘同样丝滑） ----
@@ -163,7 +169,7 @@ enum SonomaShaderSource {
         float dist = length(toPt);
         float3 vDir = toPt * rsqrt(max(dot(toPt, toPt), 1e-6));
 
-        float hazeAmount = 1.0 - exp(-max(dist - 220.0, 0.0) * 0.00042);
+        float hazeAmount = 1.0 - exp(-max(dist - 360.0, 0.0) * 0.00046);
         hazeAmount = clamp(hazeAmount, 0.0, 0.88);
 
         // 原片远山呈现清透饱和的群青钴蓝色（左缘微带暖霞，中右为纯净普鲁士蓝）
@@ -177,7 +183,9 @@ enum SonomaShaderSource {
                          * smoothstep(45.0, 240.0, worldPos.x)
                          * (1.0 - smoothstep(1450.0, 2050.0, worldPos.z));
         float poolAmt = clamp(valleyPool * u.sunDirAndFog.w * 0.62, 0.0, 0.78);
-        float3 mistTint = mix(float3(0.68, 0.73, 0.82), float3(0.03, 0.05, 0.09), u.timeAndFactors.z);
+        float nightMoon = clamp(smoothstep(-0.02, 0.16, normalize(u.moonDirAndIllum.xyz).y) * u.moonDirAndIllum.w, 0.0, 1.0);
+        float3 nightMistTint = mix(float3(0.042, 0.062, 0.105), float3(0.095, 0.125, 0.192), nightMoon);
+        float3 mistTint = mix(float3(0.68, 0.73, 0.82), nightMistTint, u.timeAndFactors.z);
 
         float3 col = mix(baseCol, hazeCol, hazeAmount);
         col = mix(col, mistTint, poolAmt);
@@ -241,68 +249,169 @@ enum SonomaShaderSource {
             + u.camUp.xyz    * (in.ndc.y * u.resAndTan.z)
         );
         float3 col = sh_skyAtmosphere(ray, u);
+        float3 skyAtmos = col;
         float night = u.timeAndFactors.z;
+        float nightVis = smoothstep(0.08, 0.72, night);
+        float horizonExtinct = smoothstep(0.005, 0.12, ray.y);
 
-        // 1. 夜间真实 J2000 银道三维采样银河系、仙女座星系 M31 与 Meeus 3D 月相
-        if (night > 0.04 && ray.y > -0.02) {
+        // 1. 夜晚真实宇宙天球：银河系银道带（含大裂隙尘埃带）、M31、M45 与 Cube-Sphere 背景繁星
+        if (nightVis > 0.005 && ray.y > 0.002) {
             float3 eqDir = normalize(float3(
                 dot(ray, u.eqAxisX.xyz),
                 dot(ray, u.eqAxisY.xyz),
                 dot(ray, u.eqAxisZ.xyz)
             ));
-            // 银道北极 NGP (RA=192.86°, Dec=+27.13°) 与银心 GC (RA=266.40°, Dec=-28.94°)
-            const float3 galZ = float3(-0.867666, -0.198076,  0.455984);
+            float deepSkyVis = nightVis * horizonExtinct * u.trueSunAndClarity.w;
+
+            // (a) 真实银河系（IAU J2000 银道坐标系：银心人马座、天鹅/仙后旋臂与大裂隙暗尘埃带 + 微星沙尘层）
             const float3 galX = float3(-0.054876, -0.873437, -0.483835);
-            const float3 galY = cross(galZ, galX);
-            float3 gDir = float3(dot(eqDir, galX), dot(eqDir, galY), dot(eqDir, galZ));
+            const float3 galZ = float3(-0.867666, -0.198076,  0.455984);
+            const float3 galY = normalize(cross(galZ, galX));
+            float sinB = dot(eqDir, galZ);
+            if (abs(sinB) < 0.42) {
+                float galU = dot(eqDir, galX);
+                float galV = dot(eqDir, galY);
+                float coreBulge = pow(clamp(galU * 0.5 + 0.5, 0.0, 1.0), 3.4);
+                float cygnusAlign = clamp(galU * 0.189 + galV * 0.982, 0.0, 1.0);
+                float cassioAlign = clamp(-galU * 0.547 + galV * 0.837, 0.0, 1.0);
+                float cygnusArm = pow(cygnusAlign, 8.0) * 0.50;
+                float cassioArm = pow(cassioAlign, 8.0) * 0.34;
+                float bandWidth = 0.105 + 0.070 * coreBulge;
+                float mwProfile = exp(-pow(sinB / bandWidth, 2.0));
 
-            float galBand = exp(-gDir.z * gDir.z * 26.0);
-            float coreBoost = 1.0 + 1.45 * pow(max(gDir.x, 0.0), 3.0) * exp(-gDir.y * gDir.y * 3.5);
-            float starCloud = sh_fbm3(gDir * 7.5 + float3(1.3, -2.1, 0.7));
-            float darkRift  = smoothstep(0.40, 0.68, sh_fbm3(gDir * 14.0 + float3(-4.2, 3.1, 2.4)))
-                            * exp(-gDir.z * gDir.z * 95.0);
-            float milky = max(galBand * coreBoost * (0.45 + 0.95 * starCloud) * (1.0 - 0.72 * darkRift), 0.0);
-            float horizonFade = smoothstep(0.0, 0.22, ray.y);
-            col += float3(0.048, 0.058, 0.088) * milky * night * u.trueSunAndClarity.w * horizonFade;
+                float3 gDir = float3(galU, galV, sinB);
+                float starCloud = 0.52 + 0.80 * (0.6 * sh_fbm3(gDir * 7.2 + float3(1.3, -2.1, 0.7))
+                                               + 0.4 * sh_fbm3(gDir * 11.5 + float3(-2.7, 1.4, -0.9)));
+                float fineCloud = sh_noise3(gDir * 24.0);
+                float dustRift  = smoothstep(0.36, 0.72, sh_fbm3(gDir * 13.5 + float3(-4.2, 3.1, 2.4)))
+                                * exp(-pow((sinB - 0.010) / 0.044, 2.0));
 
-            // M31 仙女座星系椭圆银晕 (RA=0.712h, Dec=+41.27°)
-            const float3 m31Center = normalize(float3(0.7385, 0.1396, 0.6596));
-            float m31Ang = max(dot(eqDir, m31Center), 0.0);
-            if (m31Ang > 0.9985) {
-                float r2 = (1.0 - m31Ang) * 3200.0;
-                col += float3(0.09, 0.085, 0.11) * exp(-r2) * night * u.trueSunAndClarity.w * horizonFade;
+                float2 mwUV1 = float2(galU * 3.8 - galV * 2.9, sinB * 8.2 + galV * 1.4);
+                float2 mwUV2 = float2(galV * 4.1 + galU * 2.7, sinB * 9.0 - galU * 1.3);
+                float2 dustGrid = (mwUV1 + mwUV2 * 0.73) * 95.0;
+                float  dHash    = sh_hash2(floor(dustGrid));
+                float  starSand = (dHash > 0.72) ? smoothstep(0.38, 0.05, length(fract(dustGrid) - 0.5)) * fract(dHash * 29.3) : 0.0;
+
+                float mwLum = mwProfile * (0.34 + 0.90 * coreBulge + cygnusArm + cassioArm)
+                            * (starCloud * (0.82 + 0.36 * fineCloud) + starSand * 1.15)
+                            * (1.0 - 0.84 * dustRift);
+                float3 outerArmCol = float3(0.042, 0.062, 0.110);
+                float3 bulgeWarm   = float3(0.105, 0.078, 0.056);
+                col += mix(outerArmCol, bulgeWarm, clamp(coreBulge * 1.15 + cygnusArm * 0.35, 0.0, 1.0)) * (mwLum * deepSkyVis * 0.88);
+            }
+
+            // (b) M31 仙女座大星系（倾斜 3.4:1 旋涡银盘 + 尘埃环 + 核球）
+            const float3 m31Center = float3(0.73859, 0.13938, 0.65959);
+            float cosM31 = dot(eqDir, m31Center);
+            if (cosM31 > 0.9975) {
+                float3 m31East  = normalize(cross(float3(0.0, 0.0, 1.0), m31Center));
+                float3 m31North = cross(m31Center, m31East);
+                float dx = dot(eqDir - m31Center, m31East);
+                float dy = dot(eqDir - m31Center, m31North);
+                float uMaj = ( dx * 0.616 + dy * 0.788) / 0.036;
+                float vMin = (-dx * 0.788 + dy * 0.616) / 0.0105;
+                float rEll = sqrt(max(uMaj * uMaj + vMin * vMin, 1e-6));
+                float core = exp(-rEll * 4.5) * 0.68;
+                float spiralRing = 1.0 - 0.32 * exp(-pow((rEll - 0.42) / 0.11, 2.0));
+                float disk = exp(-rEll * 2.0) * spiralRing;
+                float3 m31Col = float3(0.30, 0.25, 0.19) * core + float3(0.115, 0.138, 0.185) * disk;
+                col += m31Col * deepSkyVis * 2.23;
+            }
+
+            // (c) M45 昴星团七姊妹蓝色反射星云
+            const float3 m45Center = float3(0.50042, 0.76287, 0.40865);
+            float cosM45 = dot(eqDir, m45Center);
+            if (cosM45 > 0.9990) {
+                float d2 = max(0.0, 2.0 * (1.0 - cosM45)) / (0.014 * 0.014);
+                col += float3(0.06, 0.11, 0.22) * 1.65 * exp(-d2 * 1.8) * deepSkyVis;
+            }
+
+            // (d) Cube-Sphere 随地球自转背景微星场（限制 HDR 上限 <= 0.76 防止触发 0.82 Bloom 闪烁）
+            float3 aEq = abs(eqDir);
+            float2 cubeUV;
+            float  faceID;
+            if (aEq.z >= aEq.x && aEq.z >= aEq.y) {
+                cubeUV = eqDir.xy / aEq.z;
+                faceID = (eqDir.z > 0.0) ? 1.0 : 2.0;
+            } else if (aEq.x >= aEq.y) {
+                cubeUV = eqDir.yz / aEq.x;
+                faceID = (eqDir.x > 0.0) ? 3.0 : 4.0;
+            } else {
+                cubeUV = eqDir.xz / aEq.y;
+                faceID = (eqDir.y > 0.0) ? 5.0 : 6.0;
+            }
+            float2 starGrid = cubeUV * 210.0 + faceID * 73.7;
+            float2 sCell = floor(starGrid);
+            float2 sFrac = fract(starGrid) - 0.5;
+            float  sHash = sh_hash2(sCell);
+            if (sHash > 0.978) {
+                float2 jitter = float2(fract(sHash * 31.7) - 0.5, fract(sHash * 67.3) - 0.5) * 0.52;
+                float  dStar  = length(sFrac - jitter);
+                float  magW   = pow(fract(sHash * 113.1), 2.4);
+                float  twink  = 0.72 + 0.28 * sin(u.timeAndFactors.x * (1.6 + fract(sHash * 19.0) * 2.2) + sHash * 50.0);
+                float  pt     = smoothstep(0.26, 0.02, dStar) * (0.25 + 0.95 * magW) * twink;
+                float3 stTint = mix(float3(0.82, 0.90, 1.12), float3(1.10, 0.94, 0.78), fract(sHash * 43.9));
+                float3 cubeStar = stTint * pt * 1.50 * nightVis * horizonExtinct * (0.55 + 0.45 * u.trueSunAndClarity.w);
+                float maxC = max(cubeStar.r, max(cubeStar.g, cubeStar.b));
+                col += cubeStar * min(1.0, 0.76 / max(maxC, 1e-4));
             }
         }
 
-        // 2. Meeus 3D 球面月相（正面中心法线严格为 -moonDir * mz，亮面精确朝向 trueSunDir！）
+        // 2. 统一高质量 3D 球面月相与月晕（0.0175 rad + 五处潮汐锁定月海 + Lommel-Seeliger + 地球反照）
         float3 mDir = normalize(u.moonDirAndIllum.xyz);
-        if (mDir.y > -0.02) {
-            const float moonRadiusRad = 0.0145;
+        float  moonIllum = u.moonDirAndIllum.w;
+        float3 moonHaloCol = float3(0.0);
+        if (mDir.y > 0.0 && moonIllum > 0.02 && ray.y > -0.02) {
+            float cosMoon = max(dot(ray, mDir), 0.0);
+            float moonHalo = (0.024 * pow(cosMoon, 18.0) + 0.085 * pow(cosMoon, 160.0))
+                           * moonIllum * smoothstep(0.0, 0.08, mDir.y) * (0.15 + 0.85 * night);
+            moonHaloCol = float3(0.42, 0.52, 0.72) * moonHalo;
+            col += moonHaloCol;
+        }
+        if (mDir.y > -0.018 && ray.y > 0.0 && moonIllum > 0.008) {
+            const float moonRadiusRad = 0.0175;
             float cosM = dot(ray, mDir);
-            if (cosM > cos(moonRadiusRad * 3.5)) {
-                float3 mUp = abs(mDir.y) < 0.95 ? float3(0, 1, 0) : float3(1, 0, 0);
-                float3 mRight = normalize(cross(mUp, mDir));
+            if (cosM > 0.99964) {
+                float3 mUpRef = abs(mDir.y) < 0.95 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+                float3 mRight = normalize(cross(mUpRef, mDir));
                 float3 mOrthoUp = cross(mDir, mRight);
-                float2 disk = float2(dot(ray - mDir * cosM, mRight), dot(ray - mDir * cosM, mOrthoUp)) / moonRadiusRad;
-                float r2 = dot(disk, disk);
+                float  mx = dot(ray - mDir, mRight) / moonRadiusRad;
+                float  my = dot(ray - mDir, mOrthoUp) / moonRadiusRad;
+                float  r2 = mx * mx + my * my;
                 if (r2 < 1.0) {
-                    float mz = sqrt(max(1.0 - r2, 0.0));
-                    float3 worldN = normalize(mRight * disk.x + mOrthoUp * disk.y - mDir * mz);
-                    float3 sunTrue = normalize(u.trueSunAndClarity.xyz);
-                    float lambert = smoothstep(-0.04, 0.08, dot(worldN, sunTrue));
-                    float maria = 0.78 + 0.22 * sh_fbm3(float3(disk * 3.4, mz * 2.0));
-                    float earthshine = 0.028 * (1.0 - u.moonDirAndIllum.w);
-                    float3 moonSurf = float3(1.35, 1.30, 1.18) * maria * (lambert + earthshine);
-                    float edgeAA = smoothstep(1.0, 0.90, r2);
-                    col = mix(col, moonSurf, edgeAA * smoothstep(-0.08, 0.65, night + 0.25));
-                } else {
-                    float halo = exp(-(r2 - 1.0) * 1.1) * u.moonDirAndIllum.w * night * 0.14;
-                    col += float3(0.22, 0.26, 0.36) * halo;
+                    float  mz = sqrt(max(1.0 - r2, 0.0));
+                    float3 moonN = normalize(-mDir * mz + mRight * mx + mOrthoUp * my);
+                    float3 trueSun = normalize(u.trueSunAndClarity.xyz);
+
+                    float mare = 0.0;
+                    mare += 0.34 * exp(-((mx + 0.36) * (mx + 0.36) * 7.5 + (my - 0.08) * (my - 0.08) * 4.5)); // 风暴洋
+                    mare += 0.32 * exp(-((mx + 0.14) * (mx + 0.14) * 14.0 + (my - 0.34) * (my - 0.34) * 14.0)); // 雨海
+                    mare += 0.28 * exp(-((mx - 0.18) * (mx - 0.18) * 18.0 + (my - 0.22) * (my - 0.22) * 18.0)); // 澄海
+                    mare += 0.30 * exp(-((mx - 0.30) * (mx - 0.30) * 14.0 + (my + 0.02) * (my + 0.02) * 15.0)); // 静海
+                    mare += 0.24 * exp(-((mx - 0.56) * (mx - 0.56) * 28.0 + (my - 0.14) * (my - 0.14) * 24.0)); // 危海
+                    float crater = sh_fbm3(float3(mx * 3.2 + 1.5, my * 3.2 + 1.5, 2.3));
+                    float regolithAlbedo = clamp(1.00 - mare * (0.85 + 0.45 * crater) - (crater - 0.5) * 0.16, 0.34, 1.05);
+
+                    float sDot = dot(moonN, trueSun);
+                    float terminator = smoothstep(-0.045, 0.075, sDot + (crater - 0.5) * 0.06);
+                    float lommel = sDot / (max(sDot, 0.0) + mz * 0.55 + 0.08);
+                    float litIntensity = terminator * clamp(lommel * 1.15, 0.0, 0.96);
+
+                    float lowWarm = exp(-max(mDir.y, 0.0) * 9.0);
+                    float3 moonTint = mix(float3(0.84, 0.82, 0.78), float3(1.04, 0.72, 0.38), lowWarm * 0.72);
+                    float3 litMoon = moonTint * regolithAlbedo * litIntensity * smoothstep(0.0, 0.04, mDir.y);
+
+                    float3 earthshine = float3(0.022, 0.032, 0.052) * regolithAlbedo * (1.0 - moonIllum) * nightVis;
+                    float  edgeAA = 1.0 - smoothstep(0.90, 1.0, sqrt(r2));
+
+                    float3 baseBehind = (skyAtmos + moonHaloCol) * mix(1.0, 0.25, nightVis);
+                    float3 moonSurface = baseBehind + litMoon + earthshine;
+                    col = mix(col, moonSurface, edgeAA);
                 }
             }
         }
 
-        // 3. 4 步立体自遮蔽层积云天幕（Volumetric Self-Shadowed Stratocumulus：全天呈现厚重灰蓝云腹、明亮银金云边与清透蓝天缝隙！）
+        // 3. 4 步立体自遮蔽层积云天幕（Volumetric Self-Shadowed Stratocumulus：全天呈现厚重灰蓝云腹、明亮银金云边与清透蓝天缝隙；入夜轻盈疏透）
         if (ray.y > -0.01) {
             float cfTime = u.timeAndFactors.y;
             float3 sDir = normalize(u.sunDirAndFog.xyz);
@@ -317,35 +426,36 @@ enum SonomaShaderSource {
             float density = c0.a * 0.58 + c1.g * 0.28 + c1.b * 0.14;
             float sunStepDensity = cSun.a * 0.62 + c1.r * 0.38;
 
-            // 远山天际线留出清澈天青缝隙，左上塑造原片标志性的水平亮暖白与深灰蓝交替叠云条带！
-            float horizonBlueWindow = smoothstep(0.11, 0.015, ray.y) * smoothstep(0.42, -0.45, ray.x) * 0.42;
+            // 远山天际线留出暖晴霞缝与清澈天青过渡，左上塑造原片标志性的亮奶油金与深灰蓝层积云条带！
+            float horizonBlueWindow = smoothstep(0.11, 0.015, ray.y) * smoothstep(0.42, -0.45, ray.x) * 0.44;
             float eastOvercast = smoothstep(-0.20, 0.65, ray.x) * 0.28;
-            float horizBands = 0.72 + 0.28 * sin(ray.y * 54.0 + c0.g * 3.8);
+            float horizBands = 0.72 + 0.28 * sin(ray.y * 58.0 + c0.g * 4.2);
             float thresh = 1.0 - u.cloudHawkHome.x - eastOvercast + horizonBlueWindow;
 
             float cloudAlpha = smoothstep(thresh - 0.14, thresh + 0.20, density * horizBands);
             cloudAlpha *= smoothstep(-0.005, 0.05, ray.y);
 
-            float opticalDepth = max(sunStepDensity * horizBands - thresh + 0.18, 0.0) * 3.8;
-            float transmittance = exp(-opticalDepth) * (1.0 - 0.30 * exp(-opticalDepth * 2.5));
+            float opticalDepth = max(sunStepDensity * horizBands - thresh + 0.18, 0.0) * 3.5;
+            float transmittance = exp(-opticalDepth) * (1.0 - 0.28 * exp(-opticalDepth * 2.5));
 
             float sunDot = max(dot(ray, sDir), 0.0);
-            float hgPhase = 0.32 + 0.75 * pow(sunDot, 5.0) + 0.68 * pow(sunDot, 20.0);
+            float hgPhase = 0.34 + 0.78 * pow(sunDot, 5.0) + 0.72 * pow(sunDot, 20.0);
 
+            float moonLit = clamp(smoothstep(-0.02, 0.16, mDir.y) * moonIllum, 0.0, 1.0);
             float3 darkCloudBelly = mix(
-                mix(float3(0.18, 0.24, 0.36), float3(0.11, 0.16, 0.28), smoothstep(-0.3, 0.6, ray.x)),
-                float3(0.010, 0.016, 0.032),
+                mix(float3(0.20, 0.26, 0.38), float3(0.11, 0.16, 0.28), smoothstep(-0.3, 0.6, ray.x)),
+                float3(0.024, 0.036, 0.068) * (0.65 + 0.55 * moonLit),
                 night
             );
             float3 brightCloudTop = mix(
-                float3(0.98, 0.93, 0.84) + u.sunColor.xyz * 0.20 * hgPhase,
-                float3(0.042, 0.062, 0.110) * (0.3 + u.moonDirAndIllum.w),
+                float3(1.06, 0.96, 0.80) + u.sunColor.xyz * 0.24 * hgPhase,
+                float3(0.085, 0.115, 0.185) * (0.45 + 0.85 * moonLit),
                 night
             );
 
-            float westBias = smoothstep(-0.25, 0.65, -ray.x) * 0.68 + 0.32;
+            float westBias = smoothstep(-0.28, 0.58, -ray.x) * 0.72 + 0.28;
             float3 cloudCol = mix(darkCloudBelly, brightCloudTop, clamp(transmittance * westBias, 0.0, 1.0));
-            col = mix(col, cloudCol, cloudAlpha * 0.92);
+            col = mix(col, cloudCol, cloudAlpha * mix(0.92, 0.38, night));
         }
 
         return float4(max(col, 0.0), 1.0);
@@ -456,34 +566,76 @@ enum SonomaShaderSource {
             float vUpperMask = smoothstep(0.18, 0.38, exp(-dot(dUpper, dUpper))) * (1.0 - smoothstep(246.0, 266.0, wz));
             float vineyardGround = max(vMainMask, vUpperMask);
 
-            // 4) ★ 右前景六色斑驳加州原生草甸（Savanna Mosaic：鲜翠三叶草团 + 麦秆枯金野燕麦 + 灰蓝绿鼠尾草 + 铁锈红酸模草 + 深墨绿苔藓 + 风化岩土裸斑！）
+            // 4) ★ 右前景六色斑驳加州原生草甸
             float rightPastureMask = smoothstep(fenceX - 3.5, fenceX + 3.5, wx) * (1.0 - smoothstep(72.0, 112.0, wz));
             float4 microHerb = soilAlbTex.sample(smp, in.worldPos.xz * 0.14 + float2(0.23, 0.41));
             float steepSlope = 1.0 - clamp(in.normal.y, 0.0, 1.0);
             float dirtScar   = rightPastureMask * smoothstep(0.58, 0.84, macroPatch.b * 0.65 + steepSlope * 1.35);
             float rockOutcrop = rightPastureMask * smoothstep(0.74, 0.90, midTuft.b * 0.6 + microHerb.r * 0.4);
 
-            // 5) 远中景第 3 宽缓草甸叠坡（带柔和暖绿与浅金草浪斑块，告别单一绿窝窝头！）
+            // 5) 远中景第 3 宽缓草甸叠坡
             float2 dM1 = (in.worldPos.xz - float2(8.0, 565.0)) / float2(185.0, 82.0);
             float2 dM2 = (in.worldPos.xz - float2(-18.0, 665.0)) / float2(205.0, 92.0);
             float farMeadowMask = smoothstep(0.20, 0.52, max(exp(-dot(dM1, dM1)), exp(-dot(dM2, dM2))));
 
             float3 forestFloorCol = float3(0.032, 0.048, 0.022) * (0.65 + 0.60 * fineSoil.rgb);
-            // 原片葡萄园垄间露出温暖深沉的紫红褐腐殖土壤与暗草梗！
-            float3 vineLaneCol    = mix(float3(0.118, 0.068, 0.028), float3(0.155, 0.088, 0.036), midTuft.r) * (0.68 + 0.58 * fineSoil.rgb);
 
-            // ★ 使用全动态范围 (0..1) 分形噪声场 cloudTex 驱动加州原生草甸六色植被斑块（彻底摆脱单一绿皮，呈现鲜明丰富的多植物色相！）
+            // ★ 4K 原片级索诺玛酒庄地面：消除平直带状斑马纹，打造真实“暖褐土底隐约可见 + 柔和橄榄牧草过渡 + 鲜明立体藤垄影线”！
+            float4 fineStrand1 = foliageTex.sample(smp, in.worldPos.xz * 0.52);
+            float4 fineStrand2 = soilAlbTex.sample(smp, in.worldPos.xz * 0.26 + float2(0.37, 0.19));
+            float crispFiber = 0.72 + 0.56 * (fineStrand1.a * 0.55 + fineStrand2.g * 0.45);
+
+            float3 oliveCoverGrass = mix(float3(0.064, 0.108, 0.016), float3(0.104, 0.132, 0.022), macroPatch.g);
+            float3 underVineEarth  = mix(float3(0.052, 0.036, 0.014), float3(0.074, 0.044, 0.018), midTuft.r);
+
+            float3 vineLaneCol = oliveCoverGrass * 0.72;
+            float vineTrellisShadow = 1.0;
+            float vineGrassSSS = 0.0;
+
+            if (vMainMask > 0.01) {
+                float baseZCoord = wz + 0.00078 * (wx + 12.0) * (wx + 12.0) - 1.8 * sin((wx + 80.0) * 0.022);
+                float rowCoord = (baseZCoord + 120.0) / 3.10;
+                float cosRow = cos(rowCoord * 6.2831853);
+
+                // 株下褐土与行间草皮呈柔软有机混合（降低死板几何等高线感！）
+                float grassStrip = smoothstep(0.55, -0.15, cosRow + (fineStrand1.a - 0.5) * 0.44);
+                float wheelTrack = exp(-pow((abs(fract(rowCoord) - 0.5) - 0.18) / 0.06, 2.0)) * 0.14;
+                float3 alleyCol = mix(underVineEarth, oliveCoverGrass * crispFiber * (1.0 - wheelTrack * 0.22), grassStrip);
+
+                // 第 14 排 (baseZ ≈ 18.6) 自然浅黄褐碎石拖拉机作业横道
+                float tractorLane = exp(-pow((baseZCoord - 18.6) / 1.05, 2.0));
+                float3 mainVineGround = mix(alleyCol, float3(0.148, 0.115, 0.052) * (0.80 + 0.35 * fineSoil.rgb), tractorLane * 0.65);
+
+                // 架空立式藤篱投在地面上的细腻平行暗影阶梯 + 株丛脉动遮蔽（打碎尺规完美等距条纹！）
+                float sunShiftZ = clamp(-L.z / max(L.y, 0.18), -1.8, 1.8) * 0.78;
+                float shadowRowCoord = (baseZCoord - sunShiftZ + 120.0) / 3.10;
+                float clumpGap = 0.78 + 0.44 * sin(wx * (6.2831853 / 2.15) + midTuft.g * 3.14);
+                float shadowBand = smoothstep(0.22, 0.90, cos(shadowRowCoord * 6.2831853)) * clumpGap * (1.0 - tractorLane);
+                float postTick   = smoothstep(0.66, 0.96, cos(wx * (6.2831853 / 6.45))) * smoothstep(0.0, 0.75, cos(rowCoord * 6.2831853));
+                vineTrellisShadow = 1.0 - clamp(shadowBand * 0.66 + postTick * 0.25, 0.0, 0.76) * detailAtten;
+
+                vineLaneCol = mainVineGround;
+                vineGrassSSS = grassStrip * 0.24;
+            }
+            if (vUpperMask > 0.01) {
+                float uInterceptCoord = wz - 0.34 * (wx + 20.0) + 0.00065 * (wx - 12.0) * (wx - 12.0);
+                float uCos = cos((uInterceptCoord - 132.0) / 2.35 * 6.2831853);
+                float uGrass = smoothstep(0.58, -0.05, uCos);
+                float3 uCol = mix(underVineEarth * 0.92, oliveCoverGrass * 1.12, uGrass) * (0.78 + 0.40 * fineSoil.rgb);
+                float uShade = 1.0 - 0.34 * smoothstep(0.28, 0.92, uCos);
+                vineLaneCol = mix(vineLaneCol, uCol * uShade, vUpperMask);
+            }
+
             float4 bioMacro = cloudTex.sample(smp, in.worldPos.xz * 0.0065 + float2(0.13, 0.37));
             float4 bioMeso  = cloudTex.sample(smp, in.worldPos.xz * 0.024  + float2(0.51, 0.19));
             float4 bioMicro = cloudTex.sample(smp, in.worldPos.xz * 0.095  + float2(0.29, 0.73));
 
-            // 右下草坡校准为原片深沉温润的橄榄翠绿基调（上沿泛暖金绿丝绒光，中下散布深绿灌斑与鲜翠苔草！）
-            float3 darkChaparral   = float3(0.022, 0.048, 0.012);
-            float3 freshClover     = float3(0.052, 0.165, 0.020);
-            float3 goldenOat       = float3(0.135, 0.122, 0.028);
-            float3 silverSage      = float3(0.058, 0.098, 0.048);
-            float3 rustSorrel      = float3(0.145, 0.058, 0.018);
-            float3 ochreWildflower = float3(0.165, 0.115, 0.024);
+            float3 darkChaparral   = float3(0.022, 0.044, 0.011);
+            float3 freshClover     = float3(0.044, 0.118, 0.018);
+            float3 goldenOat       = float3(0.118, 0.105, 0.024);
+            float3 silverSage      = float3(0.052, 0.084, 0.042);
+            float3 rustSorrel      = float3(0.125, 0.052, 0.016);
+            float3 ochreWildflower = float3(0.135, 0.095, 0.022);
 
             float3 rightGrassCol = mix(darkChaparral, goldenOat, smoothstep(0.28, 0.62, bioMacro.r * 0.7 + bioMeso.g * 0.3));
             rightGrassCol = mix(rightGrassCol, freshClover,     smoothstep(0.46, 0.74, bioMacro.g * 0.65 + bioMeso.b * 0.35));
@@ -491,10 +643,6 @@ enum SonomaShaderSource {
             rightGrassCol = mix(rightGrassCol, rustSorrel,      smoothstep(0.58, 0.84, bioMacro.b * 0.60 + bioMeso.r * 0.40) * 0.78);
             rightGrassCol = mix(rightGrassCol, ochreWildflower, smoothstep(0.66, 0.88, bioMeso.g * 0.55 + bioMicro.r * 0.45) * 0.65);
 
-            // 近景叠加高清双频草叶纤维纹 (Crisp Grass Strands)，彻底消除放大看时的模糊色团感！
-            float4 fineStrand1 = foliageTex.sample(smp, in.worldPos.xz * 0.52);
-            float4 fineStrand2 = soilAlbTex.sample(smp, in.worldPos.xz * 0.26 + float2(0.37, 0.19));
-            float crispFiber = 0.68 + 0.64 * (fineStrand1.a * 0.55 + fineStrand2.g * 0.45);
             float microTuftShade = (0.58 + 0.78 * smoothstep(0.16, 0.84, bioMicro.g * 0.55 + fineSoil.g * 0.45)) * crispFiber;
             rightGrassCol *= microTuftShade;
 
@@ -515,70 +663,48 @@ enum SonomaShaderSource {
 
             float2 macroGrad = (float2(bioMeso.g - 0.5, bioMeso.b - 0.5) * 0.68 + float2(bioMicro.r - 0.5, bioMicro.g - 0.5) * 0.42) * detailAtten;
             N = normalize(geomN + float3(tNrm.x * 0.42 * detailAtten + macroGrad.x, 0.0, tNrm.y * 0.42 * detailAtten + macroGrad.y));
-            cavityAO *= mix(0.62, 1.04, microTuftShade * 0.72);
+            cavityAO *= mix(0.62, 1.04, microTuftShade * 0.72) * mix(1.0, vineTrellisShadow, vineyardGround);
             roughness = 0.88;
-            sssWeight = 0.18 * max(rightPastureMask, farMeadowMask);
+            sssWeight = max(0.18 * max(rightPastureMask, farMeadowMask), vineGrassSSS * vineyardGround);
         } else if (mat == 5u) {
-            // 远景四重海岸山脉（浓郁深暗冷杉蓝青底色，配合瑞利群青大气透视还原原片山脉质感）
             float3 nearPine = float3(0.038, 0.075, 0.072);
             float3 farCobalt = float3(0.055, 0.105, 0.185);
             albedo = mix(nearPine, farCobalt, variant) * (0.85 + 0.30 * soilAlb.g);
             roughness = 0.94;
-        } else if (mat == 6u) {
-            // ★ 细密有机葡萄藤垄：强化横垄向阳金绿冠顶 vs 背阴深褐绿垄沟的高立体丝绒反差，第 2 叠丘校准为温暖深金铜橄榄色！
-            float4 fol = foliageTex.sample(smp, in.uv * float2(2.2, 1.35));
-            float4 vinePatch = soilAlbTex.sample(smp, in.worldPos.xz * 0.025);
-            float3 vineOlive  = float3(0.095, 0.155, 0.028);
-            float3 vineAmber  = float3(0.215, 0.172, 0.032);
-            float3 vineRusset = float3(0.185, 0.105, 0.028);
-            float upperSoft = smoothstep(135.0, 175.0, in.worldPos.z);
-            float autumnMix = clamp(variant * 0.45 + fol.b * 0.30 + vinePatch.r * 0.35 + upperSoft * 0.22, 0.0, 1.0);
-            albedo = mix(vineOlive, mix(vineAmber, vineRusset, smoothstep(0.45, 0.88, autumnMix)), autumnMix);
-            albedo *= (0.48 + 0.78 * fol.a);
-            float nrmScale = 0.32 * detailAtten * (1.0 - upperSoft * 0.55);
-            N = normalize(mix(geomN, float3(-0.35, 0.90, -0.25), upperSoft * 0.55) + float3(tNrm.x + (fol.a - 0.5), 0.0, tNrm.y + (fol.b - 0.5)) * nrmScale);
-            // 第 2 叠丘柔化纵向垄沟对比，呈现原片温润丝滑的深金橄榄坡面！
-            cavityAO = mix(pow(in.ao, 1.55), mix(0.72, 1.0, in.ao), upperSoft) * (0.62 + 0.38 * fol.a);
-            sssWeight = 0.38 * fol.a * smoothstep(0.48, 1.0, in.ao);
-            roughness = 0.88;
         } else if (mat == 7u) {
-            // 风化橡木栅栏 (variant < 0.7) 与浅银灰葡萄架金属/细木牵引桩 (variant >= 0.7)
             float4 bark = barkTex.sample(smp, in.uv * 2.0);
-            albedo = (variant > 0.70) ? mix(float3(0.32, 0.31, 0.28), bark.rgb, 0.35) : bark.rgb * 0.68;
-            roughness = bark.a;
+            albedo = (variant > 0.72) ? bark.rgb * 0.55 : bark.rgb * 0.36;
+            roughness = 0.92;
         } else if (mat == 8u) {
-            // 酒庄石木小屋墙体与深灰木瓦屋顶
             float4 bark = barkTex.sample(smp, in.uv * 1.5);
             albedo = (variant > 0.5) ? float3(0.14, 0.13, 0.13) * (0.8 + 0.3 * bark.r)
                                      : float3(0.34, 0.27, 0.20) * (0.75 + 0.45 * bark.rgb);
             roughness = 0.88;
         } else if (mat == 9u) {
-            // 酒庄小屋与远谷农庄暖黄夜窗（2400K 温馨微光）
             albedo = float3(0.12, 0.10, 0.09);
             float warmGlow = u.cloudHawkHome.z * (variant > 0.7 ? 2.15 : 1.35);
             emissive = float3(1.45, 0.92, 0.38) * warmGlow;
         } else if (mat == 13u) {
-            // ★ 近景索诺玛风化砂岩/安山岩露头石簇（提亮为真实暖灰褐风化岩 + 浅银绿壳状地衣斑 + 深节理接触 AO！）
             float4 bark = barkTex.sample(smp, in.uv * 1.8);
-            float3 weatheredGrey = float3(0.28, 0.27, 0.25);
-            float3 warmSandstone = float3(0.36, 0.30, 0.23);
+            float3 weatheredGrey = float3(0.24, 0.23, 0.21);
+            float3 warmSandstone = float3(0.30, 0.25, 0.19);
             float3 rockBase = mix(weatheredGrey, warmSandstone, variant) * (0.68 + 0.64 * bark.rgb);
             float mossMask = smoothstep(0.45, 0.84, geomN.y * (0.68 + 0.52 * soilAlb.g));
-            float3 silverLichen = mix(float3(0.16, 0.24, 0.085), float3(0.32, 0.34, 0.18), variant);
+            float3 silverLichen = mix(float3(0.14, 0.20, 0.075), float3(0.26, 0.28, 0.14), variant);
             albedo = mix(rockBase, silverLichen, mossMask * 0.76);
             N = normalize(geomN + float3(tNrm.x, 0.0, tNrm.y) * (0.45 * detailAtten));
             cavityAO = in.ao * mix(0.68, 1.0, soilNrm.a);
             roughness = 0.90;
         } else if (mat == 14u) {
-            // ★ 近景真三维多物种立体野草穗场（鲜翠三叶草 / 阳光浅金野燕麦穗 / 灰绿艾蒿 / 铁锈红酸模 / 加州金罂粟点缀）
-            float3 bladeClover = float3(0.088, 0.245, 0.034);
-            float3 bladeOat    = float3(0.275, 0.208, 0.058);
-            float3 bladeSage   = float3(0.108, 0.162, 0.098);
-            float3 bladeSorrel = float3(0.225, 0.086, 0.030);
-            float3 bladePoppy  = float3(0.46,  0.195, 0.022); // 加州州花金橙花冠点彩！
+            // ★ 近景真三维多物种立体野草穗场（统一沉稳融入索诺玛原生草甸色阶，去除刺眼亮黄芝麻点！）
+            float3 bladeClover = float3(0.048, 0.118, 0.018);
+            float3 bladeOat    = float3(0.115, 0.098, 0.025);
+            float3 bladeSage   = float3(0.058, 0.088, 0.048);
+            float3 bladeSorrel = float3(0.125, 0.052, 0.018);
+            float3 bladePoppy  = float3(0.145, 0.085, 0.018);
 
             if (variant < 0.28) {
-                albedo = mix(bladeClover * 0.78, bladeClover * 1.15, variant / 0.28);
+                albedo = mix(bladeClover * 0.78, bladeClover * 1.12, variant / 0.28);
             } else if (variant < 0.62) {
                 albedo = mix(bladeClover, bladeOat, (variant - 0.28) / 0.34);
             } else if (variant < 0.84) {
@@ -588,41 +714,113 @@ enum SonomaShaderSource {
             } else {
                 albedo = mix(bladeOat, bladePoppy, smoothstep(0.55, 1.0, in.uv.y));
             }
-            // 草根深暗扎入草皮、草尖明亮通透迎风
-            albedo *= mix(0.52, 1.18, in.uv.y);
+            albedo *= mix(0.45, 0.92, in.uv.y);
             cavityAO = in.ao;
-            sssWeight = 0.48 * in.uv.y;
-            roughness = 0.82;
+            sssWeight = 0.36 * in.uv.y;
+            roughness = 0.85;
         }
 
-        // ★ 阴影偏移统一使用平滑几何法线 geomN（严禁使用扰动法线 N 导致运镜时跨阴影像素跳变！）
-        // 同时移除视角依赖的 grazingVelvet 与 specular 闪烁项，保持大地漫射光影在航拍移动中 100% 物理恒定！
         float ndotl = max(dot(N, L), 0.0);
         float rawShadow = (mat == 5u) ? 1.0 : sh_sampleShadow(in.worldPos, geomN, u, shadowTex);
-        // 晨昏漫天火烧云面积光源柔化硬黑阴影（太阳低垂时云天散射比提升，树影清透温润不死黑！）
         float shadow = mix(rawShadow, 1.0, 0.28 * u.timeAndFactors.w);
         float cloudGobo = sh_cloudGobo(in.worldPos, u, cloudTex, smp);
         float directMask = shadow * cloudGobo;
 
-        // ★ 双半球漫天霞光全局间接补光（Dual-Hemisphere Sky & Sunset Cloud Bounce GI）：
-        // 既有天穹清透天光托底，又有夕阳侧漫天暖霞宽角度漫反射照亮背阴坡与垄沟，符合光学规律且明艳通透！
         float hemi = 0.52 + 0.48 * geomN.y;
         float sunHemisphere = smoothstep(-0.65, 0.85, dot(geomN, L));
         float3 warmCloudBounce = u.skyHorizonWest.xyz * sunHemisphere * (0.18 + 0.34 * u.timeAndFactors.w) * (1.0 - u.timeAndFactors.z);
         float3 coolSkyFill     = u.skyHorizonEast.xyz * (1.0 - sunHemisphere) * (0.12 + 0.18 * u.timeAndFactors.w) * (1.0 - u.timeAndFactors.z);
-        float effectiveAO = (mat == 6u) ? mix(0.18, 1.0, cavityAO) : mix(0.38, 1.0, cavityAO);
+        float effectiveAO = mix(0.38, 1.0, cavityAO);
         float3 ambient = (u.ambientSky.xyz * mix(0.55, 1.15, hemi) + warmCloudBounce + coolSkyFill) * effectiveAO;
 
         float sunWrap = smoothstep(-0.15, 0.85, dot(geomN, L));
         float3 sssTerm = albedo * float3(1.30, 1.20, 0.62) * u.sunColor.xyz * (sunWrap * 0.36) * sssWeight * directMask;
 
-        float directAO = (mat == 6u) ? mix(0.24, 1.0, cavityAO) : mix(0.65, 1.0, cavityAO);
+        float directAO = mix(0.65, 1.0, cavityAO);
         float3 lit = albedo * (ambient + u.sunColor.xyz * ndotl * directMask * directAO)
                    + sssTerm
                    + emissive;
 
         lit = sh_applyAerialPerspective(lit, in.worldPos, u);
         return float4(max(lit, 0.0), 1.0);
+    }
+
+    // ★ 独立架空 VSP 葡萄藤叶篱片元着色器（4x MSAA Alpha-to-Coverage 参差葡萄叶丛剪影，不污染地形 Early-Z！）
+    fragment float4 sh_vine_fragment(
+        SHOpaqueVaryings in [[stage_in]],
+        constant SHUniforms& u [[buffer(0)]],
+        texture2d<float> soilAlbTex [[texture(0)]],
+        texture2d<float> soilNrmTex [[texture(1)]],
+        texture2d<float> foliageTex [[texture(2)]],
+        texture2d<float> cloudTex   [[texture(3)]],
+        texture2d<float> barkTex    [[texture(4)]],
+        depth2d<float>   shadowTex  [[texture(5)]],
+        sampler smp [[sampler(0)]]
+    ) {
+        float variant = fract(in.materialID);
+        float3 geomN = normalize(in.normal);
+        float distCam = length(u.camPos.xyz - in.worldPos);
+        float3 L = normalize(u.sunDirAndFog.xyz);
+        float detailAtten = 1.0 / (1.0 + distCam * 0.0055);
+
+        float3 tNrm = soilNrmTex.sample(smp, in.uv).xyz * 2.0 - 1.0;
+        // ★ 原片级“聚光斑块 + 株丛微孔隙”葡萄藤叶篱：山脊两团暖光区绽放灿烂金绿，坡下与背阴侧沉入醇厚红褐秋意！
+        float4 fol = foliageTex.sample(smp, in.uv * float2(1.85, 1.55));
+        float4 vineFine = foliageTex.sample(smp, in.worldPos.xz * 0.58);
+        float4 vinePatch = soilAlbTex.sample(smp, in.worldPos.xz * 0.024);
+
+        float distFromBot = min(in.uv.x, 1.0 - in.uv.x);
+        float botEnvelope = smoothstep(0.01, 0.14, distFromBot);
+        float topJagged   = 1.0 - 0.36 * exp(-pow((in.uv.x - 0.50) / 0.12, 2.0));
+        // 沿行长每 2.15m 隐现单株分丛微缺口，彻底碎裂死板几何条带感！
+        float vineClumpWave = 0.80 + 0.24 * sin(in.worldPos.x * 2.92 + vinePatch.r * 4.5);
+        float rawLeafDensity = (fol.a * 0.62 + vineFine.a * 0.38) * botEnvelope * topJagged * vineClumpWave;
+
+        float upperSoft = smoothstep(130.0, 168.0, in.worldPos.z);
+        float aaWin = max(fwidth(rawLeafDensity) * 1.8, 0.16);
+        float outAlpha = mix(clamp((rawLeafDensity - 0.25) / aaWin + 0.5, 0.0, 1.0), 1.0, upperSoft);
+        if (outAlpha < 0.03) {
+            return float4(0.0);
+        }
+
+        // 醇厚三色秋叶过渡（主调深橄榄 + 左上山脊迎阳暖黄绿金梢 + 坡面深秋铜红老叶）
+        float3 deepOliveVine  = float3(0.054, 0.092, 0.014);
+        float3 sunlitGoldVine = float3(0.165, 0.212, 0.024);
+        float3 russetAutumn   = float3(0.182, 0.084, 0.018);
+        float3 darkCordonWood = float3(0.034, 0.022, 0.010);
+
+        float goldRatio = clamp(variant * 0.42 + vinePatch.g * 0.45 + fol.b * 0.25, 0.0, 1.0);
+        float russetRatio = smoothstep(0.54, 0.90, variant * 0.48 + vinePatch.r * 0.52);
+        float3 canopyHue = mix(mix(deepOliveVine, sunlitGoldVine, goldRatio), russetAutumn, russetRatio * 0.54);
+        // 第 2 叠丘保留清晰温暖斜阳铜橄榄调（不再发暗发青！）
+        canopyHue = mix(canopyHue, mix(russetAutumn * 1.05, sunlitGoldVine, 0.48), upperSoft * 0.45);
+
+        float bushClump = smoothstep(0.16, 0.80, rawLeafDensity);
+        float3 albedo = mix(darkCordonWood, canopyHue, bushClump) * (0.58 + 0.72 * vineFine.a);
+
+        float nrmScale = 0.48 * detailAtten * (1.0 - upperSoft * 0.50);
+        float3 N = normalize(mix(geomN, float3(-0.34, 0.91, -0.22), upperSoft * 0.48) + float3(tNrm.x + (vineFine.a - 0.5) * 1.3, 0.0, tNrm.y + (fol.b - 0.5) * 1.3) * nrmScale);
+        float cavityAO = mix(pow(in.ao, 1.55), mix(0.72, 1.0, in.ao), upperSoft) * (0.45 + 0.55 * bushClump);
+        float sssWeight = 0.58 * bushClump * smoothstep(0.42, 1.0, in.ao);
+
+        float ndotl = max(dot(N, L), 0.0);
+        float rawShadow = sh_sampleShadow(in.worldPos, geomN, u, shadowTex);
+        float shadow = mix(rawShadow, 1.0, 0.28 * u.timeAndFactors.w);
+        float cloudGobo = sh_cloudGobo(in.worldPos, u, cloudTex, smp);
+        float directMask = shadow * cloudGobo;
+
+        float hemi = 0.52 + 0.48 * geomN.y;
+        float sunHemisphere = smoothstep(-0.65, 0.85, dot(geomN, L));
+        float3 warmCloudBounce = u.skyHorizonWest.xyz * sunHemisphere * (0.18 + 0.34 * u.timeAndFactors.w) * (1.0 - u.timeAndFactors.z);
+        float3 coolSkyFill     = u.skyHorizonEast.xyz * (1.0 - sunHemisphere) * (0.12 + 0.18 * u.timeAndFactors.w) * (1.0 - u.timeAndFactors.z);
+        float3 ambient = (u.ambientSky.xyz * mix(0.55, 1.15, hemi) + warmCloudBounce + coolSkyFill) * mix(0.20, 1.0, cavityAO);
+
+        float sunWrap = smoothstep(-0.15, 0.85, dot(geomN, L));
+        float3 sssTerm = albedo * float3(1.32, 1.22, 0.60) * u.sunColor.xyz * (sunWrap * 0.40) * sssWeight * directMask;
+
+        float3 lit = albedo * (ambient + u.sunColor.xyz * ndotl * directMask * mix(0.28, 1.0, cavityAO)) + sssTerm;
+        lit = sh_applyAerialPerspective(lit, in.worldPos, u);
+        return float4(max(lit, 0.0), outAlpha);
     }
     """#
 }

@@ -16,11 +16,10 @@ public enum SonomaForestBuilder {
     }
 
     public static func buildForest() -> ForestData {
-        // 近景红杉加密至 62 簇小巧细碎松针枝簇（消除近处单枝鱼鳞片感！）
-        let nearRedwoodMesh = buildDetailedRedwoodPrototype(boughCount: 62, scaleMul: 0.78, addWoodBranches: true)
-        let nearOakMesh     = buildDetailedOakPrototype(sprayCount: 44)
-        let redwoodMesh     = buildDetailedRedwoodPrototype(boughCount: 24, scaleMul: 1.00, addWoodBranches: false)
-        let oakMesh         = buildDetailedOakPrototype(sprayCount: 24)
+        let nearRedwoodMesh = buildDetailedRedwoodPrototype(whorlCount: 14, branchesPerWhorl: 4, detailed: false)
+        let nearOakMesh     = buildDetailedOakPrototype(lobeDetail: 7, detailed: true)
+        let redwoodMesh     = buildDetailedRedwoodPrototype(whorlCount: 9, branchesPerWhorl: 3, detailed: false)
+        let oakMesh         = buildDetailedOakPrototype(lobeDetail: 4, detailed: false)
         let (redwoods, oaks) = populateForestInstances()
         return ForestData(
             nearRedwoodMesh: nearRedwoodMesh,
@@ -32,75 +31,89 @@ public enum SonomaForestBuilder {
         )
     }
 
-    // MARK: - 海岸红杉 / 道格拉斯冷杉：苍劲红褐主干 + 侧生木枝 + 多叉锯齿羽状松针枝群（零圆包感、零闪烁！）
+    // MARK: - 海岸红杉 / 道格拉斯冷杉：饱满连绵窄圆锥尖塔（上冠加密包裹树干，彻底消灭细长鱼刺光杆顶！）
 
-    private static func buildDetailedRedwoodPrototype(boughCount: Int, scaleMul: Float, addWoodBranches: Bool) -> SonomaMeshAccumulator {
-        var acc = SonomaMeshAccumulator(reserveVertices: boughCount * 22, reserveIndices: boughCount * 48)
+    private static func buildDetailedRedwoodPrototype(whorlCount: Int, branchesPerWhorl: Int, detailed: Bool) -> SonomaMeshAccumulator {
+        var acc = SonomaMeshAccumulator(reserveVertices: whorlCount * branchesPerWhorl * 20, reserveIndices: whorlCount * branchesPerWhorl * 40)
 
+        // 树干最高停在 0.80（绝不戳出树顶变成天线光杆！）
         appendTaperedCylinder(
             baseCenter: SIMD3<Float>(0, -0.05, 0),
-            topCenter: SIMD3<Float>(0, 0.90, 0),
-            baseRadius: 0.033,
-            topRadius: 0.007,
-            sides: addWoodBranches ? 6 : 5,
+            topCenter: SIMD3<Float>(0, 0.80, 0),
+            baseRadius: 0.028,
+            topRadius: 0.006,
+            sides: detailed ? 6 : 5,
             material: .treeTrunk,
             aoBottom: 0.08,
             aoTop: 0.25,
             into: &acc
         )
-        // 收瘦内冠核深藏树心 (baseRadius=0.13)，让树冠外层 100% 由参差细碎的点彩松针枝簇主导！
+
+        // 饱满柔和的树心遮光锥核（锁住树冠中轴浓密体积感，彻底杜绝看到孤立单根主干穿出鱼骨刺！）
         appendConicalSolidCore(
-            baseY: 0.08, topY: 0.82,
-            baseRadius: 0.13, topRadius: 0.018,
+            baseY: 0.08, topY: 0.84,
+            baseRadius: 0.115, topRadius: 0.022,
             material: .redwoodFoliage,
             seed: 501,
             into: &acc
         )
 
         let goldenAngle: Float = 2.3999632
-        for i in 0..<boughCount {
-            let fi = Float(i) / Float(max(boughCount - 1, 1))
-            let y0 = 0.05 + pow(fi, 0.92) * 0.84
-            let az = Float(i) * goldenAngle + (SonomaNoise.hash2i(Int32(i), 7, seed: 503) - 0.5) * 0.28
+        var idxSeq = 0
+        for w in 0..<whorlCount {
+            let fw = Float(w) / Float(max(whorlCount - 1, 1))
+            let whorlY = 0.06 + pow(fw, 0.90) * 0.85
+            let whorlRot = Float(w) * goldenAngle
 
-            let jitter = 0.78 + 0.48 * SonomaNoise.hash2i(Int32(i), 19, seed: 521)
-            let env = pow(1.0 - fi * 0.92, 0.82) * jitter
-            let boughLen = (0.46 * env + 0.024) * scaleMul
-            let halfW = boughLen * 0.66
+            // 真实海岸红杉窄圆锥尖塔冠廓线：下部丰满，向上稳步收束为挺拔锐利的松柏塔尖（消除圆头灌木感，同时包裹住 0.80 主干不露鱼刺！）
+            let coneEnv = 0.08 + 0.92 * pow(max(0.0, 1.0 - fw * 0.94), 0.78)
 
-            // 加大随机俯仰与翻滚混沌度，打破平行羽毛片重复阵列感！
-            let rPitch = SonomaNoise.hash2i(Int32(i), 43, seed: 563) - 0.5
-            let pitch = (0.10 + fi * 0.80) + rPitch * 0.58
-            let roll  = (SonomaNoise.hash2i(Int32(i), 31, seed: 547) - 0.5) * 1.15
+            for b in 0..<branchesPerWhorl {
+                idxSeq += 1
+                let azJitter = (SonomaNoise.hash2i(Int32(idxSeq), 7, seed: 503) - 0.5) * 0.45
+                let az = whorlRot + Float(b) * (2.0 * .pi / Float(branchesPerWhorl)) + azJitter
+                let yJit = (SonomaNoise.hash2i(Int32(idxSeq), 13, seed: 509) - 0.5) * 0.032
+                let y0 = max(0.05, whorlY + yJit)
 
-            appendTrifurcatedNeedleSpray(
-                origin: SIMD3<Float>(0, y0, 0),
-                azimuth: az,
-                pitch: pitch,
-                roll: roll,
-                length: boughLen,
-                halfWidth: halfW,
-                canopyCenter: SIMD3<Float>(0, 0.46, 0),
-                heightNorm: min(0.86, fi * 0.86),
-                material: .redwoodFoliage,
-                seed: UInt32(700 + i * 23),
-                into: &acc
-            )
+                let lenJitter = 0.76 + 0.48 * SonomaNoise.hash2i(Int32(idxSeq), 19, seed: 521)
+                let boughLen = (0.29 * coneEnv + 0.024) * lenJitter
+                let halfW = boughLen * 0.64
+
+                let basePitch: Float = -0.10 + fw * 0.74
+                let pitch = basePitch + (SonomaNoise.hash2i(Int32(idxSeq), 43, seed: 563) - 0.5) * 0.22
+                let roll = (SonomaNoise.hash2i(Int32(idxSeq), 31, seed: 547) - 0.5) * 0.42
+
+                appendConiferBoughCluster(
+                    origin: SIMD3<Float>(0, y0, 0),
+                    azimuth: az,
+                    pitch: pitch,
+                    roll: roll,
+                    length: boughLen,
+                    halfWidth: halfW,
+                    canopyCenter: SIMD3<Float>(0, 0.46, 0),
+                    heightNorm: min(0.94, fw * 0.92),
+                    crossFin: false,
+                    seed: UInt32(700 + idxSeq * 17),
+                    into: &acc
+                )
+            }
         }
 
-        // 顶端 6 簇锐利耸立的尖塔导梢
-        for k in 0..<6 {
-            let az = Float(k) * (2.0 * .pi / 6.0) + 0.2
-            appendTrifurcatedNeedleSpray(
-                origin: SIMD3<Float>(0, 0.83 + Float(k % 3) * 0.04, 0),
+        // 顶端挺拔尖锐的红杉导梢簇（形成鲜明锯齿尖塔天际线！）
+        let spireCount = detailed ? 6 : 4
+        for k in 0..<spireCount {
+            let fk = Float(k) / Float(spireCount)
+            let az = Float(k) * goldenAngle + 0.3
+            appendConiferBoughCluster(
+                origin: SIMD3<Float>(0, 0.83 + fk * 0.09, 0),
                 azimuth: az,
-                pitch: 1.38 - Float(k % 2) * 0.12,
-                roll: 0.15,
-                length: 0.18,
-                halfWidth: 0.058,
-                canopyCenter: SIMD3<Float>(0, 0.58, 0),
-                heightNorm: 0.88,
-                material: .redwoodFoliage,
+                pitch: 1.15 + fk * 0.28,
+                roll: (fk - 0.5) * 0.35,
+                length: 0.15 * (1.0 - fk * 0.35),
+                halfWidth: 0.048 * (1.0 - fk * 0.30),
+                canopyCenter: SIMD3<Float>(0, 0.62, 0),
+                heightNorm: 0.96,
+                crossFin: false,
                 seed: UInt32(960 + k * 13),
                 into: &acc
             )
@@ -109,99 +122,278 @@ public enum SonomaForestBuilder {
         return acc
     }
 
-    // MARK: - 加州谷橡树：圆融浑厚多团簇球穹核 + 外层细碎点彩叶簇包裹（既无平顶圆桶感，又消除海胆炸刺感！）
+    // MARK: - 加州谷橡树 / 混交阔叶树：Y 形分叉虬枝 + 多子团蓬松花椰菜云朵叶冠（零塑料实心球、零海胆直刺！）
 
-    private static func buildDetailedOakPrototype(sprayCount: Int) -> SonomaMeshAccumulator {
-        var acc = SonomaMeshAccumulator(reserveVertices: sprayCount * 24 + 240, reserveIndices: sprayCount * 52 + 720)
+    private static func buildDetailedOakPrototype(lobeDetail: Int, detailed: Bool) -> SonomaMeshAccumulator {
+        var acc = SonomaMeshAccumulator(reserveVertices: lobeDetail * 7 * 24 + 96, reserveIndices: lobeDetail * 7 * 48 + 192)
 
+        // 主树干与 3 条斜伸虬曲分叉主木枝
         appendTaperedCylinder(
             baseCenter: SIMD3<Float>(0, -0.05, 0),
             topCenter: SIMD3<Float>(0.01, 0.34, 0.0),
-            baseRadius: 0.048,
-            topRadius: 0.026,
+            baseRadius: 0.044,
+            topRadius: 0.024,
             sides: 5,
             material: .treeTrunk,
             aoBottom: 0.08,
-            aoTop: 0.16,
+            aoTop: 0.18,
             into: &acc
         )
-
-        let canopyCenter = SIMD3<Float>(0, 0.48, 0)
-        // 缩小球穹叶核深藏树心 (0.11)，让外围 44 片点彩碎叶卡片完全伸出包裹，既有饱满圆穹体积又 100% 呈现细碎真树叶边缘！
-        let corePuffs: [(SIMD3<Float>, SIMD3<Float>)] = [
-            (SIMD3<Float>( 0.00, 0.52,  0.00), SIMD3<Float>(0.12, 0.10, 0.12)),
-            (SIMD3<Float>(-0.09, 0.45,  0.04), SIMD3<Float>(0.10, 0.08, 0.10)),
-            (SIMD3<Float>( 0.10, 0.44, -0.03), SIMD3<Float>(0.10, 0.08, 0.10)),
-        ]
-        for (idx, cp) in corePuffs.enumerated() {
-            appendSphericalCanopyPuff(center: cp.0, radii: cp.1, canopyCenter: canopyCenter, seed: UInt32(610 + idx * 19), into: &acc)
+        if detailed {
+            let limbs: [(SIMD3<Float>, SIMD3<Float>, Float)] = [
+                (SIMD3<Float>(0.0, 0.28, 0.0), SIMD3<Float>(-0.14, 0.50,  0.05), 0.016),
+                (SIMD3<Float>(0.0, 0.30, 0.0), SIMD3<Float>( 0.15, 0.48, -0.04), 0.015),
+                (SIMD3<Float>(0.0, 0.31, 0.0), SIMD3<Float>( 0.02, 0.56,  0.11), 0.014),
+            ]
+            for lb in limbs {
+                appendTaperedCylinder(baseCenter: lb.0, topCenter: lb.1, baseRadius: lb.2, topRadius: lb.2 * 0.45, sides: 4, material: .treeTrunk, aoBottom: 0.14, aoTop: 0.24, into: &acc)
+            }
         }
 
+        let canopyCenter = SIMD3<Float>(0, 0.39, 0)
+        // 7 团低伏宽展的谷橡树亚冠团簇（树冠下缘自然垂拂至 0.22，彻底消除高脚棒棒糖感，塑造浑厚抱团老橡树冠！）
+        let subCanopyLobes: [(center: SIMD3<Float>, radius: Float, hBias: Float)] = [
+            (SIMD3<Float>( 0.00, 0.51,  0.01), 0.19, 0.94),
+            (SIMD3<Float>(-0.17, 0.40,  0.06), 0.17, 0.76),
+            (SIMD3<Float>( 0.18, 0.39, -0.05), 0.17, 0.74),
+            (SIMD3<Float>(-0.06, 0.42, -0.16), 0.16, 0.78),
+            (SIMD3<Float>( 0.07, 0.41,  0.16), 0.16, 0.77),
+            (SIMD3<Float>(-0.23, 0.29, -0.06), 0.14, 0.52),
+            (SIMD3<Float>( 0.22, 0.28,  0.08), 0.14, 0.50),
+        ]
+
         let goldenAngle: Float = 2.3999632
-        for i in 0..<sprayCount {
-            let fi = Float(i) / Float(max(sprayCount - 1, 1))
-            let az = Float(i) * goldenAngle
-            let elev = -0.45 + pow(fi, 0.82) * 1.96
-            let roll = (SonomaNoise.hash2i(Int32(i), 23, seed: 613) - 0.5) * 1.5
-            let jitter = 0.80 + 0.42 * SonomaNoise.hash2i(Int32(i), 41, seed: 631)
+        var cardSeq: UInt32 = 1100
+        for (lIdx, lobe) in subCanopyLobes.enumerated() {
+            // 每个子叶团由多倾角交错外展叶枝卡片簇拥而成（打破贴球光滑圆壳感，让树冠外缘伸出自然毛茸茸的蓬松碎叶枝梢！）
+            for c in 0..<lobeDetail {
+                cardSeq &+= 1
+                let fc = Float(c) / Float(max(lobeDetail - 1, 1))
+                let az = Float(c) * goldenAngle + Float(lIdx) * 1.13
+                let elev = -0.30 + fc * 1.60
+                let dir = SIMD3<Float>(cos(az) * cos(elev), sin(elev), sin(az) * cos(elev))
+                let tiltJit = SIMD3<Float>(
+                    (SonomaNoise.hash2i(Int32(cardSeq), 5, seed: 617) - 0.5) * 0.95,
+                    (SonomaNoise.hash2i(Int32(cardSeq), 11, seed: 619) - 0.5) * 0.75,
+                    (SonomaNoise.hash2i(Int32(cardSeq), 17, seed: 629) - 0.5) * 0.95
+                )
+                let cardNormalDir = simd_normalize(dir * 0.62 + tiltJit)
+                let shellOrigin = lobe.center + dir * (lobe.radius * (0.42 + 0.38 * SonomaNoise.hash2i(Int32(cardSeq), 23, seed: 641)))
+                let jitter = 0.86 + 0.42 * SonomaNoise.hash2i(Int32(cardSeq), 19, seed: 631)
+                let patchRadius = lobe.radius * 1.18 * jitter
+                let hNorm = min(0.95, max(0.14, lobe.hBias * (0.68 + 0.34 * max(0, sin(elev)))))
 
-            let dir = SIMD3<Float>(cos(az) * cos(elev), sin(elev), sin(az) * cos(elev))
-            let origin = canopyCenter + dir * SIMD3<Float>(0.07, 0.05, 0.07)
-            let len: Float = (0.39 - 0.04 * fi) * jitter
-
-            appendTrifurcatedNeedleSpray(
-                origin: origin,
-                azimuth: az,
-                pitch: elev * 0.72,
-                roll: roll,
-                length: len,
-                halfWidth: len * 0.88,
-                canopyCenter: canopyCenter,
-                heightNorm: min(0.86, max(0.16, 0.34 + sin(elev) * 0.52)),
-                material: .oakFoliage,
-                seed: UInt32(1100 + i * 31),
-                into: &acc
-            )
+                appendBillowingOakLeafPatch(
+                    center: shellOrigin,
+                    outwardDir: cardNormalDir,
+                    radius: patchRadius,
+                    lobeCenter: lobe.center,
+                    canopyCenter: canopyCenter,
+                    heightNorm: hNorm,
+                    roll: Float(c) * 1.35 + Float(lIdx) * 0.7,
+                    into: &acc
+                )
+            }
         }
 
         return acc
     }
 
-    private static func appendSphericalCanopyPuff(
-        center: SIMD3<Float>,
-        radii: SIMD3<Float>,
+    /// 海岸红杉水平微垂大羽枝簇（主水平微拱羽枝席 + 可选交叉斜翼针簇，兼具真实水平层叠阶梯感与侧向立体厚度）
+    private static func appendConiferBoughCluster(
+        origin: SIMD3<Float>,
+        azimuth: Float,
+        pitch: Float,
+        roll: Float,
+        length: Float,
+        halfWidth: Float,
         canopyCenter: SIMD3<Float>,
+        heightNorm: Float,
+        crossFin: Bool,
         seed: UInt32,
         into acc: inout SonomaMeshAccumulator
     ) {
-        let rings = 5
-        let sectors = 7
-        let baseIdx = UInt32(acc.vertices.count)
-        let stride = UInt32(sectors + 1)
+        appendSingleNeedleCard(
+            origin: origin, azimuth: azimuth, pitch: pitch, roll: roll,
+            length: length, halfWidth: halfWidth,
+            canopyCenter: canopyCenter, heightNorm: heightNorm, seed: seed, into: &acc
+        )
+        if crossFin {
+            // 叠加一片微窄斜倾 48° 的副针簇，使水平树枝在平视航拍下依然蓬松厚实而不露纸片薄边
+            appendSingleNeedleCard(
+                origin: origin + SIMD3<Float>(0, length * 0.04, 0),
+                azimuth: azimuth + 0.04,
+                pitch: pitch + 0.06,
+                roll: roll + 0.84,
+                length: length * 0.88,
+                halfWidth: halfWidth * 0.72,
+                canopyCenter: canopyCenter,
+                heightNorm: heightNorm,
+                seed: seed &+ 7,
+                into: &acc
+            )
+        }
+    }
 
-        for r in 0...rings {
-            let v = Float(r) / Float(rings)
-            let phi = v * .pi // 0(闭合球极顶) -> pi(闭合球极底)，零平顶桶边！
-            let sinPhi = sin(phi), cosPhi = cos(phi)
-            for s in 0...sectors {
-                let u = Float(s) / Float(sectors)
-                let th = u * 2.0 * .pi
-                let unit = SIMD3<Float>(sinPhi * cos(th), cosPhi, sinPhi * sin(th))
-                let bump = 0.80 + 0.38 * SonomaNoise.valueNoise2D(unit.x * 3.2 + 1.7, unit.z * 3.2 + unit.y * 2.5, seed: seed)
-                let pos = center + unit * radii * bump
-                let toOut = pos - canopyCenter
-                let nrm = simd_normalize((simd_length(toOut) > 1e-4 ? simd_normalize(toOut) : unit) * 0.75 + unit * 0.25)
-                let ao = max(0.10, min(0.76, 0.18 + 0.58 * max(0, cosPhi * 0.5 + 0.5)))
-                acc.vertices.append(SonomaVertex(position: pos, normal: nrm, uv: SIMD2<Float>(u, v), material: .oakFoliage, variant: 0.98, ao: ao))
+    private static func appendSingleNeedleCard(
+        origin: SIMD3<Float>,
+        azimuth: Float,
+        pitch: Float,
+        roll: Float,
+        length: Float,
+        halfWidth: Float,
+        canopyCenter: SIMD3<Float>,
+        heightNorm: Float,
+        seed: UInt32,
+        into acc: inout SonomaMeshAccumulator
+    ) {
+        let ca = cos(azimuth), sa = sin(azimuth)
+        let cp = cos(pitch), sp = sin(pitch)
+        let fwd = SIMD3<Float>(ca * cp, sp, sa * cp)
+        let hRight = SIMD3<Float>(-sa, 0, ca)
+        let bUp = simd_cross(fwd, hRight)
+
+        let cr = cos(roll), sr = sin(roll)
+        let side = hRight * cr + bUp * sr
+        let cardUp = simd_normalize(-hRight * sr + bUp * cr)
+
+        let hw = halfWidth * 1.15
+        let len = length * 1.08
+        let p0L = origin - side * (hw * 0.62)
+        let p0C = origin + cardUp * (hw * 0.14)
+        let p0R = origin + side * (hw * 0.62)
+
+        // 中段拱起、末端自然微垂并收尖
+        let mid = origin + fwd * (len * 0.54) + cardUp * (len * 0.07)
+        let pML = mid - side * hw - cardUp * (hw * 0.08)
+        let pMC = mid + cardUp * (hw * 0.14)
+        let pMR = mid + side * hw - cardUp * (hw * 0.08)
+
+        let tip = origin + fwd * len - SIMD3<Float>(0, len * 0.06, 0)
+        let p1L = tip - side * (hw * 0.16)
+        let p1C = tip + fwd * (len * 0.10) + cardUp * (hw * 0.04)
+        let p1R = tip + side * (hw * 0.16)
+
+        func smoothCrownN(_ pos: SIMD3<Float>, upBias: Float) -> SIMD3<Float> {
+            let radial = pos - canopyCenter
+            let rN = simd_length(radial) > 1e-4 ? simd_normalize(radial) : SIMD3<Float>(0, 1, 0)
+            return simd_normalize(rN * 0.68 + cardUp * (0.32 * upBias) + SIMD3<Float>(0, 0.18, 0))
+        }
+
+        let innerAO = max(0.06, 0.10 + 0.32 * pow(heightNorm, 1.35))
+        let midAO   = min(0.92, 0.42 + 0.40 * pow(heightNorm, 0.90))
+        let outerAO = min(1.00, 0.72 + 0.28 * pow(heightNorm, 0.65))
+        let vSeed = min(0.92, heightNorm * 0.80 + SonomaNoise.hash2i(Int32(seed), 3, seed: 777) * 0.12)
+
+        for back in [false, true] {
+            let shade: Float = back ? 0.68 : 1.0
+            let upSgn: Float = back ? -1.0 : 1.0
+            let base = UInt32(acc.vertices.count)
+            let verts: [(SIMD3<Float>, SIMD2<Float>, Float)] = [
+                (p0L, SIMD2<Float>(0.18, 0.06), innerAO * shade),
+                (p0C, SIMD2<Float>(0.50, 0.06), (innerAO + 0.08) * shade),
+                (p0R, SIMD2<Float>(0.82, 0.06), innerAO * shade),
+                (pML, SIMD2<Float>(0.05, 0.54), midAO * shade),
+                (pMC, SIMD2<Float>(0.50, 0.54), (midAO + 0.10) * shade),
+                (pMR, SIMD2<Float>(0.95, 0.54), midAO * shade),
+                (p1L, SIMD2<Float>(0.32, 0.95), outerAO * shade),
+                (p1C, SIMD2<Float>(0.50, 0.95), min(1.0, outerAO * 1.04) * shade),
+                (p1R, SIMD2<Float>(0.68, 0.95), outerAO * shade),
+            ]
+            for (pt, uv, ao) in verts {
+                acc.vertices.append(SonomaVertex(
+                    position: pt,
+                    normal: smoothCrownN(pt, upBias: upSgn),
+                    uv: uv,
+                    material: .redwoodFoliage,
+                    variant: vSeed,
+                    ao: ao
+                ))
+            }
+            let quads: [(UInt32, UInt32, UInt32, UInt32)] = [
+                (0, 3, 4, 1), (1, 4, 5, 2),
+                (3, 6, 7, 4), (4, 7, 8, 5),
+            ]
+            for (q0, q1, q2, q3) in quads {
+                if !back {
+                    acc.indices.append(contentsOf: [base + q0, base + q1, base + q2, base + q0, base + q2, base + q3])
+                } else {
+                    acc.indices.append(contentsOf: [base + q0, base + q2, base + q1, base + q0, base + q3, base + q2])
+                }
             }
         }
-        for r in 0..<rings {
-            for s in 0..<sectors {
-                let a = baseIdx + UInt32(r) * stride + UInt32(s)
-                let b = a + 1
-                let c = a + stride
-                let d = c + 1
-                acc.indices.append(contentsOf: [a, b, d, a, d, c])
+    }
+
+    /// 谷橡树切向微拱碎叶球壳片（贴合亚冠子叶团外表面微拱弯曲，塑造花椰菜云朵状蓬松阔叶冠与团间深腔 AO！）
+    private static func appendBillowingOakLeafPatch(
+        center: SIMD3<Float>,
+        outwardDir: SIMD3<Float>,
+        radius: Float,
+        lobeCenter: SIMD3<Float>,
+        canopyCenter: SIMD3<Float>,
+        heightNorm: Float,
+        roll: Float,
+        into acc: inout SonomaMeshAccumulator
+    ) {
+        let nOut = simd_length(outwardDir) > 1e-4 ? simd_normalize(outwardDir) : SIMD3<Float>(0, 1, 0)
+        let ref = abs(nOut.y) < 0.92 ? SIMD3<Float>(0, 1, 0) : SIMD3<Float>(1, 0, 0)
+        let b1 = simd_normalize(simd_cross(ref, nOut))
+        let b2 = simd_cross(nOut, b1)
+        let cr = cos(roll), sr = sin(roll)
+        let uAxis = b1 * cr + b2 * sr
+        let vAxis = -b1 * sr + b2 * cr
+
+        // 5 顶点微弯碎叶团片（轻微曲率 0.12，外缘完整延展采样 G 通道边缘细碎裂叶，彻底消除光滑土豆圆球感！）
+        let cupDepth = radius * 0.12
+        let pC  = center + nOut * (cupDepth * 0.5)
+        let pBL = center - uAxis * radius - vAxis * radius - nOut * cupDepth
+        let pBR = center + uAxis * radius - vAxis * radius - nOut * cupDepth
+        let pTR = center + uAxis * radius + vAxis * radius - nOut * cupDepth
+        let pTL = center - uAxis * radius + vAxis * radius - nOut * cupDepth
+
+        func lobeNormal(_ pt: SIMD3<Float>, flip: Float) -> SIMD3<Float> {
+            let fromCanopy = pt - canopyCenter
+            let fromLobe   = pt - lobeCenter
+            let nMacro = simd_length(fromCanopy) > 1e-4 ? simd_normalize(fromCanopy) : nOut
+            let nSub   = simd_length(fromLobe) > 1e-4 ? simd_normalize(fromLobe) : nOut
+            // 55% 树冠整体朝向 + 45% 子叶团独立球面朝向 -> 每个子叶团自带立体高光与团间深沟阴影！
+            return simd_normalize(nMacro * 0.52 + nSub * 0.48 + nOut * (0.14 * flip))
+        }
+
+        let centerAO = min(1.0, 0.54 + 0.46 * heightNorm)
+        let rimAO    = max(0.14, 0.24 + 0.46 * heightNorm)
+        let vSeed    = min(0.90, heightNorm * 0.85)
+
+        for back in [false, true] {
+            let shade: Float = back ? 0.72 : 1.0
+            let flip: Float = back ? -1.0 : 1.0
+            let base = UInt32(acc.vertices.count)
+            let pts: [(SIMD3<Float>, SIMD2<Float>, Float)] = [
+                (pC,  SIMD2<Float>(0.50, 0.52), centerAO * shade),
+                (pBL, SIMD2<Float>(0.03, 0.03), rimAO * shade),
+                (pBR, SIMD2<Float>(0.97, 0.03), rimAO * shade),
+                (pTR, SIMD2<Float>(0.97, 0.97), (rimAO + 0.08) * shade),
+                (pTL, SIMD2<Float>(0.03, 0.97), (rimAO + 0.08) * shade),
+            ]
+            for (pt, uv, ao) in pts {
+                acc.vertices.append(SonomaVertex(
+                    position: pt,
+                    normal: lobeNormal(pt, flip: flip),
+                    uv: uv,
+                    material: .oakFoliage,
+                    variant: vSeed,
+                    ao: ao
+                ))
+            }
+            let tris: [(UInt32, UInt32, UInt32)] = [
+                (0, 1, 2), (0, 2, 3), (0, 3, 4), (0, 4, 1)
+            ]
+            for (t0, t1, t2) in tris {
+                if !back {
+                    acc.indices.append(contentsOf: [base + t0, base + t1, base + t2])
+                } else {
+                    acc.indices.append(contentsOf: [base + t0, base + t2, base + t1])
+                }
             }
         }
     }
@@ -255,90 +447,6 @@ public enum SonomaForestBuilder {
         }
     }
 
-    /// 点彩千针/满天星碎叶微拱交叉卡片（精确映射非缠绕植物图集 UV [0.04..0.96, 0.08..0.94]，配合 4x MSAA + fwidth 柔边抗锯齿呈现照片级细碎枝梢！）
-    private static func appendTrifurcatedNeedleSpray(
-        origin: SIMD3<Float>,
-        azimuth: Float,
-        pitch: Float,
-        roll: Float,
-        length: Float,
-        halfWidth: Float,
-        canopyCenter: SIMD3<Float>,
-        heightNorm: Float,
-        material: SonomaMaterial,
-        seed: UInt32,
-        into acc: inout SonomaMeshAccumulator
-    ) {
-        let ca = cos(azimuth), sa = sin(azimuth)
-        let cp = cos(pitch), sp = sin(pitch)
-        let fwd = SIMD3<Float>(ca * cp, sp, sa * cp)
-        let hRight = SIMD3<Float>(-sa, 0, ca)
-        let bUp = simd_cross(fwd, hRight)
-
-        let cr = cos(roll), sr = sin(roll)
-        let side = hRight * cr + bUp * sr
-        let cardUp = simd_normalize(-hRight * sr + bUp * cr)
-
-        let hw = halfWidth * 1.18
-        let len = length * 1.12
-        let p0L = origin - side * (hw * 0.78)
-        let p0C = origin + cardUp * (hw * 0.16)
-        let p0R = origin + side * (hw * 0.78)
-
-        let droop: Float = material == .redwoodFoliage ? -0.04 : -0.02
-        let tip = origin + fwd * len + SIMD3<Float>(0, len * droop, 0)
-        // ★ 卡片顶端收窄为尖锐五边梢 (taper=0.22)：彻底消灭远山不透明管线下的“俄罗斯方块平头锯齿”！
-        let tipTaper: Float = material == .redwoodFoliage ? 0.18 : 0.36
-        let p1L = tip - side * (hw * tipTaper) - cardUp * (hw * 0.10)
-        let p1C = tip + fwd * (len * 0.12) + cardUp * (hw * 0.12)
-        let p1R = tip + side * (hw * tipTaper) - cardUp * (hw * 0.10)
-
-        func smoothCrownN(_ pos: SIMD3<Float>, upBias: Float) -> SIMD3<Float> {
-            let radial = pos - canopyCenter
-            let rN = simd_length(radial) > 1e-4 ? simd_normalize(radial) : SIMD3<Float>(0, 1, 0)
-            return simd_normalize(rN * 0.80 + cardUp * (0.20 * upBias) + SIMD3<Float>(0, 0.25, 0))
-        }
-
-        let innerAO = max(0.08, 0.12 + 0.36 * pow(heightNorm, 1.35))
-        let outerAO = min(1.0, 0.68 + 0.32 * pow(heightNorm, 0.70))
-        let vSeed = min(0.95, heightNorm * 0.84 + SonomaNoise.hash2i(Int32(seed), 3, seed: 777) * 0.12)
-
-        for back in [false, true] {
-            let shade: Float = back ? 0.72 : 1.0
-            let upSgn: Float = back ? -1.0 : 1.0
-            let base = UInt32(acc.vertices.count)
-            let verts: [(SIMD3<Float>, SIMD2<Float>, Float)] = [
-                (p0L, SIMD2<Float>(0.05, 0.08), innerAO * shade),
-                (p0C, SIMD2<Float>(0.50, 0.08), (innerAO + 0.12) * shade),
-                (p0R, SIMD2<Float>(0.95, 0.08), innerAO * shade),
-                (p1L, SIMD2<Float>(0.05, 0.94), outerAO * shade),
-                (p1C, SIMD2<Float>(0.50, 0.94), min(1.0, outerAO * 1.05) * shade),
-                (p1R, SIMD2<Float>(0.95, 0.94), outerAO * shade),
-            ]
-            for (pt, uv, ao) in verts {
-                acc.vertices.append(SonomaVertex(
-                    position: pt,
-                    normal: smoothCrownN(pt, upBias: upSgn),
-                    uv: uv,
-                    material: material,
-                    variant: vSeed,
-                    ao: ao
-                ))
-            }
-            if !back {
-                acc.indices.append(contentsOf: [
-                    base + 0, base + 3, base + 4, base + 0, base + 4, base + 1,
-                    base + 1, base + 4, base + 5, base + 1, base + 5, base + 2,
-                ])
-            } else {
-                acc.indices.append(contentsOf: [
-                    base + 0, base + 4, base + 3, base + 0, base + 1, base + 4,
-                    base + 1, base + 5, base + 4, base + 1, base + 2, base + 5,
-                ])
-            }
-        }
-    }
-
     private static func appendTaperedCylinder(
         baseCenter: SIMD3<Float>,
         topCenter: SIMD3<Float>,
@@ -382,28 +490,34 @@ public enum SonomaForestBuilder {
         redwoods.reserveCapacity(4_500)
         oaks.reserveCapacity(1_800)
 
-        // 1) 右下草坡紧邻篱笆弯口右下方的铁锈橙褐老谷橡树 (luma=0.82 沉稳自然，左上冠顶镀金、右下冠腹深邃！)
-        addOak(at: (58.0, -68.0), height: 18.5, width: 1.48, autumn: 0.86, luma: 0.82, trunkSinkOverride: 3.8, seed: 11, into: &oaks)
-        addOak(at: (92.0, -62.0), height: 15.2, width: 1.38, autumn: 0.32, luma: 0.72, trunkSinkOverride: 3.0, seed: 12, into: &oaks)
-        addOak(at: (112.0,-86.0), height: 16.0, width: 1.36, autumn: 0.26, luma: 0.68, trunkSinkOverride: 3.2, seed: 13, into: &oaks)
+        // 1) 右下草坡紧邻篱笆弯口右下方的疏朗秋金老谷橡树（透光暖杏金叶冠 + 自然矮伴生灌丛，告别深褐石块感！）
+        addOak(at: (58.0, -68.0), height: 19.0, width: 1.42, autumn: 0.68, luma: 1.12, trunkSinkOverride: 2.6, seed: 11, into: &oaks)
+        addOak(at: (71.0, -78.0), height:  8.5, width: 1.38, autumn: 0.56, luma: 0.92, trunkSinkOverride: 2.4, seed: 14, into: &oaks)
+        addOak(at: (49.0, -82.0), height:  6.5, width: 1.36, autumn: 0.44, luma: 0.84, trunkSinkOverride: 2.0, seed: 15, into: &oaks)
+        addOak(at: (94.0, -64.0), height: 12.0, width: 1.32, autumn: 0.34, luma: 0.80, trunkSinkOverride: 3.2, seed: 12, into: &oaks)
+        addOak(at: (114.0,-88.0), height: 13.0, width: 1.30, autumn: 0.28, luma: 0.76, trunkSinkOverride: 3.4, seed: 13, into: &oaks)
 
-        // 2) ★ 前景森林金字塔自然轮廓（1:1 对齐左图：左下压低露暖红火山土坡 -> x=-46 处 32m 老树王耸起主峰 -> 向右阶梯跌落融入篱笆！）
+        // 2) ★ 前景混交森林金字塔轮廓：高耸海岸红杉 + 右侧逐步跌落入林缘，自然穿插暖橄榄金阔叶大冠
         let heroFgSpireConifers: [(Float, Float, Float, Float)] = [
-            (-52.0, -142.0, 31.5, 1.05), (-42.0, -138.0, 33.0, 1.02), (-32.0, -142.0, 27.5, 1.08),
-            (-20.0, -146.0, 22.0, 1.12), ( -8.0, -150.0, 16.5, 1.15), (  2.0, -154.0, 12.0, 1.20),
-            (-64.0, -146.0, 25.0, 1.06), (-46.0, -156.0, 29.0, 1.08), (-28.0, -158.0, 24.5, 1.10),
+            (-58.0, -144.0, 32.5, 0.98), (-46.0, -138.0, 34.5, 0.94), (-26.0, -142.0, 27.5, 1.00),
+            (-12.0, -148.0, 23.0, 1.02), ( -4.0, -152.0, 18.0, 1.06), (  6.0, -155.0, 13.5, 1.10),
+            (-68.0, -148.0, 27.0, 0.96), (-52.0, -158.0, 29.0, 0.98), (-18.0, -162.0, 24.5, 1.00),
+            ( -2.0, -168.0, 19.5, 1.04), ( 12.0, -172.0, 15.5, 1.08), ( 22.0, -176.0, 12.0, 1.12),
         ]
         for (idx, hc) in heroFgSpireConifers.enumerated() {
-            addRedwood(at: (hc.0, hc.1), height: hc.2, width: hc.3, tint: 0.48, luma: 0.96, occ: 0.86, seed: UInt32(70 + idx), into: &redwoods)
+            addRedwood(at: (hc.0, hc.1), height: hc.2, width: hc.3, tint: 0.62, luma: 1.02, occ: 0.88, seed: UInt32(70 + idx), into: &redwoods)
         }
         let goldenPoplars: [(Float, Float, Float, Float)] = [
-            (-36.0, -136.0, 25.5, 0.72),
-            (-25.0, -134.0, 24.0, 0.68),
-            (-48.0, -140.0, 23.5, 0.74),
-            (-14.0, -144.0, 17.5, 0.66),
+            (-36.0, -152.0, 28.5, 0.48),
+            (-26.0, -158.0, 25.5, 0.44),
+            (-47.0, -154.0, 25.0, 0.52),
+            (-16.0, -158.0, 21.5, 0.46),
+            (-60.0, -156.0, 22.5, 0.58),
+            (-78.0,   48.0, 23.0, 0.28),
+            (-94.0,   58.0, 25.0, 0.24),
         ]
         for (idx, gp) in goldenPoplars.enumerated() {
-            addOak(at: (gp.0, gp.1), height: gp.2, width: 0.88, autumn: gp.3, luma: 1.10, seed: UInt32(25 + idx), into: &oaks)
+            addOak(at: (gp.0, gp.1), height: gp.2, width: 1.10, autumn: gp.3, luma: 0.92, trunkSinkOverride: 2.4, seed: UInt32(25 + idx), into: &oaks)
         }
 
         let groveCenters: [(cx: Float, cz: Float, radius: Float, count: Int, baseH: Float, hueCenter: Float)] = [
@@ -463,17 +577,18 @@ public enum SonomaForestBuilder {
             }
         }
 
-        // 3) ★ 第 2 叠丘正冠顶巨型百年谷橡树群（高达 33~37m、宽冠抱团耸立在 u∈[0.50..0.66], v∈[0.30..0.43]！）
+        // 3) ★ 第 2 叠丘正冠顶巨型百年谷橡树林团（沉稳金褐橄榄秋色，自然融入右山坡树荫）
         let crestOakGrove: [(Float, Float, Float, Float)] = [
-            ( 22.0, 228.0, 34.0, 0.56), ( 38.0, 230.0, 37.5, 0.62), ( 52.0, 226.0, 31.5, 0.52),
-            (  8.0, 232.0, 24.5, 0.60), ( 66.0, 220.0, 22.0, 0.72), ( 80.0, 212.0, 17.5, 0.80),
-            ( 30.0, 242.0, 31.0, 0.46),
+            ( 16.0, 229.0, 30.0, 0.62), ( 28.0, 227.0, 34.5, 0.68), ( 40.0, 230.0, 36.0, 0.72),
+            ( 52.0, 225.0, 31.0, 0.58), (  4.0, 232.0, 23.0, 0.52), ( 64.0, 219.0, 22.5, 0.76),
+            ( 78.0, 211.0, 18.0, 0.80), ( 24.0, 239.0, 29.5, 0.54), ( 46.0, 238.0, 28.5, 0.60),
+            ( -8.0, 230.0, 17.5, 0.64),
         ]
         for (idx, o) in crestOakGrove.enumerated() {
-            addOak(at: (o.0, o.1), height: o.2, width: 1.54, autumn: o.3, luma: 1.04, trunkSinkOverride: 2.2, seed: UInt32(40 + idx), into: &oaks)
+            addOak(at: (o.0, o.1), height: o.2, width: 1.68, autumn: o.3, luma: 0.78, trunkSinkOverride: 5.4, seed: UInt32(40 + idx), into: &oaks)
         }
 
-        // 4) ★ 从 z=28m 到 z=160m 完整无缝衔接种满左肩后背森林，100% 消灭主葡萄园左后方光秃泥沟！
+        // 4) ★ 从 z=28m 到 z=160m 完整无缝衔接种满左肩后背森林，高度随山脊由前向后优雅层叠起伏
         var seamSeq: UInt32 = 180
         for gx in stride(from: Float(-185.0), through: Float(-24.0), by: 7.5) {
             for gz in stride(from: Float(28.0), through: Float(162.0), by: 7.5) {
@@ -485,10 +600,12 @@ public enum SonomaForestBuilder {
                 if SonomaTerrainBuilder.upperVineyardMask(x: px, z: pz) > 0.20 { continue }
                 if hypot(px - (-58.0), pz - 152.0) < 8.5 { continue }
                 let r = SonomaNoise.hash2i(Int32(seamSeq), 17, seed: 839)
-                if r < 0.20 {
-                    addOak(at: (px, pz), height: 13.0 + r * 14.0, width: 1.30, autumn: 0.35 + r * 0.55, luma: 0.90, seed: seamSeq, into: &oaks)
+                // 左肩林缘向葡萄园处自然压低过渡，避免形成陡峭木墙
+                let edgeSlope: Float = SonomaNoise.smoothstep(-30.0, -95.0, px) * 0.35 + 0.65
+                if r < 0.38 {
+                    addOak(at: (px, pz), height: (13.0 + r * 13.0) * edgeSlope, width: 1.38, autumn: 0.36 + r * 0.46, luma: 0.88, seed: seamSeq, into: &oaks)
                 } else {
-                    addRedwood(at: (px, pz), height: 23.0 + r * 9.5, width: 1.24, tint: 0.30 + 0.55 * r, luma: 0.90, occ: 0.86, seed: seamSeq, into: &redwoods)
+                    addRedwood(at: (px, pz), height: (19.5 + r * 10.5) * edgeSlope, width: 1.24, tint: 0.34 + 0.55 * r, luma: 0.94, occ: 0.88, seed: seamSeq, into: &redwoods)
                 }
             }
         }
@@ -519,15 +636,15 @@ public enum SonomaForestBuilder {
             }
         }
 
-        let baseCell: Float = 10.8
+        let baseCell: Float = 10.6
         var gz: Float = -118.0
         var cellSeq: UInt32 = 2000
         while gz <= 1300.0 {
-            let stepZ = gz > 620.0 ? baseCell * 1.60 : baseCell
+            let stepZ = gz > 560.0 ? baseCell * 1.75 : baseCell
             let spanX: Float = gz > 480.0 ? 640.0 : 540.0
             var gx: Float = -spanX
             while gx <= spanX + 90.0 {
-                let stepX = (abs(gx) > 290.0 || gz > 620.0) ? baseCell * 1.50 : baseCell
+                let stepX = (abs(gx) > 290.0 || gz > 560.0) ? baseCell * 1.65 : baseCell
                 cellSeq &+= 1
                 let jx = (SonomaNoise.hash2i(Int32(gx), Int32(gz), seed: 1201) - 0.5) * stepX * 0.88
                 let jz = (SonomaNoise.hash2i(Int32(gx), Int32(gz), seed: 1237) - 0.5) * stepZ * 0.88
@@ -564,21 +681,20 @@ public enum SonomaForestBuilder {
         // ★ 打通远中景第 3 鲜绿波浪草丘视线走廊 (x ∈ [-58, +32], z ∈ [295, 540] 压低树高，不遮挡后方绿草丘！)
         let inMeadowSightCorridor = (x > -58.0 && x < 32.0 && z > 295.0 && z < 540.0)
 
-        let meadowMask = SonomaNoise.gaussian2D(x, z, cx: -6.0, cz: 645.0, rx: 145.0, rz: 115.0, angle: 0.06)
-        if meadowMask > 0.36 {
-            if rnd > 0.96 {
-                addOak(at: (x, z), height: 9.5 + rnd * 4.0, width: 1.26, autumn: 0.18 + 0.30 * clump, luma: 0.96, seed: seq, into: &oaks)
-            }
+        // 保持远中景第 3 鲜绿丝绒草丘的纯净波浪视野（扩大净空区域，彻底消除草丘上的孤立黑树点！）
+        let meadowMask = SonomaNoise.gaussian2D(x, z, cx: -6.0, cz: 635.0, rx: 175.0, rz: 155.0, angle: 0.06)
+        if meadowMask > 0.22 {
             return
         }
 
         var density: Float = 0.0
-        var oakRatio: Float = 0.22
+        var oakRatio: Float = 0.24
 
         if x < -32.0 && z < 500.0 {
             let ridgeBand = SonomaNoise.smoothstep(-32.0, -58.0, x)
-            density = max(density, ridgeBand * (0.92 + 0.08 * clump))
-            oakRatio = x > -82.0 ? 0.28 : 0.16
+            density = max(density, ridgeBand * (0.94 + 0.06 * clump))
+            // 左后山脊使用 45% 蓬松阔叶混交林填满针叶树间隙，彻底消灭“竖牙签排队”感！
+            oakRatio = x > -92.0 ? 0.46 : 0.36
         }
 
         if x > 84.0 && z > 22.0 {
@@ -595,30 +711,35 @@ public enum SonomaForestBuilder {
 
         guard rnd < density else { return }
 
-        let sizeJitter = 0.74 + 0.58 * SonomaNoise.hash2i(Int32(seq), 71, seed: 1511)
+        // 多尺度天然林高波浪起伏（clump 波浪 + 个体方差，消除左山脊与右林谷的整齐木桩阵列感！）
+        let standWave = 0.72 + 0.56 * SonomaNoise.fbm2D(x * 0.018 + 3.1, z * 0.018 - 1.7, octaves: 3, seed: 1523)
+        let sizeJitter = (0.58 + 0.84 * SonomaNoise.hash2i(Int32(seq), 71, seed: 1511)) * standWave
         let speciesPick = SonomaNoise.hash2i(Int32(seq), 19, seed: 1553)
 
-        let corridorScale: Float = inMeadowSightCorridor ? 0.56 : 1.0
+        let corridorScale: Float = inMeadowSightCorridor ? 0.52 : 1.0
+        // 远左上山肩高度压低形成远近层次（让左上方显现出山峰轮廓和层云蓝色天际透隙，不堵成一堵直墙！）
+        let farWestTapering: Float = (x < -90.0 && z > 240.0) ? 0.78 : 1.0
         if speciesPick < oakRatio {
             let autumn = SonomaNoise.hash2i(Int32(seq), 89, seed: 1571)
             addOak(
                 at: (x, z),
-                height: 13.0 * sizeJitter * corridorScale,
-                width: 1.28 + 0.22 * rnd,
-                autumn: autumn * 0.82,
-                luma: 0.82 + 0.22 * rnd,
+                height: 15.0 * sizeJitter * corridorScale * farWestTapering,
+                width: 1.36 + 0.26 * rnd,
+                autumn: 0.36 + autumn * 0.54,
+                luma: 0.86 + 0.24 * rnd,
                 seed: seq,
                 into: &oaks
             )
         } else {
-            let baseH: Float = ((x < -30.0 && z < 440.0) ? 26.0 : 24.5) * corridorScale
-            let valleyShade: Float = (x > 115.0 && z < 850.0) ? 0.38 : 0.88
+            let baseH: Float = ((x < -30.0 && z < 440.0) ? 23.5 : 22.5) * corridorScale * farWestTapering
+            let valleyShade: Float = (x > 115.0 && z < 850.0) ? 0.38 : 0.90
+            let farBroaden: Float = z > 180.0 ? 1.24 : 1.02
             addRedwood(
                 at: (x, z),
                 height: baseH * sizeJitter,
-                width: 1.14 + 0.30 * rnd,
-                tint: 0.20 + 0.55 * clump,
-                luma: 0.82 + 0.24 * rnd,
+                width: (1.02 + 0.32 * rnd) * farBroaden,
+                tint: 0.32 + 0.62 * clump,
+                luma: 0.88 + 0.28 * rnd,
                 occ: valleyShade,
                 seed: seq,
                 into: &redwoods

@@ -70,10 +70,12 @@ public enum SonomaTerrainBuilder {
         let farRightMtn   = SonomaNoise.gaussian2D(x, z, cx: 545.0, cz: 990.0, rx: 340.0, rz: 360.0, angle: -0.07)
         h += 110.0 * rightFirSlope + 124.0 * farRightMtn
 
-        // 8. 全域多尺度自然分形地貌细节（打破一切数学光滑曲面感！）
-        let medFold  = (SonomaNoise.fbm2D(x * 0.0085, z * 0.0085, octaves: 4, seed: 701) - 0.5) * 11.5
-        let fineFold = (SonomaNoise.fbm2D(x * 0.028,  z * 0.028,  octaves: 3, seed: 733) - 0.5) * 2.8
-        let microRough = (SonomaNoise.fbm2D(x * 0.095, z * 0.095, octaves: 2, seed: 757) - 0.5) * 0.65
+        // 8. 全域多尺度自然分形地貌细节（酒庄开垦葡萄园坡面经农业平地精整，平滑滤除高频折皱，让藤垄呈丝滑大弧线！）
+        let vSmooth = max(mainVineyardMask(x: x, z: z), upperVineyardMask(x: x, z: z))
+        let roughScale: Float = 1.0 - 0.84 * vSmooth
+        let medFold  = (SonomaNoise.fbm2D(x * 0.0085, z * 0.0085, octaves: 4, seed: 701) - 0.5) * (11.5 * (1.0 - 0.45 * vSmooth))
+        let fineFold = (SonomaNoise.fbm2D(x * 0.028,  z * 0.028,  octaves: 3, seed: 733) - 0.5) * (2.8 * roughScale)
+        let microRough = (SonomaNoise.fbm2D(x * 0.095, z * 0.095, octaves: 2, seed: 757) - 0.5) * (0.65 * roughScale)
 
         return h + medFold + fineFold + microRough
     }
