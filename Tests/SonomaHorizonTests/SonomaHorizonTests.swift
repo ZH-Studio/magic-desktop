@@ -155,6 +155,55 @@ struct SonomaHorizonGeometryTests {
             #expect(v.position.x.isFinite && v.position.y.isFinite && v.position.z.isFinite)
         }
     }
+
+    @Test("牛羊 3D 原型网格比例真实（对齐 1.1m 栅栏）、四蹄精确接地 y=0 且无 NaN/退化面")
+    func livestockPrototypeDimensionsAndIntegrity() {
+        #expect(MemoryLayout<SonomaLivestockVertex>.stride == 48)
+        #expect(MemoryLayout<SonomaLivestockInstance>.stride == 48)
+
+        let cattle = SonomaLivestockBuilder.buildCattlePrototype()
+        let sheep = SonomaLivestockBuilder.buildSheepPrototype()
+
+        for (label, mesh, lenRange, heightRange) in [
+            ("cattle", cattle, Float(2.05)...Float(2.55), Float(1.25)...Float(1.62)),
+            ("sheep",  sheep,  Float(1.00)...Float(1.40), Float(0.70)...Float(0.95)),
+        ] {
+            #expect(!mesh.vertices.isEmpty && !mesh.indices.isEmpty, "\(label) 非空")
+            #expect(mesh.indices.count % 3 == 0, "\(label) 索引为完整三角形")
+            var minP = SIMD3<Float>(repeating: .greatestFiniteMagnitude)
+            var maxP = SIMD3<Float>(repeating: -.greatestFiniteMagnitude)
+            for v in mesh.vertices {
+                #expect(v.position.x.isFinite && v.position.y.isFinite && v.position.z.isFinite)
+                #expect(v.normal.x.isFinite && v.normal.y.isFinite && v.normal.z.isFinite)
+                #expect(abs(simd_length(v.normal) - 1.0) < 0.05)
+                minP = simd_min(minP, v.position)
+                maxP = simd_max(maxP, v.position)
+            }
+            for t in stride(from: 0, to: mesh.indices.count, by: 3) {
+                let i0 = Int(mesh.indices[t])
+                let i1 = Int(mesh.indices[t + 1])
+                let i2 = Int(mesh.indices[t + 2])
+                #expect(i0 < mesh.vertices.count && i1 < mesh.vertices.count && i2 < mesh.vertices.count)
+                let p0 = mesh.vertices[i0].position
+                let p1 = mesh.vertices[i1].position
+                let p2 = mesh.vertices[i2].position
+                let crossVec = simd_cross(p1 - p0, p2 - p0)
+                let crossLen = simd_length(crossVec)
+                #expect(crossLen > 1e-7, "\(label) 不应包含退化三角形")
+                let nAvg = mesh.vertices[i0].normal + mesh.vertices[i1].normal + mesh.vertices[i2].normal
+                #expect(simd_dot(crossVec, nAvg) < 0, "\(label) 所有三角面绕序应统一为外部视角 CCW")
+            }
+            let lengthZ = maxP.z - minP.z
+            let heightY = maxP.y - minP.y
+            #expect(abs(minP.y) < 0.03, "\(label) 四蹄最低点应严格贴合 y=0: minY=\(minP.y)")
+            #expect(lenRange.contains(lengthZ), "\(label) 体长应符合真实比例: \(lengthZ)m")
+            #expect(heightRange.contains(heightY), "\(label) 体高应符合真实比例: \(heightY)m")
+
+            // 必须同时包含躯干(0)、两组对角腿(1,2)、颈头(3)与尾巴(4)部位编码
+            let parts = Set(mesh.vertices.map { Int($0.uvAndPart.z.rounded()) })
+            #expect(parts.isSuperset(of: [0, 1, 2, 3, 4]), "\(label) 关节部位完整: \(parts)")
+        }
+    }
 }
 
 @Suite("Sonoma Horizon Metal Renderer & Plugin")
