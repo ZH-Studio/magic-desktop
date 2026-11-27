@@ -275,8 +275,8 @@ public enum SonomaSceneBuilder {
             eqAxisX: sky.eqAxisX,
             eqAxisY: sky.eqAxisY,
             eqAxisZ: sky.eqAxisZ,
-            moonDir: sky.moonDir,
-            moonIllumination: sky.moonIllumination,
+            moonDir: isCanonical ? SIMD3<Float>(0, -1, 0) : sky.moonDir,
+            moonIllumination: isCanonical ? 0.0 : sky.moonIllumination,
             trueSunDir: trueSunWorld,
             nightSkyClarity: nightSkyClarity,
             sceneTrueSunDir: sceneTrueSunWorld

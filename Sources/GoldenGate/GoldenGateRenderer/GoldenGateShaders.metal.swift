@@ -301,7 +301,8 @@ fragment float4 gg_sky_fragment(SkyVOut in [[stage_in]], constant GGFrameUniform
         const float moonRadius = 0.0175; // ~1.00° 写实中长焦视觉月面角半径
         float cosM = dot(rd, moonDir);
         if (cosM > 0.99964) {
-            float3 mRight = normalize(cross(float3(0.0, 1.0, 0.0), moonDir));
+            float3 mUpRef = abs(moonDir.y) < 0.95 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+            float3 mRight = normalize(cross(mUpRef, moonDir));
             float3 mUp    = cross(moonDir, mRight);
             float  mx     = dot(rd - moonDir, mRight) / moonRadius;
             float  my     = dot(rd - moonDir, mUp) / moonRadius;

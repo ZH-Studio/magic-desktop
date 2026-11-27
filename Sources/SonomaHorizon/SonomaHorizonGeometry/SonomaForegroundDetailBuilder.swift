@@ -194,37 +194,7 @@ public enum SonomaForegroundDetailBuilder {
         }
     }
 
-    // MARK: - 3. 主葡萄园纵向对齐的浅灰银褐葡萄架牵引桩列（原片标志性纵横交织质感来源！）
-
-    private static func appendForegroundOldVineTrunks(into acc: inout SonomaMeshAccumulator) {
-        let mainRowSpacing: Float = 3.15
-        var baseZ: Float = -120.0
-        var idxSeq = 0
-        while baseZ <= 95.0 {
-            var x: Float = -132.0
-            while x <= 84.0 {
-                let curveZ = baseZ - 0.00078 * (x + 12.0) * (x + 12.0) + 1.8 * sin((x + 80.0) * 0.022)
-                if SonomaTerrainBuilder.mainVineyardMask(x: x, z: curveZ) > 0.36 {
-                    idxSeq += 1
-                    let y = SonomaTerrainBuilder.terrainHeight(x: x, z: curveZ)
-                    let lean = (SonomaNoise.hash2i(Int32(idxSeq), 7, seed: 3511) - 0.5) * 0.16
-                    acc.addBox(
-                        center: SIMD3<Float>(x, y + 0.58, curveZ),
-                        size: SIMD3<Float>(0.09, 1.24, 0.09),
-                        yaw: lean,
-                        material: .woodPostFence,
-                        variant: 0.85,
-                        bottomAO: 0.25,
-                        topAO: 0.95
-                    )
-                }
-                x += 4.6
-            }
-            baseZ += mainRowSpacing
-        }
-    }
-
-    // MARK: - 4. 近景 5,400+ 簇真三维立体多物种野草穗场（弯曲锥形草叶簇，彻底消灭“光滑绿斜坡皮”！）
+    // MARK: - 3. 近景 5,400+ 簇真三维立体多物种野草穗场（弯曲锥形草叶簇，彻底消灭“光滑绿斜坡皮”！）
 
     private static func append3DWildGrassField(into acc: inout SonomaMeshAccumulator) {
         var grassSeq: UInt32 = 4000

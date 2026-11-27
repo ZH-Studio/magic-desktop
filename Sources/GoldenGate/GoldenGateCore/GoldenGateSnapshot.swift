@@ -191,15 +191,12 @@ public enum GoldenGateSceneBuilder {
                 sin(clampedEl),
                 cos(sceneAz) * cos(clampedEl)
             ))
-            let nightLightDir: SIMD3<Float>
-            if sky.moonDir.y > 0.015 && sky.moonIllumination > 0.03 {
-                // 深夜且月亮在海平面以上：场景海面银波与礁石轮廓直接由天空中真实位置的月亮照亮
-                let clampedMoonY = max(sky.moonDir.y, 0.06)
-                nightLightDir = simd_normalize(SIMD3<Float>(sky.moonDir.x, clampedMoonY, sky.moonDir.z))
-            } else {
-                // 无月晴夜（新月或月亮已落海）：采用高空星光漫射方向，不在海面画假月光柱
-                nightLightDir = simd_normalize(SIMD3<Float>(-0.25, 0.65, 0.72))
-            }
+            // 无月晴夜采用高空星光漫射方向，月升/月落时平滑过渡到真实月亮照明方向避免阴影硬切
+            let starlightDir = simd_normalize(SIMD3<Float>(-0.25, 0.65, 0.72))
+            let moonVisWeight = smoothstep(0.0, 0.08, sky.moonDir.y) * smoothstep(0.01, 0.06, sky.moonIllumination)
+            let moonLitDir = simd_normalize(SIMD3<Float>(sky.moonDir.x, max(sky.moonDir.y, 0.06), sky.moonDir.z))
+            let rawNight = simd_mix(starlightDir, moonLitDir, SIMD3<Float>(repeating: moonVisWeight))
+            let nightLightDir = simd_length_squared(rawNight) > 1e-6 ? simd_normalize(rawNight) : starlightDir
             let nightDirBlend = smoothstep(-5.5, -8.5, sunElDeg)
             if nightDirBlend <= 0.0 {
                 sunDir = twilightSunDir
@@ -267,8 +264,8 @@ public enum GoldenGateSceneBuilder {
             eqAxisX: sky.eqAxisX,
             eqAxisY: sky.eqAxisY,
             eqAxisZ: sky.eqAxisZ,
-            moonDir: sky.moonDir,
-            moonIllumination: sky.moonIllumination,
+            moonDir: isCanonicalSunset ? SIMD3<Float>(0, -1, 0) : sky.moonDir,
+            moonIllumination: isCanonicalSunset ? 0.0 : sky.moonIllumination,
             trueSunDir: trueSunWorld,
             sceneTrueSunDir: sceneTrueSunWorld,
             nightSkyClarity: nightSkyClarity
