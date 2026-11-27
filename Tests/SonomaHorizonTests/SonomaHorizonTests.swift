@@ -158,8 +158,41 @@ struct SonomaHorizonGeometryTests {
 
     @Test("牛羊 3D 原型网格比例真实（对齐 1.1m 栅栏）、四蹄精确接地 y=0 且无 NaN/退化面")
     func livestockPrototypeDimensionsAndIntegrity() {
+        #expect(MemoryLayout<SonomaLivestockVertex>.size == 48)
         #expect(MemoryLayout<SonomaLivestockVertex>.stride == 48)
+        #expect(MemoryLayout<SonomaLivestockVertex>.alignment == 16)
+        #expect(MemoryLayout<SonomaLivestockVertex>.offset(of: \.position) == 0)
+        #expect(MemoryLayout<SonomaLivestockVertex>.offset(of: \.normal) == 16)
+        #expect(MemoryLayout<SonomaLivestockVertex>.offset(of: \.uvAndPart) == 32)
+
+        #expect(MemoryLayout<SonomaLivestockInstance>.size == 48)
         #expect(MemoryLayout<SonomaLivestockInstance>.stride == 48)
+        #expect(MemoryLayout<SonomaLivestockInstance>.alignment == 16)
+        #expect(MemoryLayout<SonomaLivestockInstance>.offset(of: \.posAndScale) == 0)
+        #expect(MemoryLayout<SonomaLivestockInstance>.offset(of: \.dirAndGait) == 16)
+        #expect(MemoryLayout<SonomaLivestockInstance>.offset(of: \.animAndCoat) == 32)
+
+        let sampleYaw: Float = 0.73
+        let sampleInst = SonomaLivestockInstance(
+            position: SIMD3<Float>(12.5, 45.0, -33.2),
+            scale: 1.07,
+            yaw: sampleYaw,
+            slopePitch: -0.18,
+            gaitPhase: 2.4,
+            grazeAmount: 0.65,
+            moveSpeedNorm: 0.42,
+            coatVariant: 0.81,
+            speciesFlag: 1.0
+        )
+        #expect(sampleInst.posAndScale == SIMD4<Float>(12.5, 45.0, -33.2, 1.07))
+        #expect(abs(sampleInst.dirAndGait.x - cos(sampleYaw)) < 1e-6)
+        #expect(abs(sampleInst.dirAndGait.y - (-0.18)) < 1e-6)
+        #expect(abs(sampleInst.dirAndGait.z - sin(sampleYaw)) < 1e-6)
+        #expect(abs(sampleInst.dirAndGait.w - 2.4) < 1e-6)
+        #expect(abs(sampleInst.animAndCoat.x - 0.65) < 1e-6)
+        #expect(abs(sampleInst.animAndCoat.y - 0.42) < 1e-6)
+        #expect(abs(sampleInst.animAndCoat.z - 0.81) < 1e-6)
+        #expect(abs(sampleInst.animAndCoat.w - 1.0) < 1e-6)
 
         let cattle = SonomaLivestockBuilder.buildCattlePrototype()
         let sheep = SonomaLivestockBuilder.buildSheepPrototype()
@@ -172,13 +205,45 @@ struct SonomaHorizonGeometryTests {
             #expect(mesh.indices.count % 3 == 0, "\(label) 索引为完整三角形")
             var minP = SIMD3<Float>(repeating: .greatestFiniteMagnitude)
             var maxP = SIMD3<Float>(repeating: -.greatestFiniteMagnitude)
+            var minLegY: Float = .greatestFiniteMagnitude
+            var minBodyY: Float = .greatestFiniteMagnitude
+            var bodyTorsoVerts: [SonomaLivestockVertex] = []
+
             for v in mesh.vertices {
                 #expect(v.position.x.isFinite && v.position.y.isFinite && v.position.z.isFinite)
                 #expect(v.normal.x.isFinite && v.normal.y.isFinite && v.normal.z.isFinite)
+                #expect(v.uvAndPart.x.isFinite && v.uvAndPart.y.isFinite && v.uvAndPart.z.isFinite && v.uvAndPart.w.isFinite)
                 #expect(abs(simd_length(v.normal) - 1.0) < 0.05)
                 minP = simd_min(minP, v.position)
                 maxP = simd_max(maxP, v.position)
+
+                let part = Int(v.uvAndPart.z.rounded())
+                if part == 1 || part == 2 {
+                    minLegY = min(minLegY, v.position.y)
+                    #expect(v.position.z > 0.10 || v.position.z < -0.10,
+                            "\(label) 前后腿必须在 z=0 两侧清晰分离: z=\(v.position.z)")
+                } else {
+                    minBodyY = min(minBodyY, v.position.y)
+                }
+                if part == 0 {
+                    bodyTorsoVerts.append(v)
+                }
             }
+
+            // 放样躯干环周向接缝 (uCoord=0 与 uCoord=1) 的 UV 必须严格连续无硬缝
+            var seamPairCount = 0
+            for i in 0..<bodyTorsoVerts.count {
+                for j in (i + 1)..<bodyTorsoVerts.count {
+                    if simd_distance(bodyTorsoVerts[i].position, bodyTorsoVerts[j].position) < 1e-4 {
+                        let uvA = SIMD2<Float>(bodyTorsoVerts[i].uvAndPart.x, bodyTorsoVerts[i].uvAndPart.y)
+                        let uvB = SIMD2<Float>(bodyTorsoVerts[j].uvAndPart.x, bodyTorsoVerts[j].uvAndPart.y)
+                        #expect(simd_distance(uvA, uvB) < 1e-4, "\(label) 躯干纵向接缝处 UV 应连续相等: \(uvA) vs \(uvB)")
+                        seamPairCount += 1
+                    }
+                }
+            }
+            #expect(seamPairCount >= 5, "\(label) 应检查到躯干各站点的环周接缝顶点对: \(seamPairCount)")
+
             for t in stride(from: 0, to: mesh.indices.count, by: 3) {
                 let i0 = Int(mesh.indices[t])
                 let i1 = Int(mesh.indices[t + 1])
@@ -196,12 +261,14 @@ struct SonomaHorizonGeometryTests {
             let lengthZ = maxP.z - minP.z
             let heightY = maxP.y - minP.y
             #expect(abs(minP.y) < 0.03, "\(label) 四蹄最低点应严格贴合 y=0: minY=\(minP.y)")
+            #expect(abs(minLegY) < 0.03, "\(label) 腿部最低点应严格贴合 y=0: minLegY=\(minLegY)")
+            #expect(minBodyY > 0.20, "\(label) 躯干/头颈/尾巴应明显高于地面: minBodyY=\(minBodyY)")
             #expect(lenRange.contains(lengthZ), "\(label) 体长应符合真实比例: \(lengthZ)m")
             #expect(heightRange.contains(heightY), "\(label) 体高应符合真实比例: \(heightY)m")
 
-            // 必须同时包含躯干(0)、两组对角腿(1,2)、颈头(3)与尾巴(4)部位编码
+            // 必须精确包含躯干(0)、两组对角腿(1,2)、颈头(3)与尾巴(4)部位编码
             let parts = Set(mesh.vertices.map { Int($0.uvAndPart.z.rounded()) })
-            #expect(parts.isSuperset(of: [0, 1, 2, 3, 4]), "\(label) 关节部位完整: \(parts)")
+            #expect(parts == Set([0, 1, 2, 3, 4]), "\(label) 关节部位完整且无多余编码: \(parts)")
         }
     }
 }

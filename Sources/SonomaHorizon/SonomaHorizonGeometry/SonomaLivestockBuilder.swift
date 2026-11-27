@@ -26,13 +26,14 @@ public enum SonomaLivestockBuilder {
             sides: 8, part: 0.0, vertices: &verts, indices: &idx
         )
 
-        // 2. 牛颈、头部、口鼻与双耳短角（part = 3.0，绕肩颈根 (0, 1.06, 0.66) 随 grazeAmount 低头吃草）
+        // 2. 牛颈、头部、口鼻与双耳短角（part = 3.0，绕肩颈根 (0, 1.04, 0.64) 随 grazeAmount 低头吃草）
         appendLoftedBody(
             stations: [
-                (z: 0.64, centerY: 1.08, rx: 0.17, ry: 0.20, coatMask: 0.00), // 颈基
-                (z: 0.92, centerY: 1.18, rx: 0.14, ry: 0.17, coatMask: 0.00), // 颈中
-                (z: 1.12, centerY: 1.24, rx: 0.15, ry: 0.16, coatMask: 0.15), // 后脑（带白脸区域标定）
-                (z: 1.32, centerY: 1.13, rx: 0.12, ry: 0.13, coatMask: 0.15), // 鼻梁
+                (z: 0.44, centerY: 1.04, rx: 0.21, ry: 0.23, coatMask: 0.00), // 胸内锚定根（吃草俯仰不露缝）
+                (z: 0.68, centerY: 1.09, rx: 0.17, ry: 0.19, coatMask: 0.00), // 颈基
+                (z: 0.94, centerY: 1.18, rx: 0.14, ry: 0.16, coatMask: 0.00), // 颈中
+                (z: 1.14, centerY: 1.24, rx: 0.15, ry: 0.16, coatMask: 0.15), // 后脑（带白脸区域标定）
+                (z: 1.33, centerY: 1.13, rx: 0.12, ry: 0.13, coatMask: 0.15), // 鼻梁
                 (z: 1.44, centerY: 1.04, rx: 0.09, ry: 0.09, coatMask: 0.30), // 深色口鼻端
             ],
             sides: 8, part: 3.0, vertices: &verts, indices: &idx
@@ -55,14 +56,14 @@ public enum SonomaLivestockBuilder {
 
         // 3. 四条粗细收束的牛腿与深色牛蹄（底面严格抵达 y = 0.00；对角配对：左前+右后 part=1，右前+左后 part=2）
         let legs: [(x: Float, zTop: Float, zBot: Float, part: Float)] = [
-            (-0.22,  0.42,  0.44, 1.0), // 左前
-            ( 0.22, -0.62, -0.64, 1.0), // 右后
-            ( 0.22,  0.42,  0.44, 2.0), // 右前
-            (-0.22, -0.62, -0.64, 2.0), // 左后
+            (-0.19,  0.42,  0.44, 1.0), // 左前
+            ( 0.19, -0.62, -0.64, 1.0), // 右后
+            ( 0.19,  0.42,  0.44, 2.0), // 右前
+            (-0.19, -0.62, -0.64, 2.0), // 左后
         ]
         for leg in legs {
             appendTaperedLimb(
-                from: SIMD3<Float>(leg.x, 0.80, leg.zTop),
+                from: SIMD3<Float>(leg.x, 0.94, leg.zTop),
                 to: SIMD3<Float>(leg.x, 0.10, leg.zBot),
                 rBase: 0.095, rTip: 0.055, sides: 6,
                 part: leg.part, coatMask: 0.15, vertices: &verts, indices: &idx
@@ -102,10 +103,11 @@ public enum SonomaLivestockBuilder {
             sides: 8, part: 0.0, vertices: &verts, indices: &idx
         )
 
-        // 2. 小巧深色羊头、垂耳（part = 3.0，总长至 +0.74m -> 总长 ~1.20m）
+        // 2. 小巧深色羊头、垂耳（part = 3.0，绕颈根 (0, 0.58, 0.32) 吃草俯仰；总长至 +0.74m -> 总长 ~1.20m）
         appendLoftedBody(
             stations: [
-                (z: 0.32, centerY: 0.60, rx: 0.12, ry: 0.13, coatMask: 0.50), // 毛领颈根
+                (z: 0.16, centerY: 0.57, rx: 0.14, ry: 0.15, coatMask: 0.50), // 胸内锚定根（吃草俯仰不露缝）
+                (z: 0.34, centerY: 0.61, rx: 0.12, ry: 0.13, coatMask: 0.50), // 毛领颈根
                 (z: 0.50, centerY: 0.67, rx: 0.11, ry: 0.11, coatMask: 0.75), // 后颅
                 (z: 0.66, centerY: 0.60, rx: 0.08, ry: 0.08, coatMask: 0.75), // 鼻梁
                 (z: 0.74, centerY: 0.54, rx: 0.055, ry: 0.055, coatMask: 0.75), // 吻端
@@ -173,7 +175,7 @@ public enum SonomaLivestockBuilder {
                 vertices.append(SonomaLivestockVertex(
                     position: pos,
                     normal: nrm,
-                    uv: SIMD2<Float>(uCoord * 2.0, vCoord * 2.0),
+                    uv: SIMD2<Float>(1.0 - abs(uCoord * 2.0 - 1.0), vCoord * 2.0),
                     part: part,
                     coatMask: st.coatMask
                 ))
@@ -246,16 +248,17 @@ public enum SonomaLivestockBuilder {
             let u = Float(i) / Float(sides)
             let ang = u * 2.0 * .pi
             let radial = t1 * cos(ang) + t2 * sin(ang)
+            let slopeNormal = simd_normalize(radial + dir * ((rBase - rTip) / len))
             vertices.append(SonomaLivestockVertex(
                 position: a + radial * rBase,
-                normal: radial,
+                normal: slopeNormal,
                 uv: SIMD2<Float>(u, 0.0),
                 part: part,
                 coatMask: coatMask
             ))
             vertices.append(SonomaLivestockVertex(
                 position: b + radial * rTip,
-                normal: radial,
+                normal: slopeNormal,
                 uv: SIMD2<Float>(u, 1.0),
                 part: part,
                 coatMask: coatMask
