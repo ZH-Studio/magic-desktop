@@ -7,10 +7,11 @@ import Testing
 
 @Suite("WallpaperKit 基础设施与插件契约")
 struct WallpaperKitTests {
-    @Test("SimulationClock 在倍率切换时保持模拟时刻连续不跳变")
+    @Test("SimulationClock 在倍率切换时保持模拟时刻连续不跳变，切回真实时间立即同步系统当前时刻")
     func clockContinuityAcrossRateSwitch() {
         let realOpt = ClockOption(id: "real", title: "真实", behavior: .scaled(rate: 1), autoPromoteSmooth: false)
         let hourOpt = ClockOption(id: "hour", title: "1s=1h", behavior: .scaled(rate: 3600), autoPromoteSmooth: true)
+        let dayOpt  = ClockOption(id: "day",  title: "1s=1d", behavior: .scaled(rate: 86400), autoPromoteSmooth: true)
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
         let clock = SimulationClock(initialOption: realOpt, now: t0)
 
@@ -25,6 +26,18 @@ struct WallpaperKitTests {
         let t2 = t1.addingTimeInterval(2)
         #expect(abs(clock.simulatedDate(at: t2).timeIntervalSince(t0) - 7210) < 1e-6)
         #expect(abs(clock.realElapsed(at: t2) - 12) < 1e-6)
+
+        // 3600x -> 86400x 快进倍率之间切换继续保持模拟时刻连续不跳变
+        clock.selectOption(dayOpt, at: t2)
+        #expect(abs(clock.simulatedDate(at: t2).timeIntervalSince(t0) - 7210) < 1e-6)
+        let t3 = t2.addingTimeInterval(1)
+        #expect(abs(clock.simulatedDate(at: t3).timeIntervalSince(t0) - (7210 + 86400)) < 1e-6)
+
+        // 从快进切回「真实时间」：立刻同步回系统真实当前时刻 t3（不再停留在快进跑到的 T）
+        clock.selectOption(realOpt, at: t3)
+        #expect(abs(clock.simulatedDate(at: t3).timeIntervalSince(t3)) < 1e-6)
+        let t4 = t3.addingTimeInterval(5)
+        #expect(abs(clock.simulatedDate(at: t4).timeIntervalSince(t4)) < 1e-6)
     }
 
     @Test("SimulationClock 支持定格时刻同时保留真实动画秒表流逝")
