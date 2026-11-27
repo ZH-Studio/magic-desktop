@@ -81,9 +81,9 @@ Sources/SonomaHorizon/
 | `1秒 = 1天` (`day`) | `86400x` | `false` | `0.0` | `0.0` | 同上，全程收起防闪烁 |
 
 ### 3.2 零扩容数据传递与 MSAA 覆盖率淡隐
-1. **单实例透明度编码（保持 48B 结构体不变）**：
-   - `SonomaLivestockInstance.animAndCoat.w` 编码为 `(speciesFlag >= 0.5 ? 2.0 : 0.0) + clamp(opacity, 0.0, 1.0)`；
-   - MSL 中解码：`species = (w >= 1.5) ? 1.0 : 0.0`，`instOpacity = clamp(w - species * 2.0, 0.0, 1.0)`。
+1. **单实例透明度编码（保持 48B 结构体与默认 `0.0 / 1.0` 语义完全兼容）**：
+   - `SonomaLivestockInstance.animAndCoat.w` 编码为 `(speciesFlag >= 0.5 ? 1.0 : 0.0) + (1.0 - clamp(opacity, 0.0, 1.0)) * 0.90`（当默认 `opacity = 1.0` 时牛仍为 `0.0`、羊仍为 `1.0`）；
+   - MSL 中解码：`species = (w >= 0.95) ? 1.0 : 0.0`，`instOpacity = clamp(1.0 - (w - species) / 0.90, 0.0, 1.0)`。
 2. **全局可见度 Uniform 传递**：
    - 复用 `SHUniforms.starMotion.w`（原预留 `0` 槽位）传入 `snapshot.livestockVisibility`。
 3. **MSAA Alpha-to-Coverage 与阴影联动**：
