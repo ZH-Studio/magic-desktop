@@ -128,9 +128,15 @@ float3 gg_skyAtmosphere(float3 rayDir, constant GGFrameUniforms &u) {
 
     float3 sunDir = normalize(u.sunDirAndEl.xyz);
     float cosTheta = max(dot(rayDir, sunDir), 0.0);
-    float horizonGlow = exp(-max(el, 0.0) * 15.0) * pow(cosTheta, 3.2);
+    float2 rxz = rayDir.xz;
+    float2 sxz = sunDir.xz;
+    float2 rHoriz = (dot(rxz, rxz) > 1e-5) ? normalize(rxz) : float2(0.0, 1.0);
+    float2 sHoriz = (dot(sxz, sxz) > 1e-5) ? normalize(sxz) : float2(1.0, 0.0);
+    float horizSunDot = max(dot(rHoriz, sHoriz), 0.0);
+    float horizonGlow = exp(-max(el, 0.0) * 14.0) * pow(cosTheta, 2.8);
+    float wideDawnGlow = exp(-max(el, 0.0) * 10.0) * pow(horizSunDot, 1.7) * max(0.0, sunDir.x);
     float haloNightAtten = mix(1.0, 0.14, u.timeNightGolden.y);
-    col += u.sunColor.xyz * (0.12 * horizonGlow * u.timeNightGolden.z);
+    col += u.sunColor.xyz * ((0.14 * horizonGlow + 0.11 * wideDawnGlow) * u.timeNightGolden.z);
     col += u.sunColor.xyz * (0.14 * pow(cosTheta, 6.0) * haloNightAtten);
     return col;
 }

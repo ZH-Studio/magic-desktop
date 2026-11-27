@@ -387,7 +387,28 @@ public enum SonomaSceneBuilder {
         let goldHazeC  = SIMD3<Float>(0.07, 0.17, 0.38)
         let goldAmb    = SIMD3<Float>(0.158, 0.195, 0.285)
 
-        // 3. 上午/午后清透侧逆光摄影色板（14°..32°：明快通透，阴影自然柔和）
+        // 2B. 破晓鱼肚白与玫瑰朝霞过渡色板（拉慢天亮节奏，营造东方太阳从右方深谷云海缓缓升起的层次感！）
+        let isSunrise = solarDir.x > 0.05
+        let dawnSun    = isSunrise ? SIMD3<Float>(0.48, 0.24, 0.22) : SIMD3<Float>(0.82, 0.34, 0.18)
+        let dawnZenW   = isSunrise ? SIMD3<Float>(0.022, 0.042, 0.105) : SIMD3<Float>(0.058, 0.078, 0.175)
+        let dawnZenE   = isSunrise ? SIMD3<Float>(0.046, 0.058, 0.135) : SIMD3<Float>(0.026, 0.046, 0.115)
+        let dawnHorW   = isSunrise ? SIMD3<Float>(0.045, 0.072, 0.145) : SIMD3<Float>(0.48, 0.24, 0.16)
+        let dawnHorE   = isSunrise ? SIMD3<Float>(0.54, 0.26, 0.24)    : SIMD3<Float>(0.065, 0.095, 0.185)
+        let dawnHazeW  = isSunrise ? SIMD3<Float>(0.26, 0.16, 0.18)    : SIMD3<Float>(0.32, 0.18, 0.14)
+        let dawnHazeC  = SIMD3<Float>(0.042, 0.072, 0.155)
+        let dawnAmb    = SIMD3<Float>(0.078, 0.094, 0.152)
+
+        // 2C. 东方日出玫瑰金朝霞色板（isSunrise 时替代焦糖夕阳，右侧谷雾染暖桃粉金、西侧林带带清晨凉青调）
+        let sunriseSun   = SIMD3<Float>(3.45, 1.92, 0.94)
+        let sunriseZenW  = SIMD3<Float>(0.10, 0.22, 0.50)
+        let sunriseZenE  = SIMD3<Float>(0.22, 0.28, 0.54)
+        let sunriseHorW  = SIMD3<Float>(0.22, 0.34, 0.54)
+        let sunriseHorE  = SIMD3<Float>(1.18, 0.72, 0.48)
+        let sunriseHazeW = SIMD3<Float>(0.52, 0.36, 0.34)
+        let sunriseHazeC = SIMD3<Float>(0.09, 0.19, 0.42)
+        let sunriseAmb   = SIMD3<Float>(0.145, 0.176, 0.258)
+
+        // 3. 上午/午后清透侧逆光摄影色板（18°..32°：明快通透，阴影自然柔和）
         let warmSun    = SIMD3<Float>(2.75, 2.40, 1.85)
         let warmZenW   = SIMD3<Float>(0.15, 0.36, 0.74)
         let warmZenE   = SIMD3<Float>(0.11, 0.28, 0.62)
@@ -421,38 +442,46 @@ public enum SonomaSceneBuilder {
             )
         }
 
-        // 延长黄昏民用暮光黄金窗口，使真实日落前后 (el ∈ [-2°..+12°]) 漫天暖霞充沛明亮，暗部清澈可见！
-        let tDawnToGold = smoothstep(-6.5, 0.8, el)
-        let tGoldToWarm = smoothstep(10.0, 22.0, el)
-        let tWarmToNoon = smoothstep(24.0, 46.0, el)
+        // 五段慢节奏天光演进：
+        // - 清晨日出 (isSunrise)：由 -12.5° 至 +21° 缓慢展开 34°+（约 2.5 小时）破晓鱼肚白 -> 玫瑰朝霞 -> 暖金朝阳，彻底告别瞬间天亮；
+        // - 傍晚日落 (!isSunrise)：保留黄昏 (-2°..+12°) 充沛漫天晚霞与树林暗部通透度，随后在 -2°..-11° 平滑沉入星夜。
+        let tNightToDawn = isSunrise ? smoothstep(-12.5, -3.5, el) : smoothstep(-10.5, -5.0, el)
+        let tDawnToGold  = isSunrise ? smoothstep(-3.5, 6.0, el)   : smoothstep(-5.5, 0.8, el)
+        let tGoldToWarm  = isSunrise ? smoothstep(8.0, 21.0, el)   : smoothstep(10.0, 22.0, el)
+        let tWarmToNoon  = smoothstep(24.0, 46.0, el)
 
-        func mix4(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ c: SIMD3<Float>, _ d: SIMD3<Float>) -> SIMD3<Float> {
-            let ab = simd_mix(a, b, SIMD3<Float>(repeating: tDawnToGold))
-            let abc = simd_mix(ab, c, SIMD3<Float>(repeating: tGoldToWarm))
-            return simd_mix(abc, d, SIMD3<Float>(repeating: tWarmToNoon))
+        func mix5(_ n: SIMD3<Float>, _ dw: SIMD3<Float>, _ g: SIMD3<Float>, _ w: SIMD3<Float>, _ d: SIMD3<Float>) -> SIMD3<Float> {
+            let s1 = simd_mix(n, dw, SIMD3<Float>(repeating: tNightToDawn))
+            let s2 = simd_mix(s1, g, SIMD3<Float>(repeating: tDawnToGold))
+            let s3 = simd_mix(s2, w, SIMD3<Float>(repeating: tGoldToWarm))
+            return simd_mix(s3, d, SIMD3<Float>(repeating: tWarmToNoon))
         }
 
-        let westBias = max(0, -solarDir.x)
-        let eastBias = max(0, solarDir.x)
-        let baseHorW = mix4(nightHorW, goldHorW, warmHorW, dayHorW)
-        let baseHorE = mix4(nightHorE, goldHorE, warmHorE, dayHorE)
-        let swapToEast = smoothstep(-0.2, 0.5, eastBias - westBias)
+        let activeGoldSun  = isSunrise ? sunriseSun  : goldSun
+        let activeGoldZenW = isSunrise ? sunriseZenW : goldZenW
+        let activeGoldZenE = isSunrise ? sunriseZenE : goldZenE
+        let activeGoldHorW = isSunrise ? sunriseHorW : goldHorW
+        let activeGoldHorE = isSunrise ? sunriseHorE : goldHorE
+        let activeGoldHzW  = isSunrise ? sunriseHazeW : goldHazeW
+        let activeGoldHzC  = isSunrise ? sunriseHazeC : goldHazeC
+        let activeGoldAmb  = isSunrise ? sunriseAmb  : goldAmb
 
-        let horW = simd_mix(baseHorW, baseHorE, SIMD3<Float>(repeating: swapToEast))
-        let horE = simd_mix(baseHorE, baseHorW, SIMD3<Float>(repeating: swapToEast))
+        // 日落 (!isSunrise) 时仍维持西暖东冷霞光，日出 (isSunrise) 已在 dawn/sunriseHorE 染暖东侧天际
+        let horW = mix5(nightHorW, dawnHorW, activeGoldHorW, warmHorW, dayHorW)
+        let horE = mix5(nightHorE, dawnHorE, activeGoldHorE, warmHorE, dayHorE)
 
-        let nightFactor = 1.0 - smoothstep(-7.5, 0.5, el)
-        let goldenRise = smoothstep(-4.5, 4.0, el) * (1.0 - smoothstep(10.0, 22.0, el))
+        let nightFactor = isSunrise ? (1.0 - smoothstep(-11.5, 2.0, el)) : (1.0 - smoothstep(-9.0, 0.5, el))
+        let goldenRise = smoothstep(-6.0, 3.5, el) * (1.0 - smoothstep(10.0, 22.0, el))
 
         return AtmospherePalette(
-            sunColor: mix4(nightSun, goldSun, warmSun, daySun),
-            zenithWest: mix4(nightZen, goldZenW, warmZenW, dayZen),
-            zenithEast: mix4(nightZen, goldZenE, warmZenE, dayZen),
+            sunColor: mix5(nightSun, dawnSun, activeGoldSun, warmSun, daySun),
+            zenithWest: mix5(nightZen, dawnZenW, activeGoldZenW, warmZenW, dayZen),
+            zenithEast: mix5(nightZen, dawnZenE, activeGoldZenE, warmZenE, dayZen),
             horizonWest: horW,
             horizonEast: horE,
-            hazeWarm: mix4(nightHazeW, goldHazeW, warmHazeW, dayHazeW),
-            hazeCool: mix4(nightHazeC, goldHazeC, warmHazeC, dayHazeC),
-            ambientSky: mix4(nightAmb, goldAmb, warmAmb, dayAmb),
+            hazeWarm: mix5(nightHazeW, dawnHazeW, activeGoldHzW, warmHazeW, dayHazeW),
+            hazeCool: mix5(nightHazeC, dawnHazeC, activeGoldHzC, warmHazeC, dayHazeC),
+            ambientSky: mix5(nightAmb, dawnAmb, activeGoldAmb, warmAmb, dayAmb),
             nightFactor: nightFactor,
             goldenFactor: goldenRise
         )

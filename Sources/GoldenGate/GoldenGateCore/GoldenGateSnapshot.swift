@@ -224,7 +224,7 @@ public enum GoldenGateSceneBuilder {
         }
 
         // 4. 基于太阳三维方位与夜间真实月光强度计算全物理大气色板
-        var palette = computeAtmospherePalette(sunElevationDeg: sunElDeg, solarDir: sceneTrueSunWorld)
+        var palette = computeAtmospherePalette(sunElevationDeg: sunElDeg, solarDir: sceneTrueSunWorld, isCanonical: isCanonicalSunset)
         let moonAboveWeight = smoothstep(-0.015, 0.16, sky.moonDir.y)
         let activeMoonLight = moonAboveWeight * pow(sky.moonIllumination, 1.15)
         if palette.nightFactor > 0.05 && !isCanonicalSunset {
@@ -381,22 +381,22 @@ public enum GoldenGateSceneBuilder {
         return t * t * (3 - 2 * t)
     }
 
-    private static func computeAtmospherePalette(sunElevationDeg el: Float, solarDir: SIMD3<Float>) -> AtmospherePalette {
+    private static func computeAtmospherePalette(sunElevationDeg el: Float, solarDir: SIMD3<Float>, isCanonical: Bool) -> AtmospherePalette {
         // 判断晨昏时太阳在西侧（日落，solarDir.x < 0）还是东侧（日出，solarDir.x > 0）：自动镜像东西天际霞光！
         let isSunrise = solarDir.x > 0.05
 
-        let goldenHorizBright = isSunrise ? SIMD3<Float>(1.75, 0.68, 0.26) : SIMD3<Float>(1.95, 0.72, 0.14)
-        let goldenHorizOpp    = SIMD3<Float>(0.18, 0.21, 0.30)
-        let goldenZenBright   = isSunrise ? SIMD3<Float>(0.44, 0.35, 0.42) : SIMD3<Float>(0.42, 0.34, 0.38)
+        let goldenHorizBright = isSunrise ? SIMD3<Float>(1.88, 0.78, 0.34) : SIMD3<Float>(1.95, 0.72, 0.14)
+        let goldenHorizOpp    = isSunrise ? SIMD3<Float>(0.15, 0.22, 0.36) : SIMD3<Float>(0.18, 0.21, 0.30)
+        let goldenZenBright   = isSunrise ? SIMD3<Float>(0.42, 0.34, 0.46) : SIMD3<Float>(0.42, 0.34, 0.38)
         let goldenZenOpp      = SIMD3<Float>(0.055, 0.115, 0.265)
 
         let golden = AtmospherePalette(
-            sunColor:     isSunrise ? SIMD3<Float>(3.40, 1.52, 0.55) : SIMD3<Float>(3.85, 1.42, 0.34),
+            sunColor:     isSunrise ? SIMD3<Float>(3.35, 1.58, 0.68) : SIMD3<Float>(3.85, 1.42, 0.34),
             zenithWest:   isSunrise ? goldenZenOpp    : goldenZenBright,
             zenithEast:   isSunrise ? goldenZenBright : goldenZenOpp,
             horizonWest:  isSunrise ? goldenHorizOpp    : goldenHorizBright,
             horizonEast:  isSunrise ? goldenHorizBright : goldenHorizOpp,
-            hazeWarm:     isSunrise ? SIMD3<Float>(1.28, 0.58, 0.24) : SIMD3<Float>(1.45, 0.54, 0.12),
+            hazeWarm:     isSunrise ? SIMD3<Float>(1.32, 0.62, 0.30) : SIMD3<Float>(1.45, 0.54, 0.12),
             hazeCool:     SIMD3<Float>(0.12, 0.15, 0.22),
             ambientSky:   SIMD3<Float>(0.20, 0.27, 0.39),
             nightFactor:  0.0,
@@ -446,16 +446,16 @@ public enum GoldenGateSceneBuilder {
         )
 
         let dusk = AtmospherePalette(
-            sunColor:     SIMD3<Float>(0.85, 0.28, 0.14),
-            zenithWest:   isSunrise ? SIMD3<Float>(0.02, 0.04, 0.11) : SIMD3<Float>(0.05, 0.07, 0.18),
-            zenithEast:   isSunrise ? SIMD3<Float>(0.05, 0.07, 0.18) : SIMD3<Float>(0.02, 0.04, 0.11),
-            horizonWest:  isSunrise ? SIMD3<Float>(0.06, 0.08, 0.15) : SIMD3<Float>(0.58, 0.22, 0.14),
-            horizonEast:  isSunrise ? SIMD3<Float>(0.58, 0.22, 0.14) : SIMD3<Float>(0.06, 0.08, 0.15),
-            hazeWarm:     SIMD3<Float>(0.36, 0.15, 0.11),
+            sunColor:     isSunrise ? SIMD3<Float>(0.68, 0.30, 0.22) : SIMD3<Float>(0.85, 0.28, 0.14),
+            zenithWest:   isSunrise ? SIMD3<Float>(0.020, 0.042, 0.105) : SIMD3<Float>(0.05, 0.07, 0.18),
+            zenithEast:   isSunrise ? SIMD3<Float>(0.055, 0.068, 0.165) : SIMD3<Float>(0.02, 0.04, 0.11),
+            horizonWest:  isSunrise ? SIMD3<Float>(0.045, 0.070, 0.140) : SIMD3<Float>(0.58, 0.22, 0.14),
+            horizonEast:  isSunrise ? SIMD3<Float>(0.62, 0.26, 0.22)    : SIMD3<Float>(0.06, 0.08, 0.15),
+            hazeWarm:     isSunrise ? SIMD3<Float>(0.34, 0.18, 0.16)    : SIMD3<Float>(0.36, 0.15, 0.11),
             hazeCool:     SIMD3<Float>(0.04, 0.06, 0.12),
-            ambientSky:   SIMD3<Float>(0.06, 0.09, 0.17),
-            nightFactor:  0.65,
-            goldenFactor: 0.35
+            ambientSky:   SIMD3<Float>(0.07, 0.095, 0.165),
+            nightFactor:  0.52,
+            goldenFactor: 0.45
         )
 
         // 夜晚：深邃静谧靛蓝天顶反差、清晰海岸礁石轮廓与旧金山城区微暖夜空辉光；有月夜进一步叠加银白月辉
@@ -488,14 +488,17 @@ public enum GoldenGateSceneBuilder {
             )
         }
 
+        if isCanonical {
+            return golden
+        }
         if el >= 28.0 {
             return blend(isSunrise ? morning : afternoon, day, smoothstep(28.0, 48.0, el))
-        } else if el >= 2.5 {
-            return blend(golden, isSunrise ? morning : afternoon, smoothstep(2.5, 28.0, el))
-        } else if el >= -3.5 {
-            return blend(golden, dusk, smoothstep(2.5, -3.5, el))
+        } else if el >= 3.2 {
+            return blend(golden, isSunrise ? morning : afternoon, smoothstep(3.2, 24.0, el))
+        } else if el >= -4.5 {
+            return blend(golden, dusk, smoothstep(3.2, -4.5, el))
         } else {
-            return blend(dusk, night, smoothstep(-3.5, -9.0, el))
+            return blend(dusk, night, smoothstep(-4.5, -12.0, el))
         }
     }
 }

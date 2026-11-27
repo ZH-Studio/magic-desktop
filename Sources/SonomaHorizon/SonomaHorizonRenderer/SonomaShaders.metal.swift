@@ -93,13 +93,19 @@ enum SonomaShaderSource {
         float tHor = pow(1.0 - clamp(elev, 0.0, 1.0), 3.1);
         float3 base = mix(zen, hor, tHor);
 
-        // 左上方低空暖金米氏前向霞光
+        // 低空太阳方向米氏前向霞光 + 晨昏宽角东方朝霞/西方晚霞漫射带
         float3 sDir = normalize(u.sunDirAndFog.xyz);
         float mu = max(dot(dir, sDir), 0.0);
         float dayMask = 1.0 - u.timeAndFactors.z;
+        float2 dxz = dir.xz;
+        float2 sxz = sDir.xz;
+        float2 dHoriz = (dot(dxz, dxz) > 1e-5) ? normalize(dxz) : float2(0.0, 1.0);
+        float2 sHoriz = (dot(sxz, sxz) > 1e-5) ? normalize(sxz) : float2(1.0, 0.0);
+        float horizSunDot = max(dot(dHoriz, sHoriz), 0.0);
+        float broadGlow = pow(horizSunDot, 1.8) * exp(-max(dir.y, 0.0) * 9.5) * 0.24 * u.timeAndFactors.w * dayMask;
         float mieBroad = pow(mu, 4.5) * (0.28 + 0.52 * u.timeAndFactors.w) * dayMask;
         float mieTight = pow(mu, 24.0) * (0.35 + 0.45 * u.timeAndFactors.w) * dayMask;
-        base += u.sunColor.xyz * (mieBroad * 0.24 + mieTight * 0.22) * smoothstep(-0.08, 0.35, dir.y + 0.12);
+        base += u.sunColor.xyz * (mieBroad * 0.24 + mieTight * 0.22 + broadGlow * 0.55) * smoothstep(-0.08, 0.35, dir.y + 0.12);
         return base;
     }
 
@@ -455,8 +461,9 @@ enum SonomaShaderSource {
                 night
             );
 
-            float westBias = smoothstep(-0.28, 0.58, -ray.x) * 0.72 + 0.28;
-            float3 cloudCol = mix(darkCloudBelly, brightCloudTop, clamp(transmittance * westBias, 0.0, 1.0));
+            float sunSign = (sDir.x >= 0.0) ? 1.0 : -1.0;
+            float sunSideBias = smoothstep(-0.28, 0.58, ray.x * sunSign) * 0.72 + 0.28;
+            float3 cloudCol = mix(darkCloudBelly, brightCloudTop, clamp(transmittance * sunSideBias, 0.0, 1.0));
             col = mix(col, cloudCol, cloudAlpha * mix(0.92, 0.38, night));
         }
 
