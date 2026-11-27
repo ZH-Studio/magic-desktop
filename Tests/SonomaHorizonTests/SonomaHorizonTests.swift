@@ -271,6 +271,50 @@ struct SonomaHorizonGeometryTests {
             #expect(parts == Set([0, 1, 2, 3, 4]), "\(label) 关节部位完整且无多余编码: \(parts)")
         }
     }
+
+    @Test("牧群漫步模拟器：34 只牛羊全天安全贴地游走并交替低头吃草")
+    func livestockSimulatorGrazeWanderAndGrounding() {
+        let s0 = SonomaLivestockSimulator.simulate(windTime: 0.0)
+        let s1 = SonomaLivestockSimulator.simulate(windTime: 18.0)
+        let s2 = SonomaLivestockSimulator.simulate(windTime: 42.0)
+
+        #expect(s0.cattle.count == 20, "牛群应包含右下 9 头 + 远草甸 11 头 = 20 头")
+        #expect(s0.sheep.count == 14, "羊群应包含右下近前 7 只 + 中坡 7 只 = 14 只")
+
+        // 1. 校验任意时刻所有牛羊均落在安全草地且严格贴合 terrainHeight(x, z)
+        for sample in [s0, s1, s2] {
+            for inst in sample.cattle + sample.sheep {
+                let p = SIMD3<Float>(inst.posAndScale.x, inst.posAndScale.y, inst.posAndScale.z)
+                #expect(p.x.isFinite && p.y.isFinite && p.z.isFinite)
+                #expect(SonomaTerrainBuilder.mainVineyardMask(x: p.x, z: p.z) < 0.05, "牛羊不得闯入葡萄园: \(p)")
+                if p.z < 200.0 {
+                    #expect(p.x > SonomaTerrainBuilder.fencePathX(z: p.z) + 3.5, "右下牛羊不得穿越木栅栏: \(p)")
+                }
+                let expectedY = SonomaTerrainBuilder.terrainHeight(x: p.x, z: p.z)
+                #expect(abs(p.y - expectedY) < 0.25, "四蹄必须贴合地面高程: y=\(p.y) vs ground=\(expectedY)")
+            }
+        }
+
+        // 2. 验证动物真实发生移动与低头吃草切换（非静止模型）
+        let all0 = s0.cattle + s0.sheep
+        let all1 = s1.cattle + s1.sheep
+        let all2 = s2.cattle + s2.sheep
+        var movedCount = 0
+        var grazingValues: [Float] = []
+        for i in 0..<all0.count {
+            let p0 = SIMD2<Float>(all0[i].posAndScale.x, all0[i].posAndScale.z)
+            let p1 = SIMD2<Float>(all1[i].posAndScale.x, all1[i].posAndScale.z)
+            let p2 = SIMD2<Float>(all2[i].posAndScale.x, all2[i].posAndScale.z)
+            if simd_distance(p0, p1) > 1.2 || simd_distance(p1, p2) > 1.2 {
+                movedCount += 1
+            }
+            grazingValues.append(all0[i].animAndCoat.x)
+            grazingValues.append(all1[i].animAndCoat.x)
+        }
+        #expect(movedCount >= 20, "绝大多数牛羊应在 18s~42s 周期内明显在草地走动: moved=\(movedCount)")
+        #expect((grazingValues.min() ?? 1.0) < 0.15 && (grazingValues.max() ?? 0.0) > 0.75,
+                "牧群应同时包含抬头走动(≈0)与低头吃草(≈1)状态")
+    }
 }
 
 @Suite("Sonoma Horizon Metal Renderer & Plugin")
