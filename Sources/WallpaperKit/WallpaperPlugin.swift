@@ -143,7 +143,13 @@ public struct SaverSharedConfig: Codable, Equatable, Sendable {
             return SaverSharedConfig(wallpaper: "solar", timeMode: "day")
         }
         let wp = raw["wallpaper"] ?? "solar"
-        let mode = raw["timeMode"] ?? raw["timeScale"] ?? (wp == "goldengate" ? "sunset" : "day")
+        let defaultMode: String
+        switch wp {
+        case "goldengate": defaultMode = "sunset"
+        case "sonoma": defaultMode = "real"
+        default: defaultMode = "day"
+        }
+        let mode = raw["timeMode"] ?? raw["timeScale"] ?? defaultMode
         return SaverSharedConfig(wallpaper: wp, timeMode: mode)
     }
 

@@ -21,6 +21,10 @@ OBJS=$(find \
     "$BUILDDIR"/GoldenGateGeometry.build \
     "$BUILDDIR"/GoldenGateRenderer.build \
     "$BUILDDIR"/GoldenGatePlugin.build \
+    "$BUILDDIR"/SonomaHorizonCore.build \
+    "$BUILDDIR"/SonomaHorizonGeometry.build \
+    "$BUILDDIR"/SonomaHorizonRenderer.build \
+    "$BUILDDIR"/SonomaHorizonPlugin.build \
     "$BUILDDIR"/SolarSaver.build \
     -name '*.o')
 
@@ -31,11 +35,12 @@ swiftc \
     $OBJS \
     -o "$OUT/Contents/MacOS/SolarSaver"
 
-# 拍平拷入太阳系与金门日落两套壁纸的全部 ASTC / PNG 贴图资源（SolarSaverView 显式传入主 bundle）
+# 拍平拷入太阳系、金门海岸与索诺玛天际三套壁纸的全部 ASTC / PNG 贴图资源（SolarSaverView 显式传入主 bundle）
 cp Sources/SolarSystem/WallpaperRenderer/Resources/textures/*.astc "$OUT/Contents/Resources/"
 cp Sources/SolarSystem/WallpaperRenderer/Resources/textures/2k_saturn_ring.png "$OUT/Contents/Resources/"
 cp Sources/SolarSystem/WallpaperRenderer/Resources/textures/ATTRIBUTION.md "$OUT/Contents/Resources/"
 cp Sources/GoldenGate/GoldenGateRenderer/Resources/textures/*.astc "$OUT/Contents/Resources/"
+cp Sources/SonomaHorizon/SonomaHorizonRenderer/Resources/textures/*.astc "$OUT/Contents/Resources/"
 
 # 保留已有 config.json（记录当前选中的壁纸与时间模式），缺省初始化为太阳系 1秒=1天
 SAVERCFG="$HOME/Library/Screen Savers/$BUNDLE/Contents/Resources/config.json"
@@ -56,8 +61,8 @@ cat > "$OUT/Contents/Info.plist" <<EOF
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleName</key><string>SolarSaver</string>
     <key>CFBundlePackageType</key><string>BNDL</string>
-    <key>CFBundleShortVersionString</key><string>1.1.0</string>
-    <key>CFBundleVersion</key><string>2</string>
+    <key>CFBundleShortVersionString</key><string>1.2.0</string>
+    <key>CFBundleVersion</key><string>3</string>
     <key>NSPrincipalClass</key><string>SolarSaverView</string>
 </dict>
 </plist>
@@ -71,4 +76,4 @@ cp -R "$OUT" "$HOME/Library/Screen Savers/$BUNDLE"
 
 pkill -f legacyScreenSaver.appex 2>/dev/null || true
 
-echo "已构建并安装：$OUT → ~/Library/Screen Savers/$BUNDLE (v1.1.0)"
+echo "已构建并安装：$OUT → ~/Library/Screen Savers/$BUNDLE (v1.2.0)"

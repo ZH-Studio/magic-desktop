@@ -37,6 +37,7 @@ let package = Package(
         // MARK: - 壁纸包 2：金门日落（独立目录层次 Sources/GoldenGate/）
         .target(
             name: "GoldenGateCore",
+            dependencies: ["WallpaperKit"],
             path: "Sources/GoldenGate/GoldenGateCore"
         ),
         .target(
@@ -56,6 +57,29 @@ let package = Package(
             path: "Sources/GoldenGate/GoldenGatePlugin"
         ),
 
+        // MARK: - 壁纸包 3：索诺玛天际（独立目录层次 Sources/SonomaHorizon/）
+        .target(
+            name: "SonomaHorizonCore",
+            dependencies: ["WallpaperKit"],
+            path: "Sources/SonomaHorizon/SonomaHorizonCore"
+        ),
+        .target(
+            name: "SonomaHorizonGeometry",
+            dependencies: [],
+            path: "Sources/SonomaHorizon/SonomaHorizonGeometry"
+        ),
+        .target(
+            name: "SonomaHorizonRenderer",
+            dependencies: ["SonomaHorizonCore", "SonomaHorizonGeometry"],
+            path: "Sources/SonomaHorizon/SonomaHorizonRenderer",
+            resources: [.process("Resources/textures")]
+        ),
+        .target(
+            name: "SonomaHorizonPlugin",
+            dependencies: ["WallpaperKit", "SonomaHorizonCore", "SonomaHorizonRenderer"],
+            path: "Sources/SonomaHorizon/SonomaHorizonPlugin"
+        ),
+
         // MARK: - 系统屏保设置通道（PaperSaverKit，MIT）
         .target(
             name: "PaperSaverKit",
@@ -66,12 +90,12 @@ let package = Package(
         // MARK: - 双宿主壳层（仅依赖公用 WallpaperKit 与插件入口，与各壁纸内部模块完全解耦）
         .executableTarget(
             name: "SolarWallpaperApp",
-            dependencies: ["WallpaperKit", "SolarSystemPlugin", "GoldenGatePlugin", "PaperSaverKit"],
+            dependencies: ["WallpaperKit", "SolarSystemPlugin", "GoldenGatePlugin", "SonomaHorizonPlugin", "PaperSaverKit"],
             path: "Sources/SolarWallpaperApp"
         ),
         .target(
             name: "SolarSaver",
-            dependencies: ["WallpaperKit", "SolarSystemPlugin", "GoldenGatePlugin"],
+            dependencies: ["WallpaperKit", "SolarSystemPlugin", "GoldenGatePlugin", "SonomaHorizonPlugin"],
             path: "Sources/SolarSaver"
         ),
 
@@ -80,6 +104,10 @@ let package = Package(
         .testTarget(
             name: "GoldenGateTests",
             dependencies: ["GoldenGateCore", "GoldenGateGeometry", "GoldenGateRenderer", "GoldenGatePlugin"]
+        ),
+        .testTarget(
+            name: "SonomaHorizonTests",
+            dependencies: ["SonomaHorizonCore", "SonomaHorizonGeometry", "SonomaHorizonRenderer", "SonomaHorizonPlugin", "WallpaperKit"]
         ),
         .testTarget(name: "EphemerisKitTests", dependencies: ["EphemerisKit"]),
         .testTarget(name: "SceneMapperTests", dependencies: ["SceneMapper"]),

@@ -54,7 +54,10 @@ public final class SimulationClock {
         }
     }
 
-    /// 切换时间选项：若从流逝态切到另一流逝态，先以当前模拟时刻重锚保持连续；若从定格态切回真实时间，锚定到真实当前时刻。
+    /// 切换时间选项：
+    /// - 切到「真实时间」（`rate == 1.0`）：立即回到当前系统真实时刻 `realNow`；
+    /// - 从定格态切到倍速流逝态：以 `realNow` 起步开始快进；
+    /// - 在不同快进倍率之间切换（如 `3600x <-> 86400x`）或从真实时间进入快进：保留当前模拟时刻连续推进不跳变。
     public func selectOption(_ newOption: ClockOption, at realNow: Date = Date()) {
         let previousBehavior = currentOption.behavior
         let currentSim = simulatedDate(at: realNow)
@@ -63,8 +66,10 @@ public final class SimulationClock {
         switch newOption.behavior {
         case .pinned(let d):
             simAnchor = d
-        case .scaled:
-            if case .pinned = previousBehavior {
+        case .scaled(let newRate):
+            if abs(newRate - 1.0) < 1e-9 {
+                simAnchor = realNow
+            } else if case .pinned = previousBehavior {
                 simAnchor = realNow
             } else {
                 simAnchor = currentSim

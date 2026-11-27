@@ -109,6 +109,8 @@ public final class GoldenGateMetalRenderer {
         var hazeWarm: SIMD4<Float>
         var hazeCool: SIMD4<Float>
         var ambientSky: SIMD4<Float>
+        var sceneTrueSunDir: SIMD4<Float> // xyz=白昼地理取景标架下的未截断真实太阳三维方向
+        var starMotion: SIMD4<Float>      // x=starVisibility, y=backgroundStarVisibility, z=starTrailFactor, w=0
     }
 
     public init?(device explicitDevice: MTLDevice? = nil, bundle explicitBundle: Bundle? = nil) {
@@ -515,7 +517,9 @@ public final class GoldenGateMetalRenderer {
             skyHorizonEast: pack(snapshot.skyHorizonEast),
             hazeWarm: pack(snapshot.hazeWarmColor),
             hazeCool: pack(snapshot.hazeCoolColor),
-            ambientSky: pack(snapshot.ambientSkyColor)
+            ambientSky: pack(snapshot.ambientSkyColor),
+            sceneTrueSunDir: pack(snapshot.sceneTrueSunDir),
+            starMotion: SIMD4<Float>(snapshot.starVisibility, snapshot.backgroundStarVisibility, snapshot.starTrailFactor, 0)
         )
     }
 
@@ -595,7 +599,7 @@ public final class GoldenGateMetalRenderer {
         enc1.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
 
         // 夜晚与暮光期绘制 J2000 真实导航亮星与核心星座（位于天球无穷远处，被后绘制的远山与钢桥精确自然遮挡！）
-        if snapshot.nightFactor > 0.06, starIndexCount > 0 {
+        if snapshot.nightFactor > 0.06, starIndexCount > 0, snapshot.starVisibility > 0.005 {
             enc1.setRenderPipelineState(starPipeline)
             enc1.setDepthStencilState(skyDepthState)
             setUniforms(enc1)

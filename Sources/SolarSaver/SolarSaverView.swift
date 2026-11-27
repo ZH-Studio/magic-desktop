@@ -6,6 +6,7 @@ import ScreenSaver
 import WallpaperKit
 import SolarSystemPlugin
 import GoldenGatePlugin
+import SonomaHorizonPlugin
 
 /// 多壁纸动态屏保壳：根据 bundle 内 `config.json` 自动挂载当前选中的 `WallpaperPlugin`（太阳系 / 金门日落），
 /// 并以 macOS 26 `legacyScreenSaver.appex` 验证稳定的 GCD 24fps + 三缓冲 IOSurface 零拷贝通道流畅呈现。
@@ -38,6 +39,7 @@ final class SolarSaverView: ScreenSaverView {
         self.plugins = [
             SolarSystemPlugin(resourceBundle: saverBundle),
             GoldenGatePlugin(resourceBundle: saverBundle),
+            SonomaHorizonPlugin(resourceBundle: saverBundle),
         ]
         super.init(frame: frame, isPreview: isPreview)
         reloadActivePluginIfNeeded(force: true)
@@ -112,8 +114,8 @@ final class SolarSaverView: ScreenSaverView {
         guard let layer = metalLayer else { return }
         let nativeScale = convertToBacking(NSRect(x: 0, y: 0, width: 1, height: 1)).width
         let longEdge = max(frame.width, frame.height) * nativeScale
-        let scale = (longEdge > 1920 && max(frame.width, frame.height) > 0)
-            ? (1920.0 / max(frame.width, frame.height))
+        let scale = (longEdge > 2560 && max(frame.width, frame.height) > 0)
+            ? (2560.0 / max(frame.width, frame.height))
             : nativeScale
         layer.contentsScale = scale
         layer.frame = CGRect(origin: .zero, size: frame.size)

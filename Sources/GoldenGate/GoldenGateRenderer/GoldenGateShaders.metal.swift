@@ -31,6 +31,8 @@ struct GGFrameUniforms {
     float4 hazeWarm;
     float4 hazeCool;
     float4 ambientSky;
+    float4 sceneTrueSunDir;   // xyz=白昼地理取景标架下的未截断真实太阳三维方向
+    float4 starMotion;        // x=starVisibility, y=backgroundStarVisibility, z=starTrailFactor, w=0
 };
 
 struct GGVertexIn {
@@ -126,9 +128,15 @@ float3 gg_skyAtmosphere(float3 rayDir, constant GGFrameUniforms &u) {
 
     float3 sunDir = normalize(u.sunDirAndEl.xyz);
     float cosTheta = max(dot(rayDir, sunDir), 0.0);
-    float horizonGlow = exp(-max(el, 0.0) * 15.0) * pow(cosTheta, 3.2);
-    float haloNightAtten = mix(1.0, 0.22, u.timeNightGolden.y);
-    col += u.sunColor.xyz * (0.12 * horizonGlow * u.timeNightGolden.z);
+    float2 rxz = rayDir.xz;
+    float2 sxz = sunDir.xz;
+    float2 rHoriz = (dot(rxz, rxz) > 1e-5) ? normalize(rxz) : float2(0.0, 1.0);
+    float2 sHoriz = (dot(sxz, sxz) > 1e-5) ? normalize(sxz) : float2(1.0, 0.0);
+    float horizSunDot = max(dot(rHoriz, sHoriz), 0.0);
+    float horizonGlow = exp(-max(el, 0.0) * 14.0) * pow(cosTheta, 2.8);
+    float wideDawnGlow = exp(-max(el, 0.0) * 10.0) * pow(horizSunDot, 1.7) * max(0.0, sunDir.x);
+    float haloNightAtten = mix(1.0, 0.14, u.timeNightGolden.y);
+    col += u.sunColor.xyz * ((0.14 * horizonGlow + 0.11 * wideDawnGlow) * u.timeNightGolden.z);
     col += u.sunColor.xyz * (0.14 * pow(cosTheta, 6.0) * haloNightAtten);
     return col;
 }
@@ -138,12 +146,13 @@ float3 gg_skyColor(float3 rayDir, constant GGFrameUniforms &u) {
     float3 col = gg_skyAtmosphere(rayDir, u);
     float3 sunDir = normalize(u.sunDirAndEl.xyz);
     float cosTheta = max(dot(rayDir, sunDir), 0.0);
+    float dayCoronaMask = 1.0 - smoothstep(0.35, 0.85, u.timeNightGolden.y);
     float haloNightAtten = mix(1.0, 0.22, u.timeNightGolden.y);
-    col += u.sunColor.xyz * ((0.55 * pow(cosTheta, 48.0) + 1.8 * pow(cosTheta, 520.0)) * haloNightAtten);
+    col += u.sunColor.xyz * ((0.55 * pow(cosTheta, 48.0) + 1.8 * pow(cosTheta, 520.0)) * haloNightAtten * dayCoronaMask);
 
-    float3 trueSun = normalize(u.trueSunAndClarity.xyz);
-    if (trueSun.y > -0.04) {
-        float cosTrueSun = max(dot(rayDir, trueSun), 0.0);
+    float3 sceneSun = normalize(u.sceneTrueSunDir.xyz);
+    if (sceneSun.y > -0.04) {
+        float cosTrueSun = max(dot(rayDir, sceneSun), 0.0);
         float sunDisc = smoothstep(0.99965, 0.99988, cosTrueSun);
         col += u.sunColor.xyz * 6.0 * sunDisc;
     }
@@ -152,7 +161,7 @@ float3 gg_skyColor(float3 rayDir, constant GGFrameUniforms &u) {
     float moonIllum = u.moonDirAndIllum.w;
     if (moonDir.y > 0.0 && moonIllum > 0.02) {
         float cosMoon = max(dot(rayDir, moonDir), 0.0);
-        float moonHalo = (0.045 * pow(cosMoon, 16.0) + 0.22 * pow(cosMoon, 180.0))
+        float moonHalo = (0.024 * pow(cosMoon, 18.0) + 0.085 * pow(cosMoon, 160.0))
                        * moonIllum * smoothstep(0.0, 0.08, moonDir.y) * (0.15 + 0.85 * u.timeNightGolden.y);
         col += float3(0.42, 0.52, 0.72) * moonHalo;
     }
@@ -187,7 +196,7 @@ fragment float4 gg_sky_fragment(SkyVOut in [[stage_in]], constant GGFrameUniform
         col = mix(abyssFloor, col, abyssFade);
     }
     float nightVis = smoothstep(0.08, 0.72, u.timeNightGolden.y);
-    float horizonExtinct = smoothstep(0.005, 0.16, rd.y); // 近地平线真实瑞利大气消光
+    float horizonExtinct = smoothstep(0.010, 0.17, rd.y); // 近地平线真实瑞利大气消光（兼顾璀璨星野与地平大气）
 
     // 1. 夜晚真实宇宙天球：银河系银道带（含大裂隙尘埃带）、仙女座大星系 M31、昴星团 M45 与随地球自转的背景繁星
     if (nightVis > 0.005 && rd.y > 0.002) {
@@ -197,8 +206,8 @@ fragment float4 gg_sky_fragment(SkyVOut in [[stage_in]], constant GGFrameUniform
 
         // (a) 真实银河系（IAU J2000 银道坐标系：银心人马座 Gx、天鹅旋臂方向 Gy、北银极 Gz + 亿万微星沙颗粒！）
         const float3 galX = float3(-0.054876, -0.873437, -0.483835);
-        const float3 galY = float3(-0.494109,  0.444830,  0.746982);
         const float3 galZ = float3(-0.867666, -0.198076,  0.455984);
+        const float3 galY = normalize(cross(galZ, galX));
         float sinB = dot(eqDir, galZ); // 银纬正弦
         if (abs(sinB) < 0.42) {
             float galU = dot(eqDir, galX);
@@ -214,25 +223,25 @@ fragment float4 gg_sky_fragment(SkyVOut in [[stage_in]], constant GGFrameUniform
             float mwProfile = exp(-pow(sinB / bandWidth, 2.0));
 
             // 在连续三维银道向量 (galU, galV, sinB) 上采样星云与大裂隙暗尘埃带（全天球 C∞ 光滑无拉丝！）
-            float2 mwUV1 = float2(galU * 3.8 - galV * 2.9, sinB * 8.2 + galV * 1.4);
-            float2 mwUV2 = float2(galV * 4.1 + galU * 2.7, sinB * 9.0 - galU * 1.3);
-            float starCloud = 0.52 + 0.80 * (0.6 * gg_fbm(mwUV1 * 1.9 + float2(2.1, 0.7)) + 0.4 * gg_fbm(mwUV2 * 2.2));
+            float2 mwUV1 = float2(galU * 5.2 - galV * 3.8, sinB * 5.6 + galV * 1.6);
+            float2 mwUV2 = float2(galV * 5.4 + galU * 3.9, sinB * 6.0 - galU * 1.5);
+            float starCloud = 0.48 + 0.72 * (0.6 * gg_fbm(mwUV1 * 1.9 + float2(2.1, 0.7)) + 0.4 * gg_fbm(mwUV2 * 2.2));
             float fineCloud = gg_noise(mwUV1 * 8.5 + mwUV2 * 4.2);
             float dustRift  = smoothstep(0.36, 0.74, gg_fbm(mwUV2 * 2.8 + float2(5.4, -1.3)))
                             * exp(-pow((sinB - 0.010) / 0.044, 2.0));
 
-            // 银河微星沙尘层（高密度细碎恒星颗粒）
+            // 银河微星沙尘层（高密度细碎恒星颗粒，快进时淡出避免下雪感）
             float2 dustGrid = (mwUV1 + mwUV2 * 0.73) * 95.0;
             float  dHash    = gg_hash(floor(dustGrid));
-            float  starSand = (dHash > 0.72) ? smoothstep(0.38, 0.05, length(fract(dustGrid) - 0.5)) * fract(dHash * 29.3) : 0.0;
+            float  starSand = (dHash > 0.72) ? smoothstep(0.32, 0.04, length(fract(dustGrid) - 0.5)) * fract(dHash * 29.3) * u.starMotion.y : 0.0;
 
             float mwLum = mwProfile * (0.34 + 0.90 * coreBulge + cygnusArm + cassioArm)
-                        * (starCloud * (0.82 + 0.36 * fineCloud) + starSand * 0.55)
-                        * (1.0 - 0.76 * dustRift);
+                        * (starCloud * (0.82 + 0.36 * fineCloud) + starSand * 0.50)
+                        * (1.0 - 0.80 * dustRift);
 
-            float3 outerArmCol = float3(0.052, 0.070, 0.112); // 旋臂年轻蓝白恒星云
-            float3 bulgeWarm   = float3(0.135, 0.102, 0.076); // 银心老年恒星暖金琥珀辉光
-            col += mix(outerArmCol, bulgeWarm, clamp(coreBulge * 1.15 + cygnusArm * 0.35, 0.0, 1.0)) * (mwLum * deepSkyVis * 1.08);
+            float3 outerArmCol = float3(0.050, 0.068, 0.112); // 旋臂年轻蓝白恒星云
+            float3 bulgeWarm   = float3(0.130, 0.098, 0.072); // 银心老年恒星暖金琥珀辉光
+            col += mix(outerArmCol, bulgeWarm, clamp(coreBulge * 1.15 + cygnusArm * 0.35, 0.0, 1.0)) * (mwLum * deepSkyVis * 0.95);
         }
 
         // (b) 仙女座大星系 Andromeda Galaxy M31（J2000 RA=10.685°, Dec=+41.269°，温润渐变核球 + 柔滑倾斜旋涡银盘！）
@@ -251,15 +260,15 @@ fragment float4 gg_sky_fragment(SkyVOut in [[stage_in]], constant GGFrameUniform
             float spiralRing = 1.0 - 0.32 * exp(-pow((rEll - 0.42) / 0.11, 2.0));
             float disk = exp(-rEll * 2.0) * spiralRing;
             float3 m31Col = float3(0.30, 0.25, 0.19) * core + float3(0.115, 0.138, 0.185) * disk;
-            col += m31Col * deepSkyVis * 1.35;
+            col += m31Col * deepSkyVis * (1.35 * 1.65);
         }
 
         // (c) 昴星团七姊妹蓝色反射星云柔光 Pleiades M45（J2000 RA=56.75°, Dec=+24.12°）
         const float3 m45Center = float3(0.50042, 0.76287, 0.40865);
         float cosM45 = dot(eqDir, m45Center);
-        if (cosM45 > 0.9993) {
+        if (cosM45 > 0.9990) {
             float d2 = max(0.0, 2.0 * (1.0 - cosM45)) / (0.014 * 0.014);
-            col += float3(0.06, 0.11, 0.22) * exp(-d2 * 1.8) * deepSkyVis;
+            col += float3(0.06, 0.11, 0.22) * 1.65 * exp(-d2 * 1.8) * deepSkyVis;
         }
 
         // (d) 随地球自转同步东升西落的三维天球微星场（Cube-Sphere 投影采样 eqDir，两极无畸变且围绕北极星真实旋转！）
@@ -280,14 +289,17 @@ fragment float4 gg_sky_fragment(SkyVOut in [[stage_in]], constant GGFrameUniform
         float2 sCell = floor(starGrid);
         float2 sFrac = fract(starGrid) - 0.5;
         float  sHash = gg_hash(sCell);
-        if (sHash > 0.986) {
+        if (sHash > 0.986 && u.starMotion.y > 0.005) {
             float2 jitter = float2(fract(sHash * 31.7) - 0.5, fract(sHash * 67.3) - 0.5) * 0.52;
             float  dStar  = length(sFrac - jitter);
             float  magW   = pow(fract(sHash * 113.1), 2.4);
-            float  twink  = 0.72 + 0.28 * sin(u.timeNightGolden.x * (1.6 + fract(sHash * 19.0) * 2.2) + sHash * 50.0);
-            float  pt     = smoothstep(0.26, 0.02, dStar) * (0.25 + 0.95 * magW) * twink;
+            float  twinkAmp = mix(0.06, 0.22, smoothstep(0.7, 0.99, u.starMotion.y));
+            float  twink  = (1.0 - twinkAmp) + twinkAmp * sin(u.timeNightGolden.x * (1.6 + fract(sHash * 19.0) * 2.2) + sHash * 50.0);
+            float  pt     = smoothstep(0.22, 0.02, dStar) * (0.25 + 0.95 * magW) * twink;
             float3 stTint = mix(float3(0.82, 0.90, 1.12), float3(1.10, 0.94, 0.78), fract(sHash * 43.9));
-            col += stTint * pt * 1.45 * nightVis * horizonExtinct * (0.55 + 0.45 * u.trueSunAndClarity.w);
+            float3 cubeStar = stTint * pt * 1.28 * u.starMotion.y * nightVis * horizonExtinct * (0.55 + 0.45 * u.trueSunAndClarity.w);
+            float  maxC = max(cubeStar.r, max(cubeStar.g, cubeStar.b));
+            col += cubeStar * min(1.0, 1.05 / max(maxC, 1e-4));
         }
     }
 
@@ -295,10 +307,11 @@ fragment float4 gg_sky_fragment(SkyVOut in [[stage_in]], constant GGFrameUniform
     float3 moonDir = normalize(u.moonDirAndIllum.xyz);
     float  moonIllum = u.moonDirAndIllum.w;
     if (moonDir.y > -0.018 && rd.y > 0.0 && moonIllum > 0.008) {
-        const float moonRadius = 0.0145; // ~0.83° 写实中长焦视觉月面角半径
+        const float moonRadius = 0.0175; // ~1.00° 写实中长焦视觉月面角半径
         float cosM = dot(rd, moonDir);
-        if (cosM > 0.99975) {
-            float3 mRight = normalize(cross(float3(0.0, 1.0, 0.0), moonDir));
+        if (cosM > 0.99964) {
+            float3 mUpRef = abs(moonDir.y) < 0.95 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+            float3 mRight = normalize(cross(mUpRef, moonDir));
             float3 mUp    = cross(moonDir, mRight);
             float  mx     = dot(rd - moonDir, mRight) / moonRadius;
             float  my     = dot(rd - moonDir, mUp) / moonRadius;
@@ -317,25 +330,25 @@ fragment float4 gg_sky_fragment(SkyVOut in [[stage_in]], constant GGFrameUniform
                 mare += 0.30 * exp(-((mx - 0.30) * (mx - 0.30) * 14.0 + (my + 0.02) * (my + 0.02) * 15.0)); // 静海 Mare Tranquillitatis
                 mare += 0.24 * exp(-((mx - 0.56) * (mx - 0.56) * 28.0 + (my - 0.14) * (my - 0.14) * 24.0)); // 危海 Mare Crisium
                 float crater = gg_fbm(float2(mx, my) * 6.5 + 3.1);
-                float regolithAlbedo = clamp(1.02 - mare * (0.65 + 0.45 * crater) - (crater - 0.5) * 0.14, 0.42, 1.08);
+                float regolithAlbedo = clamp(1.00 - mare * (0.85 + 0.45 * crater) - (crater - 0.5) * 0.16, 0.34, 1.05);
 
                 // Lommel-Seeliger 无大气风化层球面光照 + 明暗晨昏线环形山微起伏！
                 float sDot = dot(moonN, trueSun);
                 float terminator = smoothstep(-0.045, 0.075, sDot + (crater - 0.5) * 0.06);
                 float lommel = sDot / (max(sDot, 0.0) + mz * 0.55 + 0.08);
-                float litIntensity = terminator * clamp(lommel * 1.45, 0.0, 1.25);
+                float litIntensity = terminator * clamp(lommel * 1.15, 0.0, 0.96);
 
                 // 近地平线低空月亮受大气瑞利消光自然偏暖琥珀金，高空呈清透银白，不触发泛光死白以清晰展现正面月海轮廓！
                 float lowWarm = exp(-max(moonDir.y, 0.0) * 9.0);
-                float3 moonTint = mix(float3(1.28, 1.24, 1.16), float3(1.42, 0.96, 0.52), lowWarm * 0.72);
+                float3 moonTint = mix(float3(1.02, 1.00, 0.94), float3(1.22, 0.84, 0.44), lowWarm * 0.72);
                 float3 litMoon  = moonTint * regolithAlbedo * litIntensity * smoothstep(0.0, 0.04, moonDir.y);
 
                 // 峨眉月/残月暗面微弱地球反照（Earthshine，“新月抱旧月”）与实体遮星
-                float3 earthshine = float3(0.016, 0.024, 0.038) * regolithAlbedo * (1.0 - moonIllum) * nightVis;
+                float3 earthshine = float3(0.022, 0.032, 0.052) * regolithAlbedo * (1.0 - moonIllum) * nightVis;
                 float  edgeAA     = 1.0 - smoothstep(0.90, 1.0, sqrt(r2));
 
                 // 白昼/暮色中月亮暗面融于前方大气散射，夜晚月亮实体压住背后星光
-                float3 baseBehind = gg_skyColor(rd, u) * mix(1.0, 0.35, nightVis);
+                float3 baseBehind = gg_skyColor(rd, u) * mix(1.0, 0.25, nightVis);
                 float3 moonSurface = baseBehind + litMoon + earthshine;
                 col = mix(col, moonSurface, edgeAA);
             }
@@ -352,6 +365,7 @@ struct StarVOut {
     float2 uv;
     float3 starColor;
     float  brightness;
+    float  trail;
 };
 
 vertex StarVOut gg_star_vertex(GGActorVertexIn in [[stage_in]], constant GGFrameUniforms &u [[buffer(0)]]) {
@@ -365,18 +379,20 @@ vertex StarVOut gg_star_vertex(GGActorVertexIn in [[stage_in]], constant GGFrame
     // 由赤道基向量一步变换至当前时刻场景三维世界方向
     float3 worldDir = normalize(u.eqAxisX.xyz * eqVec.x + u.eqAxisY.xyz * eqVec.y + u.eqAxisZ.xyz * eqVec.z);
 
-    // 地平线以下或被真实月球圆盘实体遮挡的恒星直接裁剪！
+    float starVis = u.starMotion.x;
+    // 地平线以下、被真实月球圆盘实体遮挡或延时星点淡出时直接裁剪！
     float3 moonDir = normalize(u.moonDirAndIllum.xyz);
-    bool occludedByMoon = (moonDir.y > 0.0 && u.moonDirAndIllum.w > 0.008 && dot(worldDir, moonDir) > 0.99989);
-    if (worldDir.y <= 0.005 || occludedByMoon) {
+    bool occludedByMoon = (moonDir.y > -0.018 && u.moonDirAndIllum.w > 0.008 && dot(worldDir, moonDir) > 0.99984);
+    if (worldDir.y <= 0.015 || occludedByMoon || starVis <= 0.005) {
         o.pos = float4(2.0, 2.0, 2.0, 1.0);
         o.uv = float2(0.0);
         o.starColor = float3(0.0);
         o.brightness = 0.0;
+        o.trail = 0.0;
         return o;
     }
 
-    // 投射到相机无穷远天球并按像素尺寸张开抗锯齿星点四边形（无论屏幕分辨率高低永远晶莹锐利！）
+    // 投射到相机无穷远天球并按像素尺寸张开抗锯齿星点四边形（1s=1h 延时态沿天球赤道周日切线微拉出纤细星轨！）
     float3 starWP = u.camPos.xyz + worldDir * 4000.0;
     float4 clip   = u.viewProj * float4(starWP, 1.0);
     if (clip.w <= 0.1) {
@@ -384,14 +400,30 @@ vertex StarVOut gg_star_vertex(GGActorVertexIn in [[stage_in]], constant GGFrame
         o.uv = float2(0.0);
         o.starColor = float3(0.0);
         o.brightness = 0.0;
+        o.trail = 0.0;
         return o;
     }
 
+    float3 tangentWorld = cross(u.eqAxisZ.xyz, worldDir);
+    float  tanLen = length(tangentWorld);
+    float3 aheadDir = (tanLen > 1e-4) ? normalize(worldDir + tangentWorld * 0.015) : worldDir;
+    float4 clipAhead = u.viewProj * float4(u.camPos.xyz + aheadDir * 4000.0, 1.0);
+    float2 ndcCur = clip.xy / clip.w;
+    float2 ndcAhead = (clipAhead.w > 0.1) ? (clipAhead.xy / clipAhead.w) : (ndcCur + float2(1e-4, 0.0));
+    float2 trailDirPx = (ndcAhead - ndcCur) * (u.resAndTan.xy * 0.5);
+    float  trailPxLen = length(trailDirPx);
+    float2 pxAxisX = (trailPxLen > 1e-4) ? (trailDirPx / trailPxLen) : float2(1.0, 0.0);
+    float2 pxAxisY = float2(-pxAxisX.y, pxAxisX.x);
+
     // 普格森视星等光度比：按屏幕垂直分辨率自适应保持针尖级锐利星点，拒绝大圆球感
     float flux = pow(2.512, clamp(1.5 - vMag, -1.8, 2.5));
-    float resScale = clamp(u.resAndTan.y / 1200.0, 0.55, 1.6);
+    float resScale = clamp(u.resAndTan.y / 1200.0, 0.78, 1.6);
     float pixRadius = (1.55 + max(0.0, 1.5 - vMag) * 0.75) * resScale;
-    float2 ndcOffset = qUV * (pixRadius * 2.0 / max(u.resAndTan.xy, float2(1.0)));
+    float trail = u.starMotion.z * smoothstep(0.15, 0.9, tanLen);
+    float stretch = 1.0 + trail * min(trailPxLen * 0.95, 6.2);
+    float yRadius = mix(pixRadius, min(pixRadius, 1.75 * resScale), clamp(trail * 2.2, 0.0, 1.0));
+    float2 pxOffset = pxAxisX * (qUV.x * pixRadius * stretch) + pxAxisY * (qUV.y * yRadius);
+    float2 ndcOffset = pxOffset * 2.0 / max(u.resAndTan.xy, float2(1.0));
 
     o.pos = float4(clip.xy + ndcOffset * clip.w, clip.w * 0.99985, clip.w);
     o.uv  = qUV;
@@ -410,15 +442,19 @@ vertex StarVOut gg_star_vertex(GGActorVertexIn in [[stage_in]], constant GGFrame
         tint = mix(goldStar, redGiant, clamp((bv - 0.85) / 0.95, 0.0, 1.0));
     }
 
-    // 大气消光与低空湍流闪烁（高空平稳晶莹，近海平面闪烁明显）
-    float extinct = smoothstep(0.005, 0.18, worldDir.y);
-    float twinkleAmp = mix(0.38, 0.12, smoothstep(0.05, 0.45, worldDir.y));
+    // 大气消光与低空湍流闪烁（快进倍率自动渐隐暗星且关闭闪烁，仅保留柔和一等主星避免飘雪感）
+    float extinct = smoothstep(0.008, 0.18, worldDir.y);
+    float brightWeight = smoothstep(2.2, 0.9, vMag);
+    float starMotionFade = pow(max(starVis, 0.0), 1.0 + 3.0 * (1.0 - brightWeight));
+    float twinkleMix = min(1.0 - smoothstep(0.05, 0.3, u.starMotion.z), smoothstep(0.2, 0.8, u.starMotion.y));
+    float twinkleAmp = mix(0.38, 0.12, smoothstep(0.05, 0.45, worldDir.y)) * twinkleMix * 0.45;
     float twinkle = (1.0 - twinkleAmp * 0.5) + twinkleAmp * (0.5 + 0.5 * sin(u.timeNightGolden.x * (2.2 + fract(seed) * 2.5) + seed * 19.0));
     // 晨昏暮光渐亮时一等亮星最先浮现，暗星随夜深依次点亮
     float magVis = smoothstep(0.06 + clamp(vMag, -1.0, 3.5) * 0.11, 0.65 + clamp(vMag, -1.0, 3.5) * 0.08, u.timeNightGolden.y);
 
     o.starColor = tint;
-    o.brightness = flux * extinct * twinkle * magVis * (0.62 + 0.38 * u.trueSunAndClarity.w);
+    o.brightness = flux * extinct * twinkle * magVis * starMotionFade * (0.62 + 0.38 * u.trueSunAndClarity.w);
+    o.trail = trail;
     return o;
 }
 
@@ -426,11 +462,15 @@ fragment float4 gg_star_fragment(StarVOut in [[stage_in]]) {
     if (in.brightness <= 0.002) { discard_fragment(); }
     float r = length(in.uv);
     if (r > 1.0) { discard_fragment(); }
-    // 高斯艾里斑核心 + 一等亮星纤细柔和十字星芒
-    float core = exp(-r * r * 7.5);
+    // 高斯艾里斑核心（拖尾态平滑过渡为平顶纤细周日星迹）+ 一等亮星纤细柔和十字星芒
+    float tNorm = clamp(in.trail, 0.0, 1.0);
+    float xExp = mix(2.0, 4.0, tNorm);
+    float xScale = mix(7.5, 2.4, tNorm);
+    float core = exp(-in.uv.y * in.uv.y * 8.5 - pow(abs(in.uv.x), xExp) * xScale);
     float spike = (exp(-abs(in.uv.x) * 14.0) * exp(-abs(in.uv.y) * 2.8)
-                 + exp(-abs(in.uv.y) * 14.0) * exp(-abs(in.uv.x) * 2.8)) * smoothstep(0.8, 2.5, in.brightness) * 0.22;
-    float intensity = (core + spike) * in.brightness * 1.35;
+                 + exp(-abs(in.uv.y) * 14.0) * exp(-abs(in.uv.x) * 2.8))
+                * smoothstep(0.8, 2.5, in.brightness) * 0.22 * (1.0 - clamp(in.trail * 1.8, 0.0, 1.0));
+    float intensity = (core + spike) * in.brightness * 1.35 / (1.0 + in.trail * 0.40);
     return float4(clamp(in.starColor * intensity, 0.0, 8.0), 1.0);
 }
 
@@ -729,12 +769,16 @@ fragment float4 gg_opaque_fragment(GGVOut in [[stage_in]],
     float downDarken = (mat == 1 || mat == 8 || mat == 11) ? smoothstep(-0.65, 0.25, n.y) * 0.42 + 0.58 : 1.0;
     float sunSideBounce = clamp(dot(n, normalize(float3(sunDir.x, 0.0, sunDir.z))) * 0.5 + 0.5, 0.0, 1.0) * u.timeNightGolden.z;
     // 西侧广阔太平洋海天漫反射补光（West Ocean-Sky Bounce Fill）：
-    // 清晨与上午太阳位于东侧（大桥与海崖背后）时，朝西 (-X) 的桥塔、混凝土扶壁与礁石面自然接收来自太平洋海面的清透天蓝侧光，彻底消除逆光死灰感！
-    float westOceanBounce = clamp(-n.x * 0.65 + 0.35, 0.0, 1.0) * (1.0 - u.timeNightGolden.y);
+    // 清晨与上午太阳位于东侧（大桥与海崖背后）时，朝西 (-X) 的桥塔、混凝土扶壁与礁石面自然接收来自太平洋海面的清透天蓝侧光，彻底消除逆光死灰感；
+    // 夜间保留柔和海天星月漫射补光兜底（night == 0 时系数仍精确为 1.0，白昼零回归），避免西面礁石与海崖轮廓塌陷！
+    float nightWestFill = mix(1.0, 0.24, u.timeNightGolden.y);
+    float dayWestBounce = clamp(-n.x * 0.65 + 0.35, 0.0, 1.0) * (1.0 - u.timeNightGolden.y);
+    float westOceanBounce = clamp(-n.x * 0.65 + 0.35, 0.0, 1.0) * nightWestFill;
     float rockFacetContrast = (mat == 8 || mat == 11) ? (0.68 + 0.52 * pow(skyUp, 1.8) + 0.28 * westOceanBounce) : (0.85 + 0.42 * westOceanBounce);
-    // 白昼高仰角阳光照射广阔海面与海岸后，向大桥与混凝土竖直西立面反射柔和的海洋天光间接照明（Daytime Sea-Bounce Indirect GI）！
-    float sunHighBounce = clamp(sunDir.y, 0.0, 1.0) * westOceanBounce * ((mat == 1 || mat == 2 || mat == 4) ? 0.18 : 0.05);
-    float3 hemiAmbient = (u.ambientSky.xyz * (0.40 + 0.95 * skyUp) * rockFacetContrast
+    // 白昼高仰角阳光照射广阔海面与海岸后，向大桥与混凝土竖直西立面反射柔和的海洋天光间接照明（Daytime Sea-Bounce Indirect GI，严格仅限白昼！）
+    float sunHighBounce = clamp(sunDir.y, 0.0, 1.0) * dayWestBounce * ((mat == 1 || mat == 2 || mat == 4) ? 0.18 : 0.05);
+    float nightCliffLift = (mat == 6) ? 0.16 : ((mat == 8 || mat == 11) ? 0.10 : 0.06);
+    float3 hemiAmbient = (u.ambientSky.xyz * ((0.40 + 0.95 * skyUp) * rockFacetContrast + nightCliffLift * u.timeNightGolden.y)
                         + u.sunColor.xyz * sunHighBounce
                         + u.hazeWarm.xyz * (0.06 * sunSideBounce))
                        * downDarken * mix(1.0, cavityShadow, 0.72);
