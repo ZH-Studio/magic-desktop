@@ -346,6 +346,76 @@ struct SonomaHorizonGeometryTests {
         #expect(maxObservedSpeed > 0.30 && maxObservedSpeed < 1.50,
                 "牛羊峰值漫步速度应保持悠闲牧场步速(0.3~1.5m/s)，绝无奔跑或瞬移: maxSpeed=\(maxObservedSpeed)m/s")
     }
+
+    @Test("牧群昼夜作息：白昼 34 只在场、晨昏错峰沿无障碍走廊归牧/出栏且朝向相反、深夜完全归隐清零")
+    func livestockDiurnalShelterCommuteAndNightClear() {
+        let dayHerd = SonomaLivestockSimulator.simulate(
+            windTime: 20.0, sunElevationDeg: 18.0, walkCommute: true, isMorning: false
+        )
+        #expect(dayHerd.cattle.count == 20 && dayHerd.sheep.count == 14)
+
+        let nightHerd = SonomaLivestockSimulator.simulate(
+            windTime: 20.0, sunElevationDeg: -3.0, walkCommute: true, isMorning: false
+        )
+        #expect(nightHerd.cattle.isEmpty && nightHerd.sheep.isEmpty, "深夜太阳低于 -2° 时全部牛羊必须归隐清零")
+
+        // 黄昏中段 (+1.2°)：应呈现错峰分批状态（部分已归圈退场，部分仍在场或途中，绝非一刀切）
+        let duskMid = SonomaLivestockSimulator.simulate(
+            windTime: 20.0, sunElevationDeg: 1.2, walkCommute: true, isMorning: false
+        )
+        let duskTotal = duskMid.cattle.count + duskMid.sheep.count
+        #expect(duskTotal > 4 && duskTotal < 32, "黄昏应分批错峰归牧而非同秒齐步消失: active=\(duskTotal)")
+
+        // 同一仰角下黄昏归圈 vs 清晨出栏：正在通勤途中的动物位置一致但行进朝向相反（dot < -0.85）
+        let dawnMid = SonomaLivestockSimulator.simulate(
+            windTime: 20.0, sunElevationDeg: 1.2, walkCommute: true, isMorning: true
+        )
+        #expect(duskMid.cattle.count == dawnMid.cattle.count && duskMid.sheep.count == dawnMid.sheep.count)
+        let duskAll = duskMid.cattle + duskMid.sheep
+        let dawnAll = dawnMid.cattle + dawnMid.sheep
+        var oppositeHeadingCount = 0
+        for i in 0..<duskAll.count {
+            let fDusk = SIMD2<Float>(duskAll[i].dirAndGait.z, duskAll[i].dirAndGait.x)
+            let fDawn = SIMD2<Float>(dawnAll[i].dirAndGait.z, dawnAll[i].dirAndGait.x)
+            if simd_dot(fDusk, fDawn) < -0.85 {
+                oppositeHeadingCount += 1
+            }
+        }
+        #expect(oppositeHeadingCount >= 3, "正在归圈与出栏途中的动物朝向必须相反（杜绝清晨倒退走路）: count=\(oppositeHeadingCount)")
+
+        // 细粒度扫描整个晨昏区间 [-2.0°, +4.5°]：所有在途右下牧场动物全程避开 27 处橡树/裸岩/枯木与木栅栏，且贴地准确、物种与淡隐编码合法
+        var fadedNearTreelineCount = 0
+        for step in 0...65 {
+            let el = -2.0 + Float(step) * 0.1
+            let snap = SonomaLivestockSimulator.simulate(
+                windTime: Float(step) * 2.5, sunElevationDeg: el, walkCommute: true, isMorning: false
+            )
+            for cInst in snap.cattle {
+                #expect(cInst.animAndCoat.w >= -1e-5 && cInst.animAndCoat.w <= 0.9001,
+                        "牛群物种+淡隐编码须严格落在 [0, 0.90] 防跨界误判为羊: w=\(cInst.animAndCoat.w)")
+                if cInst.animAndCoat.w > 0.10 { fadedNearTreelineCount += 1 }
+            }
+            for sInst in snap.sheep {
+                #expect(sInst.animAndCoat.w >= 0.9999 && sInst.animAndCoat.w <= 1.9001,
+                        "羊群物种+淡隐编码须严格落在 [1.0, 1.90]: w=\(sInst.animAndCoat.w)")
+                if sInst.animAndCoat.w > 1.10 { fadedNearTreelineCount += 1 }
+            }
+            for inst in snap.cattle + snap.sheep {
+                let p = SIMD3<Float>(inst.posAndScale.x, inst.posAndScale.y, inst.posAndScale.z)
+                #expect(p.x.isFinite && p.y.isFinite && p.z.isFinite)
+                let groundY = SonomaTerrainBuilder.terrainHeight(x: p.x, z: p.z)
+                #expect(abs(p.y - groundY) < 0.30, "归牧途中四蹄须贴合地面: el=\(el) y=\(p.y) ground=\(groundY)")
+                if p.z < 200.0 {
+                    #expect(p.x > SonomaTerrainBuilder.fencePathX(z: p.z) + 3.5, "归牧途中不得穿越木栅栏: \(p)")
+                    for obs in SonomaLivestockSimulator.rightPastureObstacles {
+                        let d = hypot(p.x - obs.x, p.z - obs.z)
+                        #expect(d >= obs.r - 0.05, "归牧途中不得穿入裸岩/橡树/枯木: el=\(el) pos=\(p) obs=\(obs) d=\(d)")
+                    }
+                }
+            }
+        }
+        #expect(fadedNearTreelineCount >= 5, "临近林缘归隐末段 (w > 0.82) 应触发单实例柔和淡隐编码: count=\(fadedNearTreelineCount)")
+    }
 }
 
 @Suite("Sonoma Horizon Metal Renderer & Plugin")

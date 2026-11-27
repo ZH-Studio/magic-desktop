@@ -139,7 +139,7 @@ public struct SonomaLivestockInstance: Sendable {
     public var posAndScale: SIMD4<Float>
     /// x = cos(yaw), y = 坡度俯仰倾角(rad), z = sin(yaw), w = 行走步态相位(rad)
     public var dirAndGait: SIMD4<Float>
-    /// x = 低头吃草权重(0..1), y = 迈步幅度(0..1), z = 毛色品种变体(0..1), w = 物种(0牛, 1羊)
+    /// x = 低头吃草权重(0..1), y = 迈步幅度(0..1), z = 毛色品种变体(0..1), w = 物种与透明度编码((species>=0.5 ? 1 : 0) + (1 - opacity)*0.9)
     public var animAndCoat: SIMD4<Float>
 
     public init(
@@ -151,11 +151,15 @@ public struct SonomaLivestockInstance: Sendable {
         grazeAmount: Float,
         moveSpeedNorm: Float,
         coatVariant: Float,
-        speciesFlag: Float
+        speciesFlag: Float,
+        opacity: Float = 1.0
     ) {
+        let baseSpecies: Float = speciesFlag >= 0.5 ? 1.0 : 0.0
+        let clampedOpacity = min(1.0, max(0.0, opacity))
+        let packedSpeciesAndFade = baseSpecies + (1.0 - clampedOpacity) * 0.90
         self.posAndScale = SIMD4<Float>(position.x, position.y, position.z, scale)
         self.dirAndGait = SIMD4<Float>(cos(yaw), slopePitch, sin(yaw), gaitPhase)
-        self.animAndCoat = SIMD4<Float>(grazeAmount, moveSpeedNorm, coatVariant, speciesFlag)
+        self.animAndCoat = SIMD4<Float>(grazeAmount, moveSpeedNorm, coatVariant, packedSpeciesAndFade)
     }
 }
 

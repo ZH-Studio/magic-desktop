@@ -19,6 +19,10 @@ public enum SonomaLivestockSimulator {
         let phaseOffset: Float
         let scale: Float
         let coatVariant: Float
+        let shelterMid: SIMD2<Float>
+        let shelterTarget: SIMD2<Float>
+        let commuteElLow: Float
+        let commuteElSpan: Float
     }
 
     // 避让右下牧场 5 棵老谷橡树、18 组风化裸岩聚落、2 根倒伏枯木与 2 处高密灌丛核心（对齐 SonomaForestBuilder / SonomaForegroundDetailBuilder）
@@ -89,6 +93,17 @@ public enum SonomaLivestockSimulator {
                 }
                 placedCenters.append(chosenAnchor)
 
+                let corridor = buildSafeShelterCorridor(
+                    from: chosenAnchor,
+                    stepRadius: stepRadius,
+                    isFar: isFar,
+                    seedId: idSeq
+                )
+                // 质数步长均匀置换 34 个个体仰角槽位，使各片区牛羊在 [-2.00°, +4.50°] 窗口内自然分批错峰归圈/出栏
+                let permSlot = (idSeq * 11) % 34
+                let slotNorm = (Float(permSlot) + 0.15 + 0.70 * h2) / 34.0
+                let commuteElLow = -2.00 + slotNorm * 5.35
+
                 specs.append(AnimalSpec(
                     id: idSeq,
                     speciesFlag: species,
@@ -98,7 +113,11 @@ public enum SonomaLivestockSimulator {
                     cycleDuration: cycle,
                     phaseOffset: phase,
                     scale: scale,
-                    coatVariant: h1
+                    coatVariant: h1,
+                    shelterMid: corridor.mid,
+                    shelterTarget: corridor.target,
+                    commuteElLow: commuteElLow,
+                    commuteElSpan: 1.15
                 ))
                 idSeq += 1
             }
@@ -116,14 +135,32 @@ public enum SonomaLivestockSimulator {
         return specs
     }()
 
-    public static func simulate(windTime: Float) -> HerdSnapshot {
+    public static func simulate(
+        windTime: Float,
+        sunElevationDeg: Float = 20.0,
+        walkCommute: Bool = false,
+        isMorning: Bool = false
+    ) -> HerdSnapshot {
+        let safeSunEl = sunElevationDeg.isFinite ? sunElevationDeg : 20.0
+        if walkCommute && safeSunEl <= -2.0 {
+            return HerdSnapshot(cattle: [], sheep: [])
+        }
+
         var cattle: [SonomaLivestockInstance] = []
         var sheep: [SonomaLivestockInstance] = []
         cattle.reserveCapacity(20)
         sheep.reserveCapacity(14)
 
         for spec in herdSpecs {
-            let inst = evaluateAnimal(spec, windTime: windTime)
+            guard let inst = evaluateAnimal(
+                spec,
+                windTime: windTime,
+                sunElevationDeg: safeSunEl,
+                walkCommute: walkCommute,
+                isMorning: isMorning
+            ) else {
+                continue
+            }
             if spec.speciesFlag < 0.5 {
                 cattle.append(inst)
             } else {
@@ -133,7 +170,17 @@ public enum SonomaLivestockSimulator {
         return HerdSnapshot(cattle: cattle, sheep: sheep)
     }
 
-    private static func evaluateAnimal(_ spec: AnimalSpec, windTime: Float) -> SonomaLivestockInstance {
+    private static func evaluateAnimal(
+        _ spec: AnimalSpec,
+        windTime: Float,
+        sunElevationDeg: Float,
+        walkCommute: Bool,
+        isMorning: Bool
+    ) -> SonomaLivestockInstance? {
+        if walkCommute && sunElevationDeg <= spec.commuteElLow {
+            return nil
+        }
+
         let safeWind = windTime.isFinite ? max(0.0, windTime) : 0.0
         let totalCycles = (Double(safeWind) + Double(spec.phaseOffset)) / Double(spec.cycleDuration)
         let cycleFloor = floor(totalCycles)
@@ -146,42 +193,85 @@ public enum SonomaLivestockSimulator {
         let dir01 = p1 - p0
         let yaw01 = simd_length_squared(dir01) > 1e-4 ? atan2(dir01.x, dir01.y) : 0.0
 
-        let posXZ: SIMD2<Float>
-        let yaw: Float
-        let moveSpeedNorm: Float
-        let grazeAmount: Float
+        let dayPosXZ: SIMD2<Float>
+        let dayYaw: Float
+        let dayMoveSpeedNorm: Float
+        let dayGrazeAmount: Float
 
         if u < 0.36 {
             // 缓步从 p0 走往 p1（五次平滑起停；个体安全草地圆盘内凸性保证全段无障碍穿模与零跳变）
             let s = smootherstep(0.0, 0.36, u)
-            posXZ = simd_mix(p0, p1, SIMD2<Float>(repeating: s))
-            yaw = yaw01
-            moveSpeedNorm = sin(min(1.0, max(0.0, u / 0.36)) * .pi)
-            grazeAmount = 0.0
+            dayPosXZ = simd_mix(p0, p1, SIMD2<Float>(repeating: s))
+            dayYaw = yaw01
+            dayMoveSpeedNorm = sin(min(1.0, max(0.0, u / 0.36)) * .pi)
+            dayGrazeAmount = 0.0
         } else if u < 0.43 {
             // 到达停稳并低头吃草
-            posXZ = p1
-            yaw = yaw01
-            moveSpeedNorm = 0.0
-            grazeAmount = SonomaNoise.smoothstep(0.36, 0.43, u)
+            dayPosXZ = p1
+            dayYaw = yaw01
+            dayMoveSpeedNorm = 0.0
+            dayGrazeAmount = SonomaNoise.smoothstep(0.36, 0.43, u)
         } else if u < 0.90 {
             // 低头专心吃草，伴有轻微自然啃草点头（两端平滑收口至 1.0 消除相位衔接跳变）
-            posXZ = p1
-            yaw = yaw01
-            moveSpeedNorm = 0.0
+            dayPosXZ = p1
+            dayYaw = yaw01
+            dayMoveSpeedNorm = 0.0
             let edgeEnv = SonomaNoise.smoothstep(0.43, 0.49, u) * (1.0 - SonomaNoise.smoothstep(0.84, 0.90, u))
             let nibble = 0.08 * (1.0 - sin((u - 0.43) * 28.0 + Float(spec.id) * 1.7))
-            grazeAmount = min(1.0, max(0.78, 1.0 - edgeEnv * nibble))
+            dayGrazeAmount = min(1.0, max(0.78, 1.0 - edgeEnv * nibble))
         } else {
             // 吃饱抬头并提前平滑转向下一段朝向 p1 -> p2
             let p2 = waypoint(for: spec, cycleIndex: cycleIdx + 2)
             let dir12 = p2 - p1
             let yaw12 = simd_length_squared(dir12) > 1e-4 ? atan2(dir12.x, dir12.y) : yaw01
-            posXZ = p1
+            dayPosXZ = p1
             let turnT = SonomaNoise.smoothstep(0.90, 1.00, u)
-            yaw = lerpAngle(yaw01, yaw12, t: turnT)
-            moveSpeedNorm = 0.0
-            grazeAmount = 1.0 - SonomaNoise.smoothstep(0.90, 0.96, u)
+            dayYaw = lerpAngle(yaw01, yaw12, t: turnT)
+            dayMoveSpeedNorm = 0.0
+            dayGrazeAmount = 1.0 - SonomaNoise.smoothstep(0.90, 0.96, u)
+        }
+
+        let stepDist = simd_distance(p0, p1)
+        let walkProgress = min(1.0, max(0.0, u / 0.36))
+        let strideFreq: Float = spec.speciesFlag < 0.5 ? 3.2 : 4.8
+        let dayGaitPhase = Float(cycleIdx & 1023) * 12.0 + walkProgress * stepDist * strideFreq
+
+        let posXZ: SIMD2<Float>
+        let yaw: Float
+        let moveSpeedNorm: Float
+        let grazeAmount: Float
+        let gaitPhase: Float
+        let opacity: Float
+
+        let elHigh = spec.commuteElLow + spec.commuteElSpan
+        if walkCommute && sunElevationDeg < elHigh {
+            // 晨昏归圈/出栏漫步：沿预校验无障碍二次贝塞尔走廊平滑行进
+            let w = min(1.0, max(0.0, (elHigh - sunElevationDeg) / spec.commuteElSpan))
+            let s = smootherstep(0.0, 1.0, w)
+            let omt = 1.0 - s
+            posXZ = omt * omt * dayPosXZ + 2.0 * omt * s * spec.shelterMid + s * s * spec.shelterTarget
+
+            let tangent = 2.0 * omt * (spec.shelterMid - dayPosXZ) + 2.0 * s * (spec.shelterTarget - spec.shelterMid)
+            let travelDir = isMorning ? -tangent : tangent
+            let commuteYaw = simd_length_squared(travelDir) > 1e-5 ? atan2(travelDir.x, travelDir.y) : dayYaw
+            let turnBlend = SonomaNoise.smoothstep(0.0, 0.08, w)
+            yaw = lerpAngle(dayYaw, commuteYaw, t: turnBlend)
+
+            let commuteSpeed = max(0.25, sin(w * .pi))
+            moveSpeedNorm = dayMoveSpeedNorm + (commuteSpeed - dayMoveSpeedNorm) * SonomaNoise.smoothstep(0.0, 0.06, w)
+            grazeAmount = dayGrazeAmount * (1.0 - SonomaNoise.smoothstep(0.0, 0.06, w))
+
+            let approxCurveLen = simd_distance(spec.homeCenter, spec.shelterMid) + simd_distance(spec.shelterMid, spec.shelterTarget)
+            let signedArc = (isMorning ? -s : s) * approxCurveLen * strideFreq
+            gaitPhase = dayGaitPhase + signedArc
+            opacity = w > 0.82 ? (1.0 - SonomaNoise.smoothstep(0.82, 1.0, w)) : 1.0
+        } else {
+            posXZ = dayPosXZ
+            yaw = dayYaw
+            moveSpeedNorm = dayMoveSpeedNorm
+            grazeAmount = dayGrazeAmount
+            gaitPhase = dayGaitPhase
+            opacity = 1.0
         }
 
         // 按前后蹄间距采集精确地形高程与沿纵轴坡度俯仰角
@@ -192,12 +282,8 @@ public enum SonomaLivestockSimulator {
         let hFront  = SonomaTerrainBuilder.terrainHeight(x: pf.x, z: pf.y)
         let hBack   = SonomaTerrainBuilder.terrainHeight(x: pb.x, z: pb.y)
         let hCenter = SonomaTerrainBuilder.terrainHeight(x: posXZ.x, z: posXZ.y)
-        let groundY = max(0.5 * (hFront + hBack) - 0.02, hCenter - 0.14)
+        let groundY = min(hCenter + 0.20, max(0.5 * (hFront + hBack) - 0.02, hCenter - 0.14))
         let slopePitch = max(-0.48, min(0.48, atan2(hFront - hBack, 2.0 * probeHalf)))
-
-        let stepDist = simd_distance(p0, p1)
-        let walkProgress = min(1.0, max(0.0, u / 0.36))
-        let gaitPhase = Float(cycleIdx & 1023) * 12.0 + walkProgress * stepDist * (spec.speciesFlag < 0.5 ? 3.2 : 4.8)
 
         return SonomaLivestockInstance(
             position: SIMD3<Float>(posXZ.x, groundY, posXZ.y),
@@ -208,8 +294,98 @@ public enum SonomaLivestockSimulator {
             grazeAmount: grazeAmount,
             moveSpeedNorm: moveSpeedNorm,
             coatVariant: spec.coatVariant,
-            speciesFlag: spec.speciesFlag
+            speciesFlag: spec.speciesFlag,
+            opacity: opacity
         )
+    }
+
+    private static func buildSafeShelterCorridor(
+        from anchor: SIMD2<Float>,
+        stepRadius: Float,
+        isFar: Bool,
+        seedId: Int
+    ) -> (mid: SIMD2<Float>, target: SIMD2<Float>) {
+        let h1 = SonomaNoise.hash2i(Int32(seedId), 61, seed: 6301)
+        let h2 = SonomaNoise.hash2i(Int32(seedId), 73, seed: 6311)
+        let h3 = SonomaNoise.hash2i(Int32(seedId), 89, seed: 6323)
+
+        if isFar {
+            let targetX: Float = anchor.x < 0.0 ? (-124.0 - h2 * 10.0) : (116.0 + h2 * 10.0)
+            let target = SIMD2<Float>(targetX, anchor.y + (h3 - 0.5) * 28.0)
+            let mid = 0.5 * (anchor + target) + SIMD2<Float>(0.0, (h1 - 0.5) * 14.0)
+            return (mid, target)
+        }
+
+        let baseTarget: SIMD2<Float>
+        if anchor.y < -105.0 {
+            baseTarget = SIMD2<Float>(186.0 + h2 * 10.0, -148.0 + (h3 - 0.5) * 18.0)
+        } else {
+            baseTarget = SIMD2<Float>(178.0 + h2 * 10.0, min(30.0, max(-105.0, anchor.y + (h3 - 0.5) * 24.0)))
+        }
+
+        func isCorridorClear(mid: SIMD2<Float>, target: SIMD2<Float>, extraPad: Float) -> Bool {
+            let sampleCount = 64
+            for i in 0...sampleCount {
+                let s = Float(i) / Float(sampleCount)
+                let omt = 1.0 - s
+                let p = omt * omt * anchor + 2.0 * omt * s * mid + s * s * target
+                // 三角不等式上界：任意白昼位置距 anchor <= stepRadius，故实际曲线与基准曲线偏差 <= (1-s)^2 * stepRadius
+                let startMargin = omt * omt * stepRadius
+                let obsPad = extraPad + 0.14 * min(1.0, s * 6.0)
+
+                if p.x <= SonomaTerrainBuilder.fencePathX(z: p.y) + 5.2 + startMargin {
+                    return false
+                }
+                if SonomaTerrainBuilder.mainVineyardMask(x: p.x, z: p.y) >= 0.02 {
+                    return false
+                }
+                if SonomaTerrainBuilder.upperVineyardMask(x: p.x, z: p.y) >= 0.02 {
+                    return false
+                }
+                for obs in rightPastureObstacles {
+                    let reqR = obs.r + startMargin + obsPad
+                    let dx = p.x - obs.x
+                    let dz = p.y - obs.z
+                    if dx * dx + dz * dz < reqR * reqR {
+                        return false
+                    }
+                }
+            }
+            return true
+        }
+
+        let zShifts: [Float] = [0, -10, 10, -20, 20, -32, 32, -45, 45, -60, 60]
+        let latShifts: [Float] = [0, -8, 8, -16, 16, -24, 24, -34, 34, -46, 46, -58, 58]
+        let jitterLat = (h1 - 0.5) * 5.0
+
+        for zOff in zShifts {
+            let candTarget = SIMD2<Float>(baseTarget.x, min(32.0, max(-168.0, baseTarget.y + zOff)))
+            let chord = candTarget - anchor
+            let chordLen = max(simd_length(chord), 1.0)
+            let perp = SIMD2<Float>(-chord.y / chordLen, chord.x / chordLen)
+            for latOff in latShifts {
+                let candMid = 0.5 * (anchor + candTarget) + perp * (latOff + jitterLat)
+                if isCorridorClear(mid: candMid, target: candTarget, extraPad: 0.22) {
+                    return (candMid, candTarget)
+                }
+            }
+        }
+
+        // 宽域保底搜索（确保极端起点也能找到 100% 无障碍归牧走廊）
+        for tz in stride(from: Float(-168.0), through: 32.0, by: 12.0) {
+            let candTarget = SIMD2<Float>(186.0, tz)
+            let chord = candTarget - anchor
+            let chordLen = max(simd_length(chord), 1.0)
+            let perp = SIMD2<Float>(-chord.y / chordLen, chord.x / chordLen)
+            for latOff in stride(from: Float(-72.0), through: 72.0, by: 9.0) {
+                let candMid = 0.5 * (anchor + candTarget) + perp * latOff
+                if isCorridorClear(mid: candMid, target: candTarget, extraPad: 0.08) {
+                    return (candMid, candTarget)
+                }
+            }
+        }
+
+        return (0.5 * (anchor + baseTarget), baseTarget)
     }
 
     private static func waypoint(for spec: AnimalSpec, cycleIndex: Int) -> SIMD2<Float> {
