@@ -123,6 +123,7 @@ public final class SonomaMetalRenderer {
         var hazeCool: SIMD4<Float>
         var ambientSky: SIMD4<Float>
         var sceneTrueSunDir: SIMD4<Float>
+        var starMotion: SIMD4<Float>      // x=starVisibility, y=backgroundStarVisibility, z=starTrailFactor, w=0
     }
 
     public convenience init?(device: MTLDevice) {
@@ -534,7 +535,8 @@ public final class SonomaMetalRenderer {
             hazeWarm: pack(snapshot.hazeWarmColor),
             hazeCool: pack(snapshot.hazeCoolColor),
             ambientSky: pack(snapshot.ambientSkyColor),
-            sceneTrueSunDir: pack(snapshot.sceneTrueSunDir)
+            sceneTrueSunDir: pack(snapshot.sceneTrueSunDir),
+            starMotion: SIMD4<Float>(snapshot.starVisibility, snapshot.backgroundStarVisibility, snapshot.starTrailFactor, 0)
         )
     }
 
@@ -647,7 +649,7 @@ public final class SonomaMetalRenderer {
         enc1.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
 
         // 1B. 夜间与暮光期绘制 J2000 真实亮星与星座（被后绘制的山脉与红杉自然遮挡）
-        if snapshot.nightFactor > 0.05, starIndexCount > 0 {
+        if snapshot.nightFactor > 0.05, starIndexCount > 0, (snapshot.starVisibility > 0.005 || snapshot.backgroundStarVisibility > 0.005) {
             enc1.setRenderPipelineState(starPipeline)
             enc1.setVertexBuffer(starVB, offset: 0, index: 1)
             enc1.drawIndexedPrimitives(

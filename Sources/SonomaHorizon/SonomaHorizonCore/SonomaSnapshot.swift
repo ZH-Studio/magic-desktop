@@ -42,6 +42,9 @@ public struct SonomaSnapshot: Sendable {
     public let trueSunDir: SIMD3<Float>
     public let nightSkyClarity: Float
     public let sceneTrueSunDir: SIMD3<Float>
+    public let starVisibility: Float
+    public let backgroundStarVisibility: Float
+    public let starTrailFactor: Float
 
     public init(
         cameraPos: SIMD3<Float>,
@@ -75,7 +78,10 @@ public struct SonomaSnapshot: Sendable {
         moonIllumination: Float = 0.5,
         trueSunDir: SIMD3<Float>? = nil,
         nightSkyClarity: Float = 1.0,
-        sceneTrueSunDir: SIMD3<Float>? = nil
+        sceneTrueSunDir: SIMD3<Float>? = nil,
+        starVisibility: Float = 1.0,
+        backgroundStarVisibility: Float = 1.0,
+        starTrailFactor: Float = 0.0
     ) {
         self.cameraPos = cameraPos
         self.cameraForward = cameraForward
@@ -109,6 +115,9 @@ public struct SonomaSnapshot: Sendable {
         self.trueSunDir = trueSunDir ?? sunDir
         self.nightSkyClarity = nightSkyClarity
         self.sceneTrueSunDir = sceneTrueSunDir ?? (nightFactor > 0.5 ? SIMD3<Float>(0, -1, 0) : sunDir)
+        self.starVisibility = starVisibility
+        self.backgroundStarVisibility = backgroundStarVisibility
+        self.starTrailFactor = starTrailFactor
     }
 }
 
@@ -128,7 +137,10 @@ public enum SonomaSceneBuilder {
         enableDolly: Bool = true,
         windTimeOverride: Float? = nil,
         cloudFogTimeOverride: Float? = nil,
-        hawkVisibility: Float = 1.0
+        hawkVisibility: Float = 1.0,
+        starVisibility: Float = 1.0,
+        backgroundStarVisibility: Float = 1.0,
+        starTrailFactor: Float = 0.0
     ) -> SonomaSnapshot {
         let isCanonical = abs(simDate.timeIntervalSince(canonicalHorizonDate)) < 1.0
 
@@ -212,9 +224,10 @@ public enum SonomaSceneBuilder {
         let activeMoonLight = moonAboveWeight * pow(sky.moonIllumination, 1.15)
         if palette.nightFactor > 0.05 && !isCanonical {
             let nightBlend = smoothstep(0.25, 0.95, palette.nightFactor)
-            let moonSunBoost = SIMD3<Float>(0.85, 1.02, 1.35) * activeMoonLight
+            let overheadDamp = 1.0 - 0.80 * smoothstep(0.20, 0.85, sky.moonDir.y)
+            let moonSunBoost = SIMD3<Float>(0.48, 0.58, 0.80) * activeMoonLight * overheadDamp
             palette.sunColor = simd_mix(palette.sunColor, palette.sunColor * 0.85 + moonSunBoost, SIMD3<Float>(repeating: nightBlend))
-            let moonSkyGlow = SIMD3<Float>(0.024, 0.038, 0.072) * activeMoonLight * nightBlend
+            let moonSkyGlow = SIMD3<Float>(0.011, 0.018, 0.035) * activeMoonLight * nightBlend
             palette.zenithWest  += moonSkyGlow * 0.75
             palette.zenithEast  += moonSkyGlow * 0.75
             palette.horizonWest += moonSkyGlow * 1.12
@@ -279,7 +292,10 @@ public enum SonomaSceneBuilder {
             moonIllumination: isCanonical ? 0.0 : sky.moonIllumination,
             trueSunDir: trueSunWorld,
             nightSkyClarity: nightSkyClarity,
-            sceneTrueSunDir: sceneTrueSunWorld
+            sceneTrueSunDir: sceneTrueSunWorld,
+            starVisibility: starVisibility,
+            backgroundStarVisibility: backgroundStarVisibility,
+            starTrailFactor: starTrailFactor
         )
     }
 
@@ -352,14 +368,14 @@ public enum SonomaSceneBuilder {
         solarDir: SIMD3<Float>,
         isCanonical: Bool
     ) -> AtmospherePalette {
-        // 1. 静谧星夜基准（略提清冷月银微光勾勒山脊轮廓而不失静谧夜色）
-        let nightSun   = SIMD3<Float>(0.10, 0.135, 0.22)
-        let nightZen   = SIMD3<Float>(0.012, 0.022, 0.056)
-        let nightHorW  = SIMD3<Float>(0.028, 0.044, 0.088)
-        let nightHorE  = SIMD3<Float>(0.024, 0.038, 0.078)
-        let nightHazeW = SIMD3<Float>(0.034, 0.052, 0.098)
-        let nightHazeC = SIMD3<Float>(0.028, 0.044, 0.086)
-        let nightAmb   = SIMD3<Float>(0.098, 0.132, 0.205)
+        // 1. 静谧星夜基准（深邃静谧靛蓝夜色，兼顾山脊与地形轮廓辨识度）
+        let nightSun   = SIMD3<Float>(0.052, 0.070, 0.118)
+        let nightZen   = SIMD3<Float>(0.005, 0.010, 0.026)
+        let nightHorW  = SIMD3<Float>(0.013, 0.021, 0.044)
+        let nightHorE  = SIMD3<Float>(0.010, 0.017, 0.036)
+        let nightHazeW = SIMD3<Float>(0.016, 0.024, 0.048)
+        let nightHazeC = SIMD3<Float>(0.012, 0.020, 0.040)
+        let nightAmb   = SIMD3<Float>(0.050, 0.066, 0.108)
 
         // 2. 经典索诺玛黄金斜阳（精准对标原片醇厚暖金琥珀色温 + 深邃群青远山 + 温润暗部天光托底）
         let goldSun    = SIMD3<Float>(3.95, 2.32, 0.92)

@@ -32,6 +32,7 @@ enum SonomaShaderSource {
         float4   hazeCool;
         float4   ambientSky;
         float4   sceneTrueSunDir;  // 与 GGFrameUniforms 布局对齐保留字段
+        float4   starMotion;       // x=starVisibility, y=backgroundStarVisibility, z=starTrailFactor, w=0
     };
 
     struct SHVertexIn {
@@ -184,7 +185,7 @@ enum SonomaShaderSource {
                          * (1.0 - smoothstep(1450.0, 2050.0, worldPos.z));
         float poolAmt = clamp(valleyPool * u.sunDirAndFog.w * 0.62, 0.0, 0.78);
         float nightMoon = clamp(smoothstep(-0.02, 0.16, normalize(u.moonDirAndIllum.xyz).y) * u.moonDirAndIllum.w, 0.0, 1.0);
-        float3 nightMistTint = mix(float3(0.042, 0.062, 0.105), float3(0.095, 0.125, 0.192), nightMoon);
+        float3 nightMistTint = mix(float3(0.020, 0.030, 0.054), float3(0.052, 0.068, 0.108), nightMoon);
         float3 mistTint = mix(float3(0.68, 0.73, 0.82), nightMistTint, u.timeAndFactors.z);
 
         float3 col = mix(baseCol, hazeCol, hazeAmount);
@@ -252,7 +253,7 @@ enum SonomaShaderSource {
         float3 skyAtmos = col;
         float night = u.timeAndFactors.z;
         float nightVis = smoothstep(0.08, 0.72, night);
-        float horizonExtinct = smoothstep(0.005, 0.12, ray.y);
+        float horizonExtinct = smoothstep(0.03, 0.14, ray.y);
 
         // 1. 夜晚真实宇宙天球：银河系银道带（含大裂隙尘埃带）、M31、M45 与 Cube-Sphere 背景繁星
         if (nightVis > 0.005 && ray.y > 0.002) {
@@ -290,14 +291,14 @@ enum SonomaShaderSource {
                 float2 mwUV2 = float2(galV * 4.1 + galU * 2.7, sinB * 9.0 - galU * 1.3);
                 float2 dustGrid = (mwUV1 + mwUV2 * 0.73) * 95.0;
                 float  dHash    = sh_hash2(floor(dustGrid));
-                float  starSand = (dHash > 0.72) ? smoothstep(0.38, 0.05, length(fract(dustGrid) - 0.5)) * fract(dHash * 29.3) : 0.0;
+                float  starSand = (dHash > 0.72) ? smoothstep(0.22, 0.02, length(fract(dustGrid) - 0.5)) * fract(dHash * 29.3) * u.starMotion.y : 0.0;
 
                 float mwLum = mwProfile * (0.34 + 0.90 * coreBulge + cygnusArm + cassioArm)
-                            * (starCloud * (0.82 + 0.36 * fineCloud) + starSand * 1.15)
+                            * (starCloud * (0.82 + 0.36 * fineCloud) + starSand * 0.35)
                             * (1.0 - 0.84 * dustRift);
                 float3 outerArmCol = float3(0.042, 0.062, 0.110);
                 float3 bulgeWarm   = float3(0.105, 0.078, 0.056);
-                col += mix(outerArmCol, bulgeWarm, clamp(coreBulge * 1.15 + cygnusArm * 0.35, 0.0, 1.0)) * (mwLum * deepSkyVis * 0.88);
+                col += mix(outerArmCol, bulgeWarm, clamp(coreBulge * 1.15 + cygnusArm * 0.35, 0.0, 1.0)) * (mwLum * deepSkyVis * 0.52);
             }
 
             // (b) M31 仙女座大星系（倾斜 3.4:1 旋涡银盘 + 尘埃环 + 核球）
@@ -344,14 +345,14 @@ enum SonomaShaderSource {
             float2 sCell = floor(starGrid);
             float2 sFrac = fract(starGrid) - 0.5;
             float  sHash = sh_hash2(sCell);
-            if (sHash > 0.978) {
+            if (sHash > 0.994 && u.starMotion.y > 0.005) {
                 float2 jitter = float2(fract(sHash * 31.7) - 0.5, fract(sHash * 67.3) - 0.5) * 0.52;
                 float  dStar  = length(sFrac - jitter);
                 float  magW   = pow(fract(sHash * 113.1), 2.4);
-                float  twink  = 0.72 + 0.28 * sin(u.timeAndFactors.x * (1.6 + fract(sHash * 19.0) * 2.2) + sHash * 50.0);
-                float  pt     = smoothstep(0.26, 0.02, dStar) * (0.25 + 0.95 * magW) * twink;
+                float  twink  = 0.92 + 0.08 * sin(u.timeAndFactors.x * (1.6 + fract(sHash * 19.0) * 2.2) + sHash * 50.0);
+                float  pt     = smoothstep(0.13, 0.015, dStar) * (0.25 + 0.95 * magW) * twink;
                 float3 stTint = mix(float3(0.82, 0.90, 1.12), float3(1.10, 0.94, 0.78), fract(sHash * 43.9));
-                float3 cubeStar = stTint * pt * 1.50 * nightVis * horizonExtinct * (0.55 + 0.45 * u.trueSunAndClarity.w);
+                float3 cubeStar = stTint * pt * 0.45 * u.starMotion.y * nightVis * horizonExtinct * (0.55 + 0.45 * u.trueSunAndClarity.w);
                 float maxC = max(cubeStar.r, max(cubeStar.g, cubeStar.b));
                 col += cubeStar * min(1.0, 0.76 / max(maxC, 1e-4));
             }
@@ -398,7 +399,7 @@ enum SonomaShaderSource {
                     float litIntensity = terminator * clamp(lommel * 1.15, 0.0, 0.96);
 
                     float lowWarm = exp(-max(mDir.y, 0.0) * 9.0);
-                    float3 moonTint = mix(float3(0.84, 0.82, 0.78), float3(1.04, 0.72, 0.38), lowWarm * 0.72);
+                    float3 moonTint = mix(float3(0.96, 0.94, 0.88), float3(1.16, 0.80, 0.42), lowWarm * 0.72);
                     float3 litMoon = moonTint * regolithAlbedo * litIntensity * smoothstep(0.0, 0.04, mDir.y);
 
                     float3 earthshine = float3(0.022, 0.032, 0.052) * regolithAlbedo * (1.0 - moonIllum) * nightVis;
@@ -444,12 +445,12 @@ enum SonomaShaderSource {
             float moonLit = clamp(smoothstep(-0.02, 0.16, mDir.y) * moonIllum, 0.0, 1.0);
             float3 darkCloudBelly = mix(
                 mix(float3(0.20, 0.26, 0.38), float3(0.11, 0.16, 0.28), smoothstep(-0.3, 0.6, ray.x)),
-                float3(0.024, 0.036, 0.068) * (0.65 + 0.55 * moonLit),
+                float3(0.012, 0.018, 0.036) * (0.65 + 0.55 * moonLit),
                 night
             );
             float3 brightCloudTop = mix(
                 float3(1.06, 0.96, 0.80) + u.sunColor.xyz * 0.24 * hgPhase,
-                float3(0.085, 0.115, 0.185) * (0.45 + 0.85 * moonLit),
+                float3(0.044, 0.060, 0.102) * (0.45 + 0.85 * moonLit),
                 night
             );
 

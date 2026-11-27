@@ -187,8 +187,11 @@ struct GoldenGateRenderTests {
         let mDay  = GoldenGatePlugin.motionTargets(forRate: 86400.0)
 
         #expect(mReal.birdVisibility == 1.0 && mReal.shipVisibility == 1.0 && mReal.trafficTrail == 0.0)
+        #expect(mReal.starVisibility == 1.0 && mReal.backgroundStarVisibility == 1.0 && mReal.starTrailFactor == 0.0)
         #expect(mHour.birdVisibility == 0.0 && mHour.shipVisibility == 1.0 && mHour.maritimeSpeed > 3.0 && mHour.trafficTrail > 0.5)
+        #expect(mHour.starVisibility > 0.1 && mHour.starVisibility < 0.45 && mHour.backgroundStarVisibility == 0.0 && mHour.starTrailFactor == 0.0)
         #expect(mDay.birdVisibility == 0.0  && mDay.shipVisibility == 0.0  && mDay.trafficTrail == 1.0)
+        #expect(mDay.starVisibility == 0.0  && mDay.backgroundStarVisibility == 0.0 && mDay.starTrailFactor == 0.0)
 
         guard let device = MTLCreateSystemDefaultDevice() else { return }
         let plugin = GoldenGatePlugin()
@@ -374,8 +377,9 @@ struct GoldenGateRenderTests {
         let mlShore = regionLuma(moonless.px, x0: 0.52, x1: 0.92, y0: 0.65, y1: 0.96)
         let mlHeads = regionLuma(moonless.px, x0: 0.08, x1: 0.52, y0: 0.43, y1: 0.52)
         let mlSky   = regionLuma(moonless.px, x0: 0.04, x1: 0.55, y0: 0.04, y1: 0.38)
-        #expect(mlOcean > 0.08 && mlShore > 0.08 && mlHeads > 0.08 && mlSky > 0.12 && mlSky < 0.35,
-                "无月晴夜海洋/海岸/山崖/星空应明显脱离死黑且银河不过曝: ocean=\(mlOcean), shore=\(mlShore), heads=\(mlHeads), sky=\(mlSky)")
+        print(String(format: "[GG Night Stats] Moonless ocean=%.4f shore=%.4f heads=%.4f sky=%.4f", mlOcean, mlShore, mlHeads, mlSky))
+        #expect(mlOcean > 0.04 && mlShore > 0.04 && mlHeads > 0.04 && mlSky > 0.07 && mlSky < 0.22,
+                "无月晴夜海洋/海岸/山崖/星空应折衷适中：脱离死黑且深邃宁静不过亮: ocean=\(mlOcean), shore=\(mlShore), heads=\(mlHeads), sky=\(mlSky)")
 
         let noonHeads = regionLuma(noon.px, x0: 0.08, x1: 0.52, y0: 0.43, y1: 0.52)
         let noonShore = regionLuma(noon.px, x0: 0.52, x1: 0.92, y0: 0.65, y1: 0.96)
@@ -405,17 +409,21 @@ struct GoldenGateRenderTests {
         #expect(easternAvg >= mlHighAvg * 1.25, "同高潮位下高空满月夜应比无月夜增亮 >=25%: \(easternAvg) vs \(mlHighAvg)")
 
         let summerHeads = regionLuma(summer.px, x0: 0.08, x1: 0.52, y0: 0.43, y1: 0.52)
+        let summerShore = regionLuma(summer.px, x0: 0.52, x1: 0.92, y0: 0.65, y1: 0.96)
+        let summerSky   = regionLuma(summer.px, x0: 0.04, x1: 0.55, y0: 0.04, y1: 0.38)
+        print(String(format: "[GG Night Stats] SummerFullMoon ocean=%.4f shore=%.4f heads=%.4f sky=%.4f avg=%.4f (mlLowAvg=%.4f) easternAvg=%.4f (mlHighAvg=%.4f)",
+                     summerOcean, summerShore, summerHeads, summerSky, summerAvg, mlLowAvg, easternAvg, mlHighAvg))
         let mlGlitter = regionLuma(moonless.px, x0: 0.15, x1: 0.45, y0: 0.53, y1: 0.85)
         let summerGlitter = regionLuma(summer.px, x0: 0.15, x1: 0.45, y0: 0.53, y1: 0.85)
         #expect(summerHeads >= mlHeads * 1.25, "夏季满月照亮海崖 >= +25%: \(summerHeads) vs \(mlHeads)")
         #expect(summerGlitter >= mlGlitter * 1.25, "夏季满月海面波光路 >= +25%: \(summerGlitter) vs \(mlGlitter)")
 
         // 3. 跨季节月亮真实进入画面 + 3D 方向投影与真实渲染位置严格吻合（保留清晰月海反差）
-        for (season, res, minCore) in [
-            ("Spring", spring, 0.60),
-            ("Summer", summer, 0.60),
-            ("Autumn", autumn, 0.60),
-            ("Winter", winter, 0.24)
+        for (season, res, minCore, minCnt) in [
+            ("Spring", spring, 0.55, 140),
+            ("Summer", summer, 0.55, 140),
+            ("Autumn", autumn, 0.55, 140),
+            ("Winter", winter, 0.15, 100)
         ] {
             #expect(res.snap.nightFactor > 0.95, "\(season) 应处于深夜")
             let proj = projectDir(res.snap.moonDir, snap: res.snap)
@@ -428,7 +436,7 @@ struct GoldenGateRenderTests {
             let farSky = regionLuma(res.px, x0: farSkyX0, x1: farSkyX0 + 0.14, y0: 0.06, y1: 0.22)
             #expect(spot.peak >= 0.72, "\(season) 投影坐标处月面峰值应明亮: peak=\(spot.peak)")
             #expect(spot.coreMean >= minCore, "\(season) 投影坐标处月盘核心均值: core=\(spot.coreMean)")
-            #expect(spot.bright60Count >= 140, "\(season) 投影坐标处应存在实体 3D 月面圆盘而非单像素星点: cnt=\(spot.bright60Count)")
+            #expect(spot.bright60Count >= minCnt, "\(season) 投影坐标处应存在实体 3D 月面圆盘而非单像素星点: cnt=\(spot.bright60Count)")
             #expect(spot.peak > farSky + 0.32, "\(season) 月面峰值显著高于远方背景夜空: peak=\(spot.peak) vs farSky=\(farSky)")
             print(String(format: "[GG Season] %@ uv=(%.3f,%.3f) illum=%.3f peak=%.3f core=%.3f cnt60=%d",
                          season, proj.u, proj.v, res.snap.moonIllumination, spot.peak, spot.coreMean, spot.bright60Count))

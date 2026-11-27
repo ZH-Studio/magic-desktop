@@ -37,6 +37,9 @@ public final class SonomaHorizonPlugin: WallpaperPlugin {
     private var windPhaseTime: Double = 0
     private var cloudFogPhaseTime: Double = 0
     private var smoothedHawkVis: Float = 1.0
+    private var smoothedStarVis: Float = 1.0
+    private var smoothedBgStarVis: Float = 1.0
+    private var smoothedStarTrail: Float = 0.0
 
     public struct InitError: LocalizedError {
         public let message: String
@@ -60,21 +63,24 @@ public final class SonomaHorizonPlugin: WallpaperPlugin {
         4.0
     }
 
-    /// 根据模拟时钟倍率返回延时摄影分级运动速率（对数解耦：快进时流云翻涌加速、树梢保持柔和不鬼畜、飞鸟退场免乱闪）
+    /// 根据模拟时钟倍率返回延时摄影分级运动速率（对数解耦：快进时流云翻涌加速、树梢保持柔和不鬼畜、飞鸟退场免乱闪、星空告别下雪感）
     public static func motionTargets(forRate rate: Double) -> (
         windSpeed: Double,
         cloudFogSpeed: Double,
-        hawkVisibility: Float
+        hawkVisibility: Float,
+        starVisibility: Float,
+        backgroundStarVisibility: Float,
+        starTrailFactor: Float
     ) {
         if rate >= 40_000 {
-            // 1秒 = 1天（86400x 昼夜长延时）：云海与光斑翻涌流淌，红尾鵟退场
-            return (1.20, 8.5, 0.0)
+            // 1秒 = 1天（86400x 昼夜长延时）：云海与光斑翻涌流淌，红尾鵟与离散星点退场，保留银河与月相轨迹
+            return (1.20, 8.5, 0.0, 0.0, 0.0, 0.0)
         } else if rate >= 100 {
-            // 1秒 = 1小时（3600x 云海延时）：云影与山谷雾明显流动，红尾鵟退场免高频闪烁
-            return (1.35, 4.6, 0.0)
+            // 1秒 = 1小时（3600x 云海延时）：云影与山谷雾明显流动，红尾鵟与杂星退场免飘雪感，仅留温和一等孤星与流转银河
+            return (1.35, 4.6, 0.0, 0.28, 0.0, 0.0)
         } else {
-            // 真实时间 / 黄金斜阳定格（1x 航拍实拍态）：微风、流云与盘旋红尾鵟全部自然呈现
-            return (1.0, 1.0, 1.0)
+            // 真实时间 / 黄金斜阳定格（1x 航拍实拍态）：微风、流云、盘旋红尾鵟与全部真实星空自然呈现
+            return (1.0, 1.0, 1.0, 1.0, 1.0, 0.0)
         }
     }
 
@@ -92,20 +98,32 @@ public final class SonomaHorizonPlugin: WallpaperPlugin {
                 cloudFogPhaseTime += rawDt * targets.cloudFogSpeed
                 let blend = Float(1.0 - exp(-rawDt * 3.2))
                 smoothedHawkVis += (targets.hawkVisibility - smoothedHawkVis) * blend
+                smoothedStarVis += (targets.starVisibility - smoothedStarVis) * blend
+                smoothedBgStarVis += (targets.backgroundStarVisibility - smoothedBgStarVis) * blend
+                smoothedStarTrail += (targets.starTrailFactor - smoothedStarTrail) * blend
             } else if rawDt < 0 {
                 windPhaseTime = realElapsed * targets.windSpeed
                 cloudFogPhaseTime = realElapsed * targets.cloudFogSpeed
                 smoothedHawkVis = targets.hawkVisibility
+                smoothedStarVis = targets.starVisibility
+                smoothedBgStarVis = targets.backgroundStarVisibility
+                smoothedStarTrail = targets.starTrailFactor
             } else {
                 let cappedDt = min(rawDt, 0.25)
                 windPhaseTime += cappedDt * targets.windSpeed
                 cloudFogPhaseTime += cappedDt * targets.cloudFogSpeed
                 smoothedHawkVis = targets.hawkVisibility
+                smoothedStarVis = targets.starVisibility
+                smoothedBgStarVis = targets.backgroundStarVisibility
+                smoothedStarTrail = targets.starTrailFactor
             }
         } else {
             windPhaseTime = realElapsed * targets.windSpeed
             cloudFogPhaseTime = realElapsed * targets.cloudFogSpeed
             smoothedHawkVis = targets.hawkVisibility
+            smoothedStarVis = targets.starVisibility
+            smoothedBgStarVis = targets.backgroundStarVisibility
+            smoothedStarTrail = targets.starTrailFactor
         }
         lastRealElapsed = realElapsed
 
@@ -116,7 +134,10 @@ public final class SonomaHorizonPlugin: WallpaperPlugin {
             aspect: aspect,
             windTimeOverride: Float(windPhaseTime),
             cloudFogTimeOverride: Float(cloudFogPhaseTime),
-            hawkVisibility: smoothedHawkVis
+            hawkVisibility: smoothedHawkVis,
+            starVisibility: smoothedStarVis,
+            backgroundStarVisibility: smoothedBgStarVis,
+            starTrailFactor: smoothedStarTrail
         )
         return try renderer.encode(snapshot: snap, to: target)
     }

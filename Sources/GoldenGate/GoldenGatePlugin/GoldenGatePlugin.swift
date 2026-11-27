@@ -39,6 +39,9 @@ public final class GoldenGatePlugin: WallpaperPlugin {
     private var smoothedBirdVis: Float = 1.0
     private var smoothedShipVis: Float = 1.0
     private var smoothedTrafficTrail: Float = 0.0
+    private var smoothedStarVis: Float = 1.0
+    private var smoothedBgStarVis: Float = 1.0
+    private var smoothedStarTrail: Float = 0.0
 
     public struct InitError: LocalizedError {
         public let message: String
@@ -68,17 +71,20 @@ public final class GoldenGatePlugin: WallpaperPlugin {
         maritimeSpeed: Double,
         birdVisibility: Float,
         shipVisibility: Float,
-        trafficTrail: Float
+        trafficTrail: Float,
+        starVisibility: Float,
+        backgroundStarVisibility: Float,
+        starTrailFactor: Float
     ) {
         if rate >= 40_000 {
-            // 1秒 = 1天（86400x 昼夜交替长曝光延时）：海浪沉稳舒缓，船鸟完全退场，海雾流淌，大桥化作双向红白光带
-            return (1.12, 6.5, 0.0, 0.0, 1.0)
+            // 1秒 = 1天（86400x 昼夜交替长曝光延时）：海浪沉稳舒缓，船鸟与离散星点退场，保留平滑银河与跨季节月相，大桥化作双向红白光带
+            return (1.12, 6.5, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
         } else if rate >= 100 {
-            // 1秒 = 1小时（3600x 观潮延时）：海浪微提速，货轮/帆船 ~110s 横越海峡，飞鸟退场免乱闪，车灯拉出流光拖尾
-            return (1.28, 3.8, 0.0, 1.0, 0.65)
+            // 1秒 = 1小时（3600x 观潮延时）：海浪微提速，货轮/帆船横越海峡，飞鸟与杂星退场免飘雪感，仅留温和一等孤星伴月西沉
+            return (1.28, 3.8, 0.0, 1.0, 0.65, 0.28, 0.0, 0.0)
         } else {
-            // 真实时间 / 黄金日落定格（1x 实拍电影态）：全部演员按真实物理速度运动
-            return (1.0, 1.0, 1.0, 1.0, 0.0)
+            // 真实时间 / 黄金日落定格（1x 实拍电影态）：全部演员与真实天球星空按物理速度呈现
+            return (1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 0.0)
         }
     }
 
@@ -98,6 +104,9 @@ public final class GoldenGatePlugin: WallpaperPlugin {
                 smoothedBirdVis += (targets.birdVisibility - smoothedBirdVis) * blend
                 smoothedShipVis += (targets.shipVisibility - smoothedShipVis) * blend
                 smoothedTrafficTrail += (targets.trafficTrail - smoothedTrafficTrail) * blend
+                smoothedStarVis += (targets.starVisibility - smoothedStarVis) * blend
+                smoothedBgStarVis += (targets.backgroundStarVisibility - smoothedBgStarVis) * blend
+                smoothedStarTrail += (targets.starTrailFactor - smoothedStarTrail) * blend
             } else if rawDt < 0 {
                 // 壁纸重新激活重置时钟
                 wavePhaseTime = realElapsed * targets.waveSpeed
@@ -105,6 +114,9 @@ public final class GoldenGatePlugin: WallpaperPlugin {
                 smoothedBirdVis = targets.birdVisibility
                 smoothedShipVis = targets.shipVisibility
                 smoothedTrafficTrail = targets.trafficTrail
+                smoothedStarVis = targets.starVisibility
+                smoothedBgStarVis = targets.backgroundStarVisibility
+                smoothedStarTrail = targets.starTrailFactor
             } else {
                 // 休眠或长间隔恢复：前推小步避免剧烈跳变
                 let cappedDt = min(rawDt, 0.25)
@@ -113,6 +125,9 @@ public final class GoldenGatePlugin: WallpaperPlugin {
                 smoothedBirdVis = targets.birdVisibility
                 smoothedShipVis = targets.shipVisibility
                 smoothedTrafficTrail = targets.trafficTrail
+                smoothedStarVis = targets.starVisibility
+                smoothedBgStarVis = targets.backgroundStarVisibility
+                smoothedStarTrail = targets.starTrailFactor
             }
         } else {
             wavePhaseTime = realElapsed * targets.waveSpeed
@@ -120,6 +135,9 @@ public final class GoldenGatePlugin: WallpaperPlugin {
             smoothedBirdVis = targets.birdVisibility
             smoothedShipVis = targets.shipVisibility
             smoothedTrafficTrail = targets.trafficTrail
+            smoothedStarVis = targets.starVisibility
+            smoothedBgStarVis = targets.backgroundStarVisibility
+            smoothedStarTrail = targets.starTrailFactor
         }
         lastRealElapsed = realElapsed
 
@@ -132,7 +150,10 @@ public final class GoldenGatePlugin: WallpaperPlugin {
             maritimeTimeOverride: Float(maritimePhaseTime),
             birdVisibility: smoothedBirdVis,
             shipVisibility: smoothedShipVis,
-            trafficTrailFactor: smoothedTrafficTrail
+            trafficTrailFactor: smoothedTrafficTrail,
+            starVisibility: smoothedStarVis,
+            backgroundStarVisibility: smoothedBgStarVis,
+            starTrailFactor: smoothedStarTrail
         )
         return try renderer.encode(snapshot: snap, to: target)
     }

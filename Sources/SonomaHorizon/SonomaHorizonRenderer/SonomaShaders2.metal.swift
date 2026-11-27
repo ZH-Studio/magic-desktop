@@ -18,6 +18,7 @@ extension SonomaShaderSource {
         float3 color;
         float  alpha;
         float  lum;
+        float  trail;
     };
 
     vertex SHStarVaryings sh_star_vertex(
@@ -32,15 +33,19 @@ extension SonomaShaderSource {
             u.eqAxisZ.xyz * eq.z
         );
 
+        float lum = in.eqDirAndLum.w;
+        float isCatalog = step(0.55, lum);
+        float starVis = mix(u.starMotion.y, u.starMotion.x, isCatalog);
         float night = u.timeAndFactors.z;
         float3 moonDir = normalize(u.moonDirAndIllum.xyz);
         bool occludedByMoon = (moonDir.y > -0.018 && u.moonDirAndIllum.w > 0.008 && dot(worldDir, moonDir) > 0.99984);
-        if (worldDir.y < 0.005 || night < 0.04 || occludedByMoon) {
+        if (worldDir.y < 0.02 || night < 0.04 || occludedByMoon || starVis <= 0.005) {
             out.position = float4(2.0, 2.0, 2.0, 1.0);
             out.uv = float2(0.0);
             out.color = float3(0.0);
             out.alpha = 0.0;
             out.lum = 0.0;
+            out.trail = 0.0;
             return out;
         }
 
@@ -52,13 +57,28 @@ extension SonomaShaderSource {
             out.color = float3(0.0);
             out.alpha = 0.0;
             out.lum = 0.0;
+            out.trail = 0.0;
             return out;
         }
 
-        float lum = in.eqDirAndLum.w;
-        float resScale = clamp(u.resAndTan.y / 1200.0, 0.55, 1.6);
+        float3 tangentWorld = cross(u.eqAxisZ.xyz, worldDir);
+        float  tanLen = length(tangentWorld);
+        float3 aheadDir = (tanLen > 1e-4) ? normalize(worldDir + tangentWorld * 0.015) : worldDir;
+        float4 clipAhead = u.viewProj * float4(u.camPos.xyz + aheadDir * 7800.0, 1.0);
+        float2 ndcCur = clip.xy / clip.w;
+        float2 ndcAhead = (clipAhead.w > 0.1) ? (clipAhead.xy / clipAhead.w) : (ndcCur + float2(1e-4, 0.0));
+        float2 trailDirPx = (ndcAhead - ndcCur) * (u.resAndTan.xy * 0.5);
+        float  trailPxLen = length(trailDirPx);
+        float2 pxAxisX = (trailPxLen > 1e-4) ? (trailDirPx / trailPxLen) : float2(1.0, 0.0);
+        float2 pxAxisY = float2(-pxAxisX.y, pxAxisX.x);
+
+        float resScale = clamp(u.resAndTan.y / 1200.0, 0.78, 1.6);
         float pxRadius = (1.50 + max(0.0, lum - 0.90) * 0.75) * resScale;
-        float2 ndcOffset = in.quadAndColor.xy * pxRadius * 2.0 / max(u.resAndTan.xy, float2(1.0));
+        float trail = u.starMotion.z * smoothstep(0.15, 0.9, tanLen) * isCatalog;
+        float stretch = 1.0 + trail * min(trailPxLen * 0.95, 6.2);
+        float yRadius = mix(pxRadius, min(pxRadius, 1.75 * resScale), clamp(trail * 2.2, 0.0, 1.0));
+        float2 pxOffset = pxAxisX * (in.quadAndColor.x * pxRadius * stretch) + pxAxisY * (in.quadAndColor.y * yRadius);
+        float2 ndcOffset = pxOffset * 2.0 / max(u.resAndTan.xy, float2(1.0));
         clip.xy += ndcOffset * clip.w;
         clip.z = 0.9997 * clip.w;
 
@@ -69,16 +89,21 @@ extension SonomaShaderSource {
         float3 c = (temp < 0.5) ? mix(warmStar, whiteStar, temp * 2.0)
                                 : mix(whiteStar, blueStar, (temp - 0.5) * 2.0);
 
-        float twinkle = 0.82 + 0.18 * sin(u.timeAndFactors.x * 2.4 + in.quadAndColor.w);
-        float horExtinct = smoothstep(0.005, 0.12, worldDir.y);
+        float brightWeight = smoothstep(1.30, 1.85, lum);
+        float starMotionFade = pow(max(starVis, 0.0), 1.0 + 3.0 * (1.0 - brightWeight));
+        float twinkleMix = min(1.0 - smoothstep(0.05, 0.3, u.starMotion.z), smoothstep(0.2, 0.8, u.starMotion.y));
+        float twinkleAmp = mix(0.28, 0.10, smoothstep(0.05, 0.45, worldDir.y)) * twinkleMix * 0.45;
+        float twinkle = (1.0 - twinkleAmp * 0.5) + twinkleAmp * (0.5 + 0.5 * sin(u.timeAndFactors.x * 2.4 + in.quadAndColor.w));
+        float horExtinct = smoothstep(0.025, 0.13, worldDir.y);
         float nightVis = smoothstep(0.05, 0.65, night);
         float clarityMod = 0.68 + 0.32 * u.trueSunAndClarity.w;
 
         out.position = clip;
         out.uv = in.quadAndColor.xy;
-        out.color = c * lum * twinkle * nightVis * clarityMod * horExtinct * 1.55;
+        out.color = c * lum * twinkle * nightVis * clarityMod * horExtinct * starMotionFade * 1.28;
         out.alpha = 1.0;
         out.lum = lum;
+        out.trail = trail;
         return out;
     }
 
@@ -86,11 +111,15 @@ extension SonomaShaderSource {
         if (in.alpha <= 0.0) discard_fragment();
         float r = length(in.uv);
         if (r > 1.0) discard_fragment();
-        float core = exp(-r * r * 7.5);
+        float tNorm = clamp(in.trail, 0.0, 1.0);
+        float xExp = mix(2.0, 4.0, tNorm);
+        float xScale = mix(7.5, 2.4, tNorm);
+        float core = exp(-in.uv.y * in.uv.y * 8.5 - pow(abs(in.uv.x), xExp) * xScale);
         float spike = (exp(-abs(in.uv.x) * 14.0) * exp(-abs(in.uv.y) * 2.8)
                      + exp(-abs(in.uv.y) * 14.0) * exp(-abs(in.uv.x) * 2.8))
-                    * smoothstep(1.65, 2.40, in.lum) * 0.24 * smoothstep(1.0, 0.72, r);
-        return float4(clamp(in.color * (core + spike), 0.0, 8.0), 1.0);
+                    * smoothstep(1.65, 2.40, in.lum) * 0.24 * smoothstep(1.0, 0.72, r)
+                    * (1.0 - clamp(in.trail * 1.8, 0.0, 1.0));
+        return float4(clamp(in.color * (core + spike) / (1.0 + in.trail * 0.40), 0.0, 8.0), 1.0);
     }
 
     // =========================================================================
@@ -509,12 +538,12 @@ extension SonomaShaderSource {
         float nightMoon = clamp(smoothstep(-0.02, 0.16, normalize(u.moonDirAndIllum.xyz).y) * u.moonDirAndIllum.w, 0.0, 1.0);
         float3 shadowFog = mix(
             float3(0.38, 0.45, 0.60),
-            mix(float3(0.036, 0.054, 0.092), float3(0.072, 0.098, 0.152), nightMoon),
+            mix(float3(0.018, 0.028, 0.052), float3(0.042, 0.058, 0.094), nightMoon),
             night
         );
         float3 sunlitFog = mix(
             float3(1.06, 0.98, 0.88) + u.sunColor.xyz * 0.14 * mieGlow,
-            mix(float3(0.052, 0.074, 0.124), float3(0.118, 0.152, 0.222), nightMoon),
+            mix(float3(0.026, 0.038, 0.068), float3(0.068, 0.088, 0.138), nightMoon),
             night
         );
         float3 fogCol = mix(shadowFog, sunlitFog, localLit * smoothstep(0.20, 0.85, puffShape + 0.22));
@@ -589,13 +618,13 @@ extension SonomaShaderSource {
         float vig = 1.0 - dot(centered, centered) * 0.10;
         combined *= vig;
 
-        // 宽动态单反 HDR 胶片曲线 + 夜间人眼暗适应曝光/暗部趾保护 + 原片温暖奶油金分色调色
+        // 宽动态单反 HDR 胶片曲线 + 夜间适中暗适应曝光/暗部趾保护 + 原片温暖奶油金分色调色
         float night = u.timeAndFactors.z;
-        float expScale = mix(1.14, 1.48, night);
+        float expScale = mix(1.14, 1.22, night);
         float3 mapped = sh_acesFilm(combined * expScale);
         if (night > 0.001) {
             float3 toeCurve = mapped / (mapped + float3(0.055));
-            mapped = mix(mapped, max(mapped, toeCurve * 0.16), night * 0.45);
+            mapped = mix(mapped, max(mapped, toeCurve * 0.10), night * 0.18);
         }
         float luma = dot(mapped, float3(0.2126, 0.7152, 0.0722));
         float3 warmHighlightTint = float3(1.045, 0.995, 0.915);

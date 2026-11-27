@@ -207,13 +207,13 @@ public enum SonomaFogAndActorsBuilder {
         }
     }
 
-    // MARK: - J2000 真实亮星星座（69 颗导航星表）+ 2,200 颗银道富集恒星场
+    // MARK: - J2000 真实亮星星座（69 颗导航星表）+ 320 颗银道微弱背景星点
 
     public static func buildStarFieldMesh() -> StarFieldMesh {
         var vertices: [SonomaStarVertex] = []
         var indices: [UInt32] = []
-        vertices.reserveCapacity(2_350 * 4)
-        indices.reserveCapacity(2_350 * 6)
+        vertices.reserveCapacity(400 * 4)
+        indices.reserveCapacity(400 * 6)
 
         func addStar(eqDir: SIMD3<Float>, lum: Float, colorTemp: Float, phase: Float) {
             let dir = simd_normalize(eqDir)
@@ -280,7 +280,7 @@ public enum SonomaFogAndActorsBuilder {
         ]
         for (idx, s) in namedBrightStars.enumerated() {
             let flux = pow(Float(2.512), max(-2.5, min(2.5, 1.5 - s.vMag)))
-            let lum = min(2.75, max(0.65, 0.70 + 0.68 * pow(max(flux, 0.05), 0.58)))
+            let lum = min(2.75, max(0.90, 0.70 + 0.68 * pow(max(flux, 0.05), 0.58)))
             let colorTemp: Float
             if s.bv <= 0.0 {
                 colorTemp = 0.5 + min(1.0, max(0.0, -s.bv / 0.25)) * 0.5
@@ -290,42 +290,32 @@ public enum SonomaFogAndActorsBuilder {
             addStar(raHours: s.raDeg / 15.0, decDeg: s.decDeg, lum: lum, colorTemp: colorTemp, phase: Float(idx) * 0.7)
         }
 
-        // IAU 银道坐标系（用于 700 颗银道富集星野；其余 1,500 颗均匀全天分布）
+        // IAU 银道坐标系（320 颗沿银道带富集的微弱星点，避免全天均匀撒点产生“下雪感”，且 lum ∈ [0.12, 0.38] 与主星表 lum >= 0.55 严格分层）
         let galZ = SIMD3<Float>(-0.867666, -0.198076,  0.455984)
         let galX = SIMD3<Float>(-0.054876, -0.873437, -0.483835)
         let galY = simd_normalize(simd_cross(galZ, galX))
 
-        // 2,200 颗按银道面富集与视星等幂律分布的背景星野
-        for i in 0..<2_200 {
+        for i in 0..<320 {
             let u1 = SonomaNoise.hash2i(Int32(i), 1, seed: 8001)
             let u2 = SonomaNoise.hash2i(Int32(i), 2, seed: 8017)
             let u3 = SonomaNoise.hash2i(Int32(i), 3, seed: 8039)
             let u4 = SonomaNoise.hash2i(Int32(i), 4, seed: 8053)
+            let u5 = SonomaNoise.hash2i(Int32(i), 5, seed: 8069)
 
-            // 幂律亮度：绝大多数微暗星点缀天幕，少数中亮星勾勒层次
-            let lum = 0.14 + 0.95 * pow(u3, 4.2)
+            let lum = 0.12 + 0.26 * pow(u3, 3.2)
             let temp = u4
 
-            if i < 700 {
-                // 银道带高斯集中（|sin b| < ~0.25，沿银河带形成丰富星点层）
-                let u5 = SonomaNoise.hash2i(Int32(i), 5, seed: 8069)
-                let galLon = u1 * 2.0 * .pi
-                let z1 = max(1e-4, u2), z2 = u5
-                let gauss = sqrt(-2.0 * log(z1)) * cos(2.0 * .pi * z2)
-                let sinB = max(-0.98, min(0.98, gauss * 0.12))
-                let cosB = sqrt(max(0.0, 1.0 - sinB * sinB))
-                let eqDir = simd_normalize(
-                    galX * (cosB * cos(galLon)) +
-                    galY * (cosB * sin(galLon)) +
-                    galZ * sinB
-                )
-                addStar(eqDir: eqDir, lum: lum, colorTemp: temp, phase: Float(i) * 0.37)
-            } else {
-                let raHours = u1 * 24.0
-                let sinDec = max(-0.999, min(0.999, u2 * 2.0 - 1.0))
-                let decDeg = asin(sinDec) * 180.0 / .pi
-                addStar(raHours: raHours, decDeg: decDeg, lum: lum, colorTemp: temp, phase: Float(i) * 0.37)
-            }
+            let galLon = u1 * 2.0 * .pi
+            let z1 = max(1e-4, u2), z2 = u5
+            let gauss = sqrt(-2.0 * log(z1)) * cos(2.0 * .pi * z2)
+            let sinB = max(-0.98, min(0.98, gauss * 0.14))
+            let cosB = sqrt(max(0.0, 1.0 - sinB * sinB))
+            let eqDir = simd_normalize(
+                galX * (cosB * cos(galLon)) +
+                galY * (cosB * sin(galLon)) +
+                galZ * sinB
+            )
+            addStar(eqDir: eqDir, lum: lum, colorTemp: temp, phase: Float(i) * 0.37)
         }
 
         return StarFieldMesh(vertices: vertices, indices: indices)

@@ -42,6 +42,9 @@ public struct GoldenGateSnapshot: Sendable {
     public let trueSunDir: SIMD3<Float>  // 与 moonDir 同标架（西南观星标架）的真实太阳三维世界方向（驱动月球 3D 球面明暗界线）
     public let sceneTrueSunDir: SIMD3<Float> // 白昼地理取景标架下的未截断真实太阳三维世界方向（驱动白昼太阳圆盘）
     public let nightSkyClarity: Float    // 夜空银河与星系清晰度（无月晴夜 = 1.0，满月当空受月光散射压制为 0.64）
+    public let starVisibility: Float           // 0..1 主星表星座可见度
+    public let backgroundStarVisibility: Float // 0..1 暗背景散星/微星沙可见度（仅 1x=1.0，快进淡出免下雪感）
+    public let starTrailFactor: Float          // 0..1 恒星沿周日旋转切向微拖尾（1s=1h=0.45）
 
     public init(
         cameraPos: SIMD3<Float>,
@@ -76,7 +79,10 @@ public struct GoldenGateSnapshot: Sendable {
         moonIllumination: Float = 0.5,
         trueSunDir: SIMD3<Float>? = nil,
         sceneTrueSunDir: SIMD3<Float>? = nil,
-        nightSkyClarity: Float = 1.0
+        nightSkyClarity: Float = 1.0,
+        starVisibility: Float = 1.0,
+        backgroundStarVisibility: Float = 1.0,
+        starTrailFactor: Float = 0.0
     ) {
         self.cameraPos = cameraPos
         self.cameraForward = cameraForward
@@ -111,6 +117,9 @@ public struct GoldenGateSnapshot: Sendable {
         self.trueSunDir = trueSunDir ?? sunDir
         self.sceneTrueSunDir = sceneTrueSunDir ?? (nightFactor > 0.5 ? SIMD3<Float>(0, -1, 0) : sunDir)
         self.nightSkyClarity = nightSkyClarity
+        self.starVisibility = starVisibility
+        self.backgroundStarVisibility = backgroundStarVisibility
+        self.starTrailFactor = starTrailFactor
     }
 }
 
@@ -131,7 +140,10 @@ public enum GoldenGateSceneBuilder {
         maritimeTimeOverride: Float? = nil,
         birdVisibility: Float = 1.0,
         shipVisibility: Float = 1.0,
-        trafficTrailFactor: Float = 0.0
+        trafficTrailFactor: Float = 0.0,
+        starVisibility: Float = 1.0,
+        backgroundStarVisibility: Float = 1.0,
+        starTrailFactor: Float = 0.0
     ) -> GoldenGateSnapshot {
         let isCanonicalSunset = abs(simDate.timeIntervalSince(canonicalSunsetDate)) < 1.0
 
@@ -216,11 +228,12 @@ public enum GoldenGateSceneBuilder {
         let moonAboveWeight = smoothstep(-0.015, 0.16, sky.moonDir.y)
         let activeMoonLight = moonAboveWeight * pow(sky.moonIllumination, 1.15)
         if palette.nightFactor > 0.05 && !isCanonicalSunset {
-            // 无月晴夜保持清透深蓝夜空与礁石岸线轮廓；月升起后随真实月相与仰角叠加清冷银白月辉
+            // 无月晴夜保持深邃靛蓝夜空与清晰海岸礁石轮廓；月升起后随真实月相与仰角叠加适度清冷银白月辉（高仰角适度收束防宛如白昼）
             let nightBlend = smoothstep(0.25, 0.95, palette.nightFactor)
-            let moonSunBoost = SIMD3<Float>(0.88, 1.04, 1.38) * activeMoonLight
+            let overheadDamp = 1.0 - 0.70 * smoothstep(0.25, 0.85, sky.moonDir.y)
+            let moonSunBoost = SIMD3<Float>(0.50, 0.60, 0.84) * activeMoonLight * overheadDamp
             palette.sunColor = simd_mix(palette.sunColor, palette.sunColor * 0.85 + moonSunBoost, SIMD3<Float>(repeating: nightBlend))
-            let moonSkyGlow = SIMD3<Float>(0.026, 0.040, 0.074) * activeMoonLight * nightBlend
+            let moonSkyGlow = SIMD3<Float>(0.012, 0.019, 0.036) * activeMoonLight * nightBlend
             palette.zenithWest  += moonSkyGlow * 0.75
             palette.zenithEast  += moonSkyGlow * 0.75
             palette.horizonWest += moonSkyGlow * 1.15
@@ -268,7 +281,10 @@ public enum GoldenGateSceneBuilder {
             moonIllumination: isCanonicalSunset ? 0.0 : sky.moonIllumination,
             trueSunDir: trueSunWorld,
             sceneTrueSunDir: sceneTrueSunWorld,
-            nightSkyClarity: nightSkyClarity
+            nightSkyClarity: nightSkyClarity,
+            starVisibility: starVisibility,
+            backgroundStarVisibility: backgroundStarVisibility,
+            starTrailFactor: starTrailFactor
         )
     }
 
@@ -442,16 +458,16 @@ public enum GoldenGateSceneBuilder {
             goldenFactor: 0.35
         )
 
-        // 夜晚：无月晴夜保留清晰可见的深蓝夜空、海崖礁石轮廓与旧金山城区微暖夜空辉光；有月夜进一步叠加月银清辉
+        // 夜晚：深邃静谧靛蓝夜空、海崖礁石轮廓与旧金山城区微暖夜空辉光；有月夜进一步叠加银白月辉
         let night = AtmospherePalette(
-            sunColor:     SIMD3<Float>(0.11, 0.14, 0.24),
-            zenithWest:   SIMD3<Float>(0.015, 0.026, 0.062),
-            zenithEast:   SIMD3<Float>(0.020, 0.032, 0.070),
-            horizonWest:  SIMD3<Float>(0.038, 0.056, 0.105),
-            horizonEast:  SIMD3<Float>(0.062, 0.064, 0.102),
-            hazeWarm:     SIMD3<Float>(0.068, 0.076, 0.112),
-            hazeCool:     SIMD3<Float>(0.042, 0.060, 0.098),
-            ambientSky:   SIMD3<Float>(0.105, 0.138, 0.215),
+            sunColor:     SIMD3<Float>(0.055, 0.072, 0.125),
+            zenithWest:   SIMD3<Float>(0.006, 0.011, 0.028),
+            zenithEast:   SIMD3<Float>(0.008, 0.014, 0.032),
+            horizonWest:  SIMD3<Float>(0.015, 0.024, 0.048),
+            horizonEast:  SIMD3<Float>(0.028, 0.028, 0.048),
+            hazeWarm:     SIMD3<Float>(0.030, 0.034, 0.054),
+            hazeCool:     SIMD3<Float>(0.018, 0.026, 0.046),
+            ambientSky:   SIMD3<Float>(0.048, 0.064, 0.105),
             nightFactor:  1.0,
             goldenFactor: 0.0
         )
