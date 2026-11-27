@@ -76,8 +76,6 @@ public final class SonomaMetalRenderer {
     let sheepIndexCount: Int
     let cattleInstanceBuf: MTLBuffer
     let sheepInstanceBuf: MTLBuffer
-    let cattleCount: Int
-    let sheepCount: Int
 
     let hawkVB: MTLBuffer
     let hawkIB: MTLBuffer
@@ -106,9 +104,10 @@ public final class SonomaMetalRenderer {
     private var bloom1: MTLTexture?
     private var bloom2: MTLTexture?
     private var frameSize = SIMD2<Int>(0, 0)
+    private static let maxCattleInstances = 24
+    private static let maxSheepInstances = 18
+    private static let livestockRingSlots = 3
     private var cachedShadowSunDir = SIMD3<Float>(repeating: 99.0)
-    private let maxCattleInstances = 24
-    private let maxSheepInstances = 18
     private var livestockRingSlot = 0
     private var cachedShadowWindTime: Float = -999.0
 
@@ -409,23 +408,19 @@ public final class SonomaMetalRenderer {
 
             let cattleMesh = SonomaLivestockBuilder.buildCattlePrototype()
             let sheepMesh  = SonomaLivestockBuilder.buildSheepPrototype()
-            let initialHerd = SonomaLivestockSimulator.simulate(windTime: 0.0)
-            let maxCattle = 24
-            let maxSheep  = 18
+            let instStride = MemoryLayout<SonomaLivestockInstance>.stride
             guard let cvb = device.makeBuffer(bytes: cattleMesh.vertices, length: max(48, MemoryLayout<SonomaLivestockVertex>.stride * cattleMesh.vertices.count)),
                   let cib = device.makeBuffer(bytes: cattleMesh.indices, length: max(16, MemoryLayout<UInt32>.size * cattleMesh.indices.count)),
                   let shvb = device.makeBuffer(bytes: sheepMesh.vertices, length: max(48, MemoryLayout<SonomaLivestockVertex>.stride * sheepMesh.vertices.count)),
                   let shib = device.makeBuffer(bytes: sheepMesh.indices, length: max(16, MemoryLayout<UInt32>.size * sheepMesh.indices.count)),
-                  let cInst = device.makeBuffer(length: MemoryLayout<SonomaLivestockInstance>.stride * maxCattle * 3, options: .storageModeShared),
-                  let sInst = device.makeBuffer(length: MemoryLayout<SonomaLivestockInstance>.stride * maxSheep * 3, options: .storageModeShared) else {
+                  let cInst = device.makeBuffer(length: instStride * Self.maxCattleInstances * Self.livestockRingSlots, options: .storageModeShared),
+                  let sInst = device.makeBuffer(length: instStride * Self.maxSheepInstances * Self.livestockRingSlots, options: .storageModeShared) else {
                 throw SHRenderError.metalSetup
             }
             cattleVB = cvb; cattleIB = cib; cattleIndexCount = cattleMesh.indices.count
             sheepVB = shvb; sheepIB = shib; sheepIndexCount = sheepMesh.indices.count
             cattleInstanceBuf = cInst
             sheepInstanceBuf = sInst
-            cattleCount = min(initialHerd.cattle.count, maxCattle)
-            sheepCount = min(initialHerd.sheep.count, maxSheep)
 
             let hawks = SonomaFogAndActorsBuilder.buildHawksMesh()
             guard let hvb = device.makeBuffer(bytes: hawks.vertices, length: max(64, MemoryLayout<SonomaHawkVertex>.stride * hawks.vertices.count)),
@@ -617,12 +612,12 @@ public final class SonomaMetalRenderer {
 
         // 更新当前帧草原牧群（牛与羊）漫步、吃草与地形贴地实例缓冲（3 槽环形偏移消除 CPU/GPU 读写竞争）
         let herd = SonomaLivestockSimulator.simulate(windTime: snapshot.windTime)
-        let activeCattleCount = min(herd.cattle.count, min(cattleCount, maxCattleInstances))
-        let activeSheepCount  = min(herd.sheep.count, min(sheepCount, maxSheepInstances))
+        let activeCattleCount = min(herd.cattle.count, Self.maxCattleInstances)
+        let activeSheepCount  = min(herd.sheep.count, Self.maxSheepInstances)
         let instStride = MemoryLayout<SonomaLivestockInstance>.stride
-        let cattleSlotOffset = livestockRingSlot * instStride * maxCattleInstances
-        let sheepSlotOffset  = livestockRingSlot * instStride * maxSheepInstances
-        livestockRingSlot = (livestockRingSlot + 1) % 3
+        let cattleSlotOffset = livestockRingSlot * instStride * Self.maxCattleInstances
+        let sheepSlotOffset  = livestockRingSlot * instStride * Self.maxSheepInstances
+        livestockRingSlot = (livestockRingSlot + 1) % Self.livestockRingSlots
 
         if activeCattleCount > 0 {
             herd.cattle.withUnsafeBytes { raw in
@@ -636,6 +631,25 @@ public final class SonomaMetalRenderer {
                 if let src = raw.baseAddress {
                     memcpy(sheepInstanceBuf.contents().advanced(by: sheepSlotOffset), src, activeSheepCount * instStride)
                 }
+            }
+        }
+
+        func encodeLivestockDraws(_ enc: MTLRenderCommandEncoder) {
+            if activeCattleCount > 0, cattleIndexCount > 0 {
+                enc.setVertexBuffer(cattleVB, offset: 0, index: 1)
+                enc.setVertexBuffer(cattleInstanceBuf, offset: cattleSlotOffset, index: 2)
+                enc.drawIndexedPrimitives(
+                    type: .triangle, indexCount: cattleIndexCount, indexType: .uint32,
+                    indexBuffer: cattleIB, indexBufferOffset: 0, instanceCount: activeCattleCount
+                )
+            }
+            if activeSheepCount > 0, sheepIndexCount > 0 {
+                enc.setVertexBuffer(sheepVB, offset: 0, index: 1)
+                enc.setVertexBuffer(sheepInstanceBuf, offset: sheepSlotOffset, index: 2)
+                enc.drawIndexedPrimitives(
+                    type: .triangle, indexCount: sheepIndexCount, indexType: .uint32,
+                    indexBuffer: sheepIB, indexBufferOffset: 0, instanceCount: activeSheepCount
+                )
             }
         }
 
@@ -691,22 +705,7 @@ public final class SonomaMetalRenderer {
             }
 
             encSh.setRenderPipelineState(shadowLivestockPipeline)
-            if activeCattleCount > 0, cattleIndexCount > 0 {
-                encSh.setVertexBuffer(cattleVB, offset: 0, index: 1)
-                encSh.setVertexBuffer(cattleInstanceBuf, offset: cattleSlotOffset, index: 2)
-                encSh.drawIndexedPrimitives(
-                    type: .triangle, indexCount: cattleIndexCount, indexType: .uint32,
-                    indexBuffer: cattleIB, indexBufferOffset: 0, instanceCount: activeCattleCount
-                )
-            }
-            if activeSheepCount > 0, sheepIndexCount > 0 {
-                encSh.setVertexBuffer(sheepVB, offset: 0, index: 1)
-                encSh.setVertexBuffer(sheepInstanceBuf, offset: sheepSlotOffset, index: 2)
-                encSh.drawIndexedPrimitives(
-                    type: .triangle, indexCount: sheepIndexCount, indexType: .uint32,
-                    indexBuffer: sheepIB, indexBufferOffset: 0, instanceCount: activeSheepCount
-                )
-            }
+            encodeLivestockDraws(encSh)
             encSh.endEncoding()
         }
 
@@ -833,22 +832,7 @@ public final class SonomaMetalRenderer {
         enc1.setRenderPipelineState(livestockPipeline)
         enc1.setFragmentTexture(cloudFogTex, index: 1)
         enc1.setFragmentTexture(shadowDepthTex, index: 3)
-        if activeCattleCount > 0, cattleIndexCount > 0 {
-            enc1.setVertexBuffer(cattleVB, offset: 0, index: 1)
-            enc1.setVertexBuffer(cattleInstanceBuf, offset: cattleSlotOffset, index: 2)
-            enc1.drawIndexedPrimitives(
-                type: .triangle, indexCount: cattleIndexCount, indexType: .uint32,
-                indexBuffer: cattleIB, indexBufferOffset: 0, instanceCount: activeCattleCount
-            )
-        }
-        if activeSheepCount > 0, sheepIndexCount > 0 {
-            enc1.setVertexBuffer(sheepVB, offset: 0, index: 1)
-            enc1.setVertexBuffer(sheepInstanceBuf, offset: sheepSlotOffset, index: 2)
-            enc1.drawIndexedPrimitives(
-                type: .triangle, indexCount: sheepIndexCount, indexType: .uint32,
-                indexBuffer: sheepIB, indexBufferOffset: 0, instanceCount: activeSheepCount
-            )
-        }
+        encodeLivestockDraws(enc1)
 
         // 1E. 白昼乘山谷热气流盘旋的红尾鵟
         if snapshot.hawkVisibility > 0.01, hawkIndexCount > 0 {

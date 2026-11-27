@@ -500,7 +500,7 @@ extension SonomaShaderSource {
             float nz = n.y * s + n.z * c;
             n.y = ny; n.z = nz;
         } else if (part == 4) {
-            float swish = sin(windTime * 2.1 + inst.posAndScale.z * 1.7) * 0.05;
+            float swish = sin(windTime * 2.1 + inst.animAndCoat.z * 17.0) * 0.05;
             p.x += swish * max(0.0, mix(1.10, 0.58, species) - p.y);
         }
 
@@ -597,7 +597,7 @@ extension SonomaShaderSource {
         float hemi = 0.55 + 0.45 * N.y;
         float3 ambient = u.ambientSky.xyz * hemi;
         float wrap = smoothstep(-0.35, 0.85, dot(N, L)) * 0.18;
-        float3 lit = albedo * (ambient + u.sunColor.xyz * (ndotl * shadow * gobo + wrap * gobo));
+        float3 lit = albedo * (ambient + u.sunColor.xyz * (ndotl * shadow + wrap * mix(0.35, 1.0, shadow)) * gobo);
         lit = sh_applyAerialPerspective(lit, in.worldPos, u);
         return float4(max(lit, 0.0), 1.0);
     }

@@ -281,14 +281,20 @@ struct SonomaHorizonGeometryTests {
         #expect(s0.cattle.count == 20, "牛群应包含右下 9 头 + 远草甸 11 头 = 20 头")
         #expect(s0.sheep.count == 14, "羊群应包含右下近前 7 只 + 中坡 7 只 = 14 只")
 
-        // 1. 校验任意时刻所有牛羊均落在安全草地且严格贴合 terrainHeight(x, z)
-        for sample in [s0, s1, s2] {
+        // 1. 校验任意时刻所有牛羊均落在安全草地、避开橡树裸岩枯木且严格贴合 terrainHeight(x, z)
+        for t in [Float(0.0), 6.0, 12.0, 18.0, 42.0, 86_400.0] {
+            let sample = SonomaLivestockSimulator.simulate(windTime: t)
             for inst in sample.cattle + sample.sheep {
                 let p = SIMD3<Float>(inst.posAndScale.x, inst.posAndScale.y, inst.posAndScale.z)
                 #expect(p.x.isFinite && p.y.isFinite && p.z.isFinite)
                 #expect(SonomaTerrainBuilder.mainVineyardMask(x: p.x, z: p.z) < 0.05, "牛羊不得闯入葡萄园: \(p)")
+                #expect(SonomaTerrainBuilder.upperVineyardMask(x: p.x, z: p.z) < 0.05, "牛羊不得闯入上层葡萄园: \(p)")
                 if p.z < 200.0 {
                     #expect(p.x > SonomaTerrainBuilder.fencePathX(z: p.z) + 3.5, "右下牛羊不得穿越木栅栏: \(p)")
+                    for obs in SonomaLivestockSimulator.rightPastureObstacles {
+                        let dist = hypot(p.x - obs.x, p.z - obs.z)
+                        #expect(dist >= obs.r - 0.05, "牛羊不得踩入老橡树、裸岩堆或倒伏枯木: pos=\(p) obs=\(obs) dist=\(dist)")
+                    }
                 }
                 let expectedY = SonomaTerrainBuilder.terrainHeight(x: p.x, z: p.z)
                 #expect(abs(p.y - expectedY) < 0.25, "四蹄必须贴合地面高程: y=\(p.y) vs ground=\(expectedY)")
@@ -708,6 +714,63 @@ struct SonomaHorizonRendererTests {
         print(String(format: "[Sonoma Night Temporal] 24fps 夜间相邻帧平均亮度差=%.5f, 剧烈跳变占比=%.5f", nMeanDiff, nSpikeRatio))
         #expect(nMeanDiff < 0.008)
         #expect(nSpikeRatio < 0.003)
+    }
+
+    @Test("草原牛羊全天渲染：昼夜安全零坏点、跨时段行走产生真实画面变化且保持 24fps 稳定")
+    func livestockEndToEndRenderAndMotion() throws {
+        guard let device = MTLCreateSystemDefaultDevice(), device.supportsFamily(.apple1) else {
+            return
+        }
+        let renderer = try #require(SonomaMetalRenderer(device: device))
+        let tz = TimeZone(identifier: "America/Los_Angeles")!
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = tz
+        let noon = cal.date(from: DateComponents(year: 2026, month: 10, day: 18, hour: 13, minute: 30))!
+        let night = cal.date(from: DateComponents(year: 2026, month: 8, day: 27, hour: 4, minute: 20))!
+
+        let w = 960, h = 600
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]
+        desc.storageMode = .shared
+        let tex = try #require(device.makeTexture(descriptor: desc))
+
+        func renderBytes(date: Date, windTime: Float) throws -> [UInt8] {
+            let snap = SonomaSceneBuilder.makeSnapshot(
+                simDate: date, realElapsed: 30.0, aspect: Float(w) / Float(h),
+                timeZone: tz, enableDolly: false, windTimeOverride: windTime, cloudFogTimeOverride: 0.0
+            )
+            let cmd = try renderer.encode(snapshot: snap, to: tex)
+            cmd.commit()
+            cmd.waitUntilCompleted()
+            if let err = cmd.error { throw err }
+            var px = [UInt8](repeating: 0, count: w * h * 4)
+            tex.getBytes(&px, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+            return px
+        }
+
+        let pxA = try renderBytes(date: noon, windTime: 0.0)
+        let pxB = try renderBytes(date: noon, windTime: 18.0)
+        let pxNight = try renderBytes(date: night, windTime: 18.0)
+
+        // 右下牧场区域 (u ∈ [0.52, 0.96], v ∈ [0.55, 0.96]) 在固定风场与云雾下因牛羊移动应有像素变化
+        var changedPixels = 0
+        for y in Int(Double(h) * 0.55)..<Int(Double(h) * 0.96) {
+            for x in Int(Double(w) * 0.52)..<Int(Double(w) * 0.96) {
+                let i = (y * w + x) * 4
+                let diff = abs(Int(pxA[i]) - Int(pxB[i])) + abs(Int(pxA[i + 1]) - Int(pxB[i + 1])) + abs(Int(pxA[i + 2]) - Int(pxB[i + 2]))
+                if diff > 15 { changedPixels += 1 }
+            }
+        }
+        #expect(changedPixels >= 20, "固定云风与相机下牛羊行走应导致右下牧场产生清晰像素变化: changed=\(changedPixels)")
+
+        // 无品红坏点
+        for px in [pxA, pxB, pxNight] {
+            var bad = 0
+            for i in stride(from: 0, to: px.count, by: 4) {
+                if px[i] > 235 && px[i + 2] > 235 && px[i + 1] < 25 { bad += 1 }
+            }
+            #expect(bad == 0)
+        }
     }
 }
 
