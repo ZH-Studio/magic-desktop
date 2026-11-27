@@ -327,5 +327,221 @@ struct SonomaHorizonRendererTests {
         #expect(meanDiff < 0.008)
         #expect(spikeRatio < 0.003)
     }
+
+    @Test("夜间多季节月相轨位、疏云清晰度、70星表与 24fps 夜间零闪烁验证")
+    func multiSeasonNightVisibilityLunarAndTemporal() throws {
+        // 1. 校验 70 颗 J2000 导航星表 + 2,200 颗背景星野已加载
+        let starMesh = SonomaFogAndActorsBuilder.buildStarFieldMesh()
+        #expect(starMesh.vertices.count >= 2_269 * 4)
+
+        guard let device = MTLCreateSystemDefaultDevice(), device.supportsFamily(.apple1) else {
+            return
+        }
+        let renderer = try #require(SonomaMetalRenderer(device: device))
+        let pst = TimeZone(secondsFromGMT: -8 * 3600)!
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = pst
+
+        func makeDate(_ y: Int, _ m: Int, _ d: Int, _ h: Int, _ min: Int) -> Date {
+            cal.date(from: DateComponents(year: y, month: m, day: d, hour: h, minute: min))!
+        }
+
+        let w = 960, h = 600
+        let aspect = Float(w) / Float(h)
+        let desc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba8Unorm, width: w, height: h, mipmapped: false
+        )
+        desc.usage = [.renderTarget, .shaderRead]
+        desc.storageMode = .shared
+        let tex = try #require(device.makeTexture(descriptor: desc))
+
+        func render(_ snap: SonomaSnapshot) throws -> [UInt8] {
+            let cmd = try renderer.encode(snapshot: snap, to: tex)
+            cmd.commit()
+            cmd.waitUntilCompleted()
+            if let err = cmd.error { throw err }
+            var bytes = [UInt8](repeating: 0, count: w * h * 4)
+            tex.getBytes(&bytes, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+            return bytes
+        }
+
+        func renderCase(_ dt: Date) throws -> (snap: SonomaSnapshot, px: [UInt8]) {
+            let snap = SonomaSceneBuilder.makeSnapshot(
+                simDate: dt, realElapsed: 18.0, aspect: aspect, timeZone: pst, enableDolly: false
+            )
+            return (snap, try render(snap))
+        }
+
+        func regionLuma(_ px: [UInt8], u0: Double, v0: Double, u1: Double, v1: Double) -> Double {
+            let x0 = max(0, min(w - 1, Int(Double(w) * u0)))
+            let x1 = max(x0 + 1, min(w, Int(Double(w) * u1)))
+            let y0 = max(0, min(h - 1, Int(Double(h) * v0)))
+            let y1 = max(y0 + 1, min(h, Int(Double(h) * v1)))
+            var sum = 0.0, count = 0.0
+            for y in y0..<y1 {
+                for x in x0..<x1 {
+                    let i = (y * w + x) * 4
+                    sum += (0.2126 * Double(px[i]) + 0.7152 * Double(px[i + 1]) + 0.0722 * Double(px[i + 2])) / 255.0
+                    count += 1.0
+                }
+            }
+            return sum / max(count, 1.0)
+        }
+
+        func projectDir(_ dir: SIMD3<Float>, snap: SonomaSnapshot) -> (u: Double, v: Double, fDot: Double) {
+            let fDot = Double(simd_dot(dir, snap.cameraForward))
+            let rDot = Double(simd_dot(dir, snap.cameraRight))
+            let uDot = Double(simd_dot(dir, snap.cameraUp))
+            guard fDot > 1e-4 else { return (-1, -1, fDot) }
+            let u = 0.5 + 0.5 * (rDot / fDot) / (Double(snap.tanHalfFovY) * Double(snap.aspect))
+            let v = 0.5 - 0.5 * (uDot / fDot) / Double(snap.tanHalfFovY)
+            return (u, v, fDot)
+        }
+
+        func moonSpotStats(_ px: [UInt8], u: Double, v: Double) -> (peak: Double, coreMean: Double, bright60Count: Int) {
+            let cx = Int(u * Double(w)), cy = Int(v * Double(h))
+            let rBox = 28
+            var peak = 0.0
+            var coreSum = 0.0, coreCnt = 0.0
+            var brightCnt = 0
+            for y in max(0, cy - rBox)...min(h - 1, cy + rBox) {
+                for x in max(0, cx - rBox)...min(w - 1, cx + rBox) {
+                    let dx = x - cx, dy = y - cy
+                    let dist = sqrt(Double(dx * dx + dy * dy))
+                    let i = (y * w + x) * 4
+                    let lum = (0.2126 * Double(px[i]) + 0.7152 * Double(px[i + 1]) + 0.0722 * Double(px[i + 2])) / 255.0
+                    if lum > peak { peak = lum }
+                    if lum > 0.60 { brightCnt += 1 }
+                    if dist <= 12.0 {
+                        coreSum += lum; coreCnt += 1.0
+                    }
+                }
+            }
+            return (peak, coreSum / max(coreCnt, 1.0), brightCnt)
+        }
+
+        func maxOpenSkyCluster(_ px: [UInt8]) -> (max9x9Mean: Double, max17x17Over85: Int) {
+            let xStart = Int(Double(w) * 0.04), xEnd = Int(Double(w) * 0.96)
+            let yStart = Int(Double(h) * 0.02), yEnd = Int(Double(h) * 0.16)
+            var bestMean9 = 0.0
+            var best17 = 0
+            for cy in stride(from: yStart + 8, to: yEnd - 8, by: 3) {
+                for cx in stride(from: xStart + 8, to: xEnd - 8, by: 3) {
+                    var sum9 = 0.0, cnt9 = 0.0
+                    for dy in -4...4 {
+                        for dx in -4...4 {
+                            let i = ((cy + dy) * w + (cx + dx)) * 4
+                            sum9 += (0.2126 * Double(px[i]) + 0.7152 * Double(px[i + 1]) + 0.0722 * Double(px[i + 2])) / 255.0
+                            cnt9 += 1.0
+                        }
+                    }
+                    bestMean9 = max(bestMean9, sum9 / cnt9)
+                    var c17 = 0
+                    for dy in -8...8 {
+                        for dx in -8...8 {
+                            let i = ((cy + dy) * w + (cx + dx)) * 4
+                            let lum = (0.2126 * Double(px[i]) + 0.7152 * Double(px[i + 1]) + 0.0722 * Double(px[i + 2])) / 255.0
+                            if lum > 0.85 { c17 += 1 }
+                        }
+                    }
+                    best17 = max(best17, c17)
+                }
+            }
+            return (bestMean9, best17)
+        }
+
+        let moonless  = try renderCase(makeDate(2026, 10, 10, 23,  0))
+        let spring    = try renderCase(makeDate(2026,  4, 29,  3, 25))
+        let summer    = try renderCase(makeDate(2026,  8, 27,  4, 20))
+        let summerRef = try renderCase(makeDate(2026,  8, 27,  4, 10))
+        let autumn    = try renderCase(makeDate(2026, 10, 22,  1, 54))
+        let winter    = try renderCase(makeDate(2026, 12, 14, 21, 40))
+        let eastern   = try renderCase(makeDate(2026, 12, 23, 23, 30))
+        let noon      = try renderCase(makeDate(2026, 10, 18, 12, 45))
+
+        // 2. 入夜云层疏透 (< 0.25) 与无月晴夜脱离死黑
+        #expect(moonless.snap.cloudDeckCoverage < 0.25, "入夜云层应自动疏透: \(moonless.snap.cloudDeckCoverage)")
+        #expect(moonless.snap.nightFactor > 0.95)
+        #expect(moonless.snap.moonDir.y < 0.0)
+        #expect(moonless.snap.moonIllumination < 0.03)
+
+        let mlVine   = regionLuma(moonless.px, u0: 0.25, v0: 0.55, u1: 0.65, v1: 0.82)
+        let mlForest = regionLuma(moonless.px, u0: 0.04, v0: 0.30, u1: 0.35, v1: 0.60)
+        let mlFog    = regionLuma(moonless.px, u0: 0.58, v0: 0.16, u1: 0.94, v1: 0.38)
+        let mlSky    = regionLuma(moonless.px, u0: 0.04, v0: 0.02, u1: 0.96, v1: 0.16)
+        #expect(mlVine > 0.055 && mlForest > 0.055 && mlFog > 0.15,
+                "无月晴夜主葡萄园/森林/山谷夜雾均应脱离死黑: vine=\(mlVine), forest=\(mlForest), fog=\(mlFog)")
+        #expect(mlSky > 0.12 && mlSky < 0.44,
+                "无月晴夜银河星空清晰但不过曝: sky=\(mlSky)")
+
+        let noonVine = regionLuma(noon.px, u0: 0.25, v0: 0.55, u1: 0.65, v1: 0.82)
+        #expect(noonVine > mlVine * 2.0, "无月夜主葡萄园显著暗于正午: \(mlVine) vs \(noonVine)")
+
+        // 3. 月相联动亮度梯度（无月晴夜 vs 满月/凸月夜地形+森林+谷雾平均亮度 >= +25%）
+        let mlLandMean = (mlVine + mlForest + mlFog) / 3.0
+        for (label, res) in [("Summer_0410", summerRef), ("Summer_0420", summer), ("Spring", spring)] {
+            let vL = regionLuma(res.px, u0: 0.25, v0: 0.55, u1: 0.65, v1: 0.82)
+            let fL = regionLuma(res.px, u0: 0.04, v0: 0.30, u1: 0.35, v1: 0.60)
+            let gL = regionLuma(res.px, u0: 0.58, v0: 0.16, u1: 0.94, v1: 0.38)
+            let meanL = (vL + fL + gL) / 3.0
+            #expect(meanL >= mlLandMean * 1.25, "\(label) 月光加持地形+森林+谷雾均值应亮于无月晴夜 >=25%: \(meanL) vs \(mlLandMean)")
+        }
+
+        // 4. 跨季节月亮真实进入索诺玛上方开阔夜空带 + 投影精准吻合（保留清晰月海反差）
+        for (season, res, minCore) in [
+            ("Spring", spring, 0.60),
+            ("Summer", summer, 0.60),
+            ("Autumn", autumn, 0.60),
+            ("Winter", winter, 0.28)
+        ] {
+            #expect(res.snap.nightFactor > 0.95, "\(season) 应处于深夜")
+            let proj = projectDir(res.snap.moonDir, snap: res.snap)
+            #expect(proj.fDot > 0.5, "\(season) 月亮应位于相机前方: fDot=\(proj.fDot)")
+            #expect(proj.u > 0.05 && proj.u < 0.95 && proj.v > 0.03 && proj.v < 0.155,
+                    "\(season) 月亮应落在索诺玛远山脊上方开阔夜空带: uv=(\(proj.u), \(proj.v))")
+
+            let spot = moonSpotStats(res.px, u: proj.u, v: proj.v)
+            let farSkyU0 = proj.u > 0.50 ? 0.06 : 0.72
+            let farSky = regionLuma(res.px, u0: farSkyU0, v0: 0.03, u1: farSkyU0 + 0.16, v1: 0.14)
+            #expect(spot.peak >= 0.72, "\(season) 投影坐标处月面峰值应明亮: peak=\(spot.peak)")
+            #expect(spot.coreMean >= minCore, "\(season) 投影坐标处月盘核心均值: core=\(spot.coreMean)")
+            #expect(spot.bright60Count >= 140, "\(season) 投影坐标处应存在实体 3D 月面圆盘: cnt=\(spot.bright60Count)")
+            #expect(spot.peak > farSky + 0.32, "\(season) 月面峰值显著高于远方背景夜空: peak=\(spot.peak) vs farSky=\(farSky)")
+            print(String(format: "[Sonoma Season] %@ uv=(%.3f,%.3f) illum=%.3f peak=%.3f core=%.3f cnt60=%d",
+                         season, proj.u, proj.v, res.snap.moonIllumination, spot.peak, spot.coreMean, spot.bright60Count))
+        }
+
+        // 5. 新月与东天区满月视野外不误画假月盘
+        #expect(eastern.snap.moonDir.y > 0.8 && simd_dot(eastern.snap.moonDir, eastern.snap.cameraForward) < 0.0)
+        for (label, res) in [("Moonless", moonless), ("EasternFullMoon", eastern)] {
+            let cl = maxOpenSkyCluster(res.px)
+            #expect(cl.max17x17Over85 < 40, "\(label) 开阔夜空带绝不出现月球尺寸高亮团块: max17x17(>0.85)=\(cl.max17x17Over85)")
+            #expect(cl.max9x9Mean < 0.84, "\(label) 开阔夜空带 9x9 均值低于月盘核心: max9x9=\(cl.max9x9Mean)")
+        }
+
+        // 6. 夜间 24fps 相邻帧时域零闪烁校验（2026-08-27 04:10 PST，含微星/银河/森林/薄云）
+        let nightBase = makeDate(2026, 8, 27, 4, 10)
+        let nf0 = try render(SonomaSceneBuilder.makeSnapshot(simDate: nightBase, realElapsed: 60.0, aspect: aspect, timeZone: pst))
+        let nf1 = try render(SonomaSceneBuilder.makeSnapshot(simDate: nightBase.addingTimeInterval(1.0 / 24.0), realElapsed: 60.0 + 1.0 / 24.0, aspect: aspect, timeZone: pst))
+        var nSumDiff = 0.0
+        var nSpikes = 0
+        var nSamples = 0
+        for y in 0..<h {
+            for x in 0..<w {
+                let i = (y * w + x) * 4
+                let l0 = (0.2126 * Double(nf0[i]) + 0.7152 * Double(nf0[i + 1]) + 0.0722 * Double(nf0[i + 2])) / 255.0
+                let l1 = (0.2126 * Double(nf1[i]) + 0.7152 * Double(nf1[i + 1]) + 0.0722 * Double(nf1[i + 2])) / 255.0
+                let d = abs(l1 - l0)
+                nSumDiff += d
+                if d > 0.14 { nSpikes += 1 }
+                nSamples += 1
+            }
+        }
+        let nMeanDiff = nSumDiff / Double(max(nSamples, 1))
+        let nSpikeRatio = Double(nSpikes) / Double(max(nSamples, 1))
+        print(String(format: "[Sonoma Night Temporal] 24fps 夜间相邻帧平均亮度差=%.5f, 剧烈跳变占比=%.5f", nMeanDiff, nSpikeRatio))
+        #expect(nMeanDiff < 0.008)
+        #expect(nSpikeRatio < 0.003)
+    }
 }
 

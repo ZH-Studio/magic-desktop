@@ -254,4 +254,192 @@ struct GoldenGateRenderTests {
         let tex = try renderer.renderOffscreenPNG(snapshot: sNight, width: 640, height: 360)
         #expect(tex.width == 640)
     }
+
+    @Test("夜间多季节月相轨位、无月晴夜暗部清晰度与视野外无假月盘验证")
+    func multiSeasonNightVisibilityAndLunarTrajectories() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { return }
+        let renderer = try #require(GoldenGateMetalRenderer(device: device))
+        let pst = TimeZone(secondsFromGMT: -8 * 3600)!
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = pst
+
+        func makeDate(_ y: Int, _ m: Int, _ d: Int, _ h: Int, _ min: Int) -> Date {
+            cal.date(from: DateComponents(year: y, month: m, day: d, hour: h, minute: min))!
+        }
+
+        let w = 960, h = 600
+        let aspect = Float(w) / Float(h)
+
+        func luma(_ rgb: SIMD3<Double>) -> Double {
+            0.2126 * rgb.x + 0.7152 * rgb.y + 0.0722 * rgb.z
+        }
+
+        func regionLuma(_ px: [UInt8], x0: Double, x1: Double, y0: Double, y1: Double) -> Double {
+            luma(Self.regionMeanRGB(px, width: w, height: h, x0: x0, x1: x1, y0: y0, y1: y1))
+        }
+
+        func projectDir(_ dir: SIMD3<Float>, snap: GoldenGateSnapshot) -> (u: Double, v: Double, fDot: Double) {
+            let fDot = Double(simd_dot(dir, snap.cameraForward))
+            let rDot = Double(simd_dot(dir, snap.cameraRight))
+            let uDot = Double(simd_dot(dir, snap.cameraUp))
+            guard fDot > 1e-4 else { return (-1, -1, fDot) }
+            let u = 0.5 + 0.5 * (rDot / fDot) / (Double(snap.tanHalfFovY) * Double(snap.aspect))
+            let v = 0.5 - 0.5 * (uDot / fDot) / Double(snap.tanHalfFovY)
+            return (u, v, fDot)
+        }
+
+        func moonSpotStats(_ px: [UInt8], u: Double, v: Double) -> (peak: Double, coreMean: Double, bright60Count: Int) {
+            let cx = Int(u * Double(w)), cy = Int(v * Double(h))
+            let rBox = 24
+            var peak = 0.0
+            var coreSum = 0.0, coreCnt = 0.0
+            var brightCnt = 0
+            for y in max(0, cy - rBox)...min(h - 1, cy + rBox) {
+                for x in max(0, cx - rBox)...min(w - 1, cx + rBox) {
+                    let dx = x - cx, dy = y - cy
+                    let dist = sqrt(Double(dx * dx + dy * dy))
+                    let i = (y * w + x) * 4
+                    let lum = (0.2126 * Double(px[i]) + 0.7152 * Double(px[i + 1]) + 0.0722 * Double(px[i + 2])) / 255.0
+                    if lum > peak { peak = lum }
+                    if lum > 0.60 { brightCnt += 1 }
+                    if dist <= 10.0 {
+                        coreSum += lum; coreCnt += 1.0
+                    }
+                }
+            }
+            return (peak, coreSum / max(coreCnt, 1.0), brightCnt)
+        }
+
+        func maxOpenSkyCluster(_ px: [UInt8]) -> (max9x9Mean: Double, max17x17Over85: Int) {
+            let xStart = Int(Double(w) * 0.04), xEnd = Int(Double(w) * 0.72)
+            let yStart = Int(Double(h) * 0.02), yEnd = Int(Double(h) * 0.42)
+            var bestMean9 = 0.0
+            var best17 = 0
+            for cy in stride(from: yStart + 8, to: yEnd - 8, by: 3) {
+                for cx in stride(from: xStart + 8, to: xEnd - 8, by: 3) {
+                    var sum9 = 0.0, cnt9 = 0.0
+                    for dy in -4...4 {
+                        for dx in -4...4 {
+                            let i = ((cy + dy) * w + (cx + dx)) * 4
+                            sum9 += (0.2126 * Double(px[i]) + 0.7152 * Double(px[i + 1]) + 0.0722 * Double(px[i + 2])) / 255.0
+                            cnt9 += 1.0
+                        }
+                    }
+                    bestMean9 = max(bestMean9, sum9 / cnt9)
+                    var c17 = 0
+                    for dy in -8...8 {
+                        for dx in -8...8 {
+                            let i = ((cy + dy) * w + (cx + dx)) * 4
+                            let lum = (0.2126 * Double(px[i]) + 0.7152 * Double(px[i + 1]) + 0.0722 * Double(px[i + 2])) / 255.0
+                            if lum > 0.85 { c17 += 1 }
+                        }
+                    }
+                    best17 = max(best17, c17)
+                }
+            }
+            return (bestMean9, best17)
+        }
+
+        func renderCase(_ dt: Date) throws -> (snap: GoldenGateSnapshot, px: [UInt8], tex: MTLTexture) {
+            let snap = GoldenGateSceneBuilder.makeSnapshot(
+                simDate: dt, realElapsed: 16.0, aspect: aspect, timeZone: pst, enableDolly: false
+            )
+            let tex = try renderer.renderOffscreenPNG(snapshot: snap, width: w, height: h)
+            return (snap, Self.readPixels(tex), tex)
+        }
+
+        let moonlessDate    = makeDate(2026, 10, 10, 23, 0)
+        let moonlessLowDate = makeDate(2026, 10, 10,  4, 0)
+        let springDate      = makeDate(2026,  4, 29,  3, 25)
+        let summerDate      = makeDate(2026,  8, 27,  4, 10)
+        let autumnDate      = makeDate(2026, 10, 22,  2, 10)
+        let winterDate      = makeDate(2026, 12, 14, 21, 20)
+        let easternDate     = makeDate(2026, 12, 23, 23, 30)
+        let noonDate        = makeDate(2026,  5, 15, 12, 15)
+
+        let moonless    = try renderCase(moonlessDate)
+        let moonlessLow = try renderCase(moonlessLowDate)
+        let spring      = try renderCase(springDate)
+        let summer      = try renderCase(summerDate)
+        let autumn      = try renderCase(autumnDate)
+        let winter      = try renderCase(winterDate)
+        let eastern     = try renderCase(easternDate)
+        let noon        = try renderCase(noonDate)
+
+        // 1. 无月晴夜清晰可见（摆脱死黑）且显著暗于正午白昼，银河不致过曝
+        #expect(moonless.snap.nightFactor > 0.95)
+        #expect(moonless.snap.moonIllumination < 0.03)
+        #expect(moonless.snap.moonDir.y < 0.0)
+        let mlOcean = regionLuma(moonless.px, x0: 0.02, x1: 0.55, y0: 0.55, y1: 0.96)
+        let mlShore = regionLuma(moonless.px, x0: 0.52, x1: 0.92, y0: 0.65, y1: 0.96)
+        let mlHeads = regionLuma(moonless.px, x0: 0.08, x1: 0.52, y0: 0.43, y1: 0.52)
+        let mlSky   = regionLuma(moonless.px, x0: 0.04, x1: 0.55, y0: 0.04, y1: 0.38)
+        #expect(mlOcean > 0.08 && mlShore > 0.08 && mlHeads > 0.08 && mlSky > 0.12 && mlSky < 0.35,
+                "无月晴夜海洋/海岸/山崖/星空应明显脱离死黑且银河不过曝: ocean=\(mlOcean), shore=\(mlShore), heads=\(mlHeads), sky=\(mlSky)")
+
+        let noonHeads = regionLuma(noon.px, x0: 0.08, x1: 0.52, y0: 0.43, y1: 0.52)
+        let noonShore = regionLuma(noon.px, x0: 0.52, x1: 0.92, y0: 0.65, y1: 0.96)
+        #expect(noonHeads > mlHeads * 1.8 && noonShore > mlShore * 1.4,
+                "无月夜远暗于正午白昼: heads \(mlHeads) vs \(noonHeads), shore \(mlShore) vs \(noonShore)")
+
+        // 2. 月相联动亮度梯度：同潮位下满月夜显著亮于无月夜（>= +25%），满月海面整体亮于无月海面，且地平线满月在海崖/波光路均带来 >= +25% 增亮
+        let mlLowAvg = (
+            regionLuma(moonlessLow.px, x0: 0.02, x1: 0.55, y0: 0.55, y1: 0.96) +
+            regionLuma(moonlessLow.px, x0: 0.52, x1: 0.92, y0: 0.65, y1: 0.96) +
+            regionLuma(moonlessLow.px, x0: 0.08, x1: 0.52, y0: 0.43, y1: 0.52)
+        ) / 3.0
+        let summerOcean = regionLuma(summer.px, x0: 0.02, x1: 0.55, y0: 0.55, y1: 0.96)
+        let summerAvg = (
+            summerOcean +
+            regionLuma(summer.px, x0: 0.52, x1: 0.92, y0: 0.65, y1: 0.96) +
+            regionLuma(summer.px, x0: 0.08, x1: 0.52, y0: 0.43, y1: 0.52)
+        ) / 3.0
+        let mlHighAvg = (mlOcean + mlShore + mlHeads) / 3.0
+        let easternAvg = (
+            regionLuma(eastern.px, x0: 0.02, x1: 0.55, y0: 0.55, y1: 0.96) +
+            regionLuma(eastern.px, x0: 0.52, x1: 0.92, y0: 0.65, y1: 0.96) +
+            regionLuma(eastern.px, x0: 0.08, x1: 0.52, y0: 0.43, y1: 0.52)
+        ) / 3.0
+        #expect(summerOcean > mlOcean, "满月海面应亮于无月夜海面: \(summerOcean) vs \(mlOcean)")
+        #expect(summerAvg >= mlLowAvg * 1.25, "同低潮位下夏季满月夜应比无月夜增亮 >=25%: \(summerAvg) vs \(mlLowAvg)")
+        #expect(easternAvg >= mlHighAvg * 1.25, "同高潮位下高空满月夜应比无月夜增亮 >=25%: \(easternAvg) vs \(mlHighAvg)")
+
+        let summerHeads = regionLuma(summer.px, x0: 0.08, x1: 0.52, y0: 0.43, y1: 0.52)
+        let mlGlitter = regionLuma(moonless.px, x0: 0.15, x1: 0.45, y0: 0.53, y1: 0.85)
+        let summerGlitter = regionLuma(summer.px, x0: 0.15, x1: 0.45, y0: 0.53, y1: 0.85)
+        #expect(summerHeads >= mlHeads * 1.25, "夏季满月照亮海崖 >= +25%: \(summerHeads) vs \(mlHeads)")
+        #expect(summerGlitter >= mlGlitter * 1.25, "夏季满月海面波光路 >= +25%: \(summerGlitter) vs \(mlGlitter)")
+
+        // 3. 跨季节月亮真实进入画面 + 3D 方向投影与真实渲染位置严格吻合（保留清晰月海反差）
+        for (season, res, minCore) in [
+            ("Spring", spring, 0.60),
+            ("Summer", summer, 0.60),
+            ("Autumn", autumn, 0.60),
+            ("Winter", winter, 0.24)
+        ] {
+            #expect(res.snap.nightFactor > 0.95, "\(season) 应处于深夜")
+            let proj = projectDir(res.snap.moonDir, snap: res.snap)
+            #expect(proj.fDot > 0.5, "\(season) 月亮应位于相机前方: fDot=\(proj.fDot)")
+            #expect(proj.u > 0.05 && proj.u < 0.72 && proj.v > 0.05 && proj.v < 0.43,
+                    "\(season) 月亮应落在开阔海空内: uv=(\(proj.u), \(proj.v))")
+
+            let spot = moonSpotStats(res.px, u: proj.u, v: proj.v)
+            let farSkyX0 = proj.u > 0.35 ? 0.05 : 0.52
+            let farSky = regionLuma(res.px, x0: farSkyX0, x1: farSkyX0 + 0.14, y0: 0.06, y1: 0.22)
+            #expect(spot.peak >= 0.72, "\(season) 投影坐标处月面峰值应明亮: peak=\(spot.peak)")
+            #expect(spot.coreMean >= minCore, "\(season) 投影坐标处月盘核心均值: core=\(spot.coreMean)")
+            #expect(spot.bright60Count >= 140, "\(season) 投影坐标处应存在实体 3D 月面圆盘而非单像素星点: cnt=\(spot.bright60Count)")
+            #expect(spot.peak > farSky + 0.32, "\(season) 月面峰值显著高于远方背景夜空: peak=\(spot.peak) vs farSky=\(farSky)")
+            print(String(format: "[GG Season] %@ uv=(%.3f,%.3f) illum=%.3f peak=%.3f core=%.3f cnt60=%d",
+                         season, proj.u, proj.v, res.snap.moonIllumination, spot.peak, spot.coreMean, spot.bright60Count))
+        }
+
+        // 4. 地平线下新月（2026-10-10 23:00 PST）与相机背后东天区满月（2026-12-23 23:30 PST）视野外不误画假月盘
+        #expect(eastern.snap.moonDir.y > 0.8 && simd_dot(eastern.snap.moonDir, eastern.snap.cameraForward) < 0.0)
+        for (label, res) in [("Moonless", moonless), ("MoonlessLow", moonlessLow), ("EasternFullMoon", eastern)] {
+            let cl = maxOpenSkyCluster(res.px)
+            #expect(cl.max17x17Over85 < 40, "\(label) 开阔夜空绝不出现月球尺寸高亮团块: max17x17(>0.85)=\(cl.max17x17Over85)")
+            #expect(cl.max9x9Mean < 0.82, "\(label) 开阔夜空 9x9 窗口均值低于月盘核心: max9x9=\(cl.max9x9Mean)")
+        }
+    }
 }
