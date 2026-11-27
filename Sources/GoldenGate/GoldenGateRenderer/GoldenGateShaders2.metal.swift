@@ -272,7 +272,9 @@ fragment float4 gg_ocean_fragment(OceanVOut in [[stage_in]],
     float3 moonDirN    = normalize(u.moonDirAndIllum.xyz);
     float  moonLitFactor = clamp(smoothstep(-0.02, 0.16, moonDirN.y) * u.moonDirAndIllum.w, 0.0, 1.0);
     float  dayLight    = clamp(1.0 - u.timeNightGolden.y * (0.64 - 0.28 * moonLitFactor), 0.36, 1.0);
-    float  sunIrrad    = clamp(dot(float3(0.0, 1.0, 0.0), sunDir) * 0.58 + 0.36, 0.10, 0.95) * dayLight;
+    float  sunIrradDay    = clamp(dot(float3(0.0, 1.0, 0.0), sunDir) * 0.58 + 0.36, 0.10, 0.95) * dayLight;
+    float  moonOceanIrrad = mix(0.22, clamp(dot(float3(0.0, 1.0, 0.0), sunDir) * 0.65 + 0.48, 0.35, 0.95), moonLitFactor) * dayLight;
+    float  sunIrrad       = mix(sunIrradDay, moonOceanIrrad, u.timeNightGolden.y);
 
     // 外海深沉太平洋墨青色 + 近岸海灰青（精准对齐 Apple GG_A_DAY 实拍 RGB [51, 78, 85] 厚重深海质感）
     float  coastalMix   = exp(-waterDepth * 0.35);
@@ -303,8 +305,8 @@ fragment float4 gg_ocean_fragment(OceanVOut in [[stage_in]],
     float specExpWide = mix(95.0,  38.0,  smoothstep(40.0, 900.0, dist));
     float sparkle = 0.30 + 1.05 * gg_noise(in.worldPos.xz * 2.6 + float2(-t * 1.25, t * 0.90));
     float sunSpec = (pow(nh, specExpCore) * 1.65 * sparkle + pow(nh, specExpWide) * 0.085) * waterShadow * reefSpecSuppress;
-    float nightMoonWaveBoost = 1.0 + smoothstep(0.45, 0.95, u.timeNightGolden.y) * moonLitFactor * 0.85;
-    col += u.sunColor.xyz * sunSpec * nightMoonWaveBoost;
+    float nightSpecGate = mix(1.0, moonLitFactor * (1.25 + 0.65 * moonLitFactor), smoothstep(0.35, 0.90, u.timeNightGolden.y));
+    col += u.sunColor.xyz * sunSpec * nightSpecGate;
 
     // 7. 实拍级双层连续流体海沫（100% 随三维波峰同速滚向岸边 + 水下乳化柔雾托底！）：
     float totalFoam = 0.0;

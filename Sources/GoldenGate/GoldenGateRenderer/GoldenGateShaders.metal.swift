@@ -128,7 +128,7 @@ float3 gg_skyAtmosphere(float3 rayDir, constant GGFrameUniforms &u) {
     float3 sunDir = normalize(u.sunDirAndEl.xyz);
     float cosTheta = max(dot(rayDir, sunDir), 0.0);
     float horizonGlow = exp(-max(el, 0.0) * 15.0) * pow(cosTheta, 3.2);
-    float haloNightAtten = mix(1.0, 0.22, u.timeNightGolden.y);
+    float haloNightAtten = mix(1.0, 0.14, u.timeNightGolden.y);
     col += u.sunColor.xyz * (0.12 * horizonGlow * u.timeNightGolden.z);
     col += u.sunColor.xyz * (0.14 * pow(cosTheta, 6.0) * haloNightAtten);
     return col;
@@ -139,8 +139,9 @@ float3 gg_skyColor(float3 rayDir, constant GGFrameUniforms &u) {
     float3 col = gg_skyAtmosphere(rayDir, u);
     float3 sunDir = normalize(u.sunDirAndEl.xyz);
     float cosTheta = max(dot(rayDir, sunDir), 0.0);
+    float dayCoronaMask = 1.0 - smoothstep(0.35, 0.85, u.timeNightGolden.y);
     float haloNightAtten = mix(1.0, 0.22, u.timeNightGolden.y);
-    col += u.sunColor.xyz * ((0.55 * pow(cosTheta, 48.0) + 1.8 * pow(cosTheta, 520.0)) * haloNightAtten);
+    col += u.sunColor.xyz * ((0.55 * pow(cosTheta, 48.0) + 1.8 * pow(cosTheta, 520.0)) * haloNightAtten * dayCoronaMask);
 
     float3 sceneSun = normalize(u.sceneTrueSunDir.xyz);
     if (sceneSun.y > -0.04) {
@@ -153,8 +154,8 @@ float3 gg_skyColor(float3 rayDir, constant GGFrameUniforms &u) {
     float moonIllum = u.moonDirAndIllum.w;
     if (moonDir.y > 0.0 && moonIllum > 0.02) {
         float cosMoon = max(dot(rayDir, moonDir), 0.0);
-        float moonHalo = (0.045 * pow(cosMoon, 16.0) + 0.22 * pow(cosMoon, 180.0))
-                       * 1.45 * moonIllum * smoothstep(0.0, 0.08, moonDir.y) * (0.15 + 0.85 * u.timeNightGolden.y);
+        float moonHalo = (0.024 * pow(cosMoon, 18.0) + 0.085 * pow(cosMoon, 160.0))
+                       * moonIllum * smoothstep(0.0, 0.08, moonDir.y) * (0.15 + 0.85 * u.timeNightGolden.y);
         col += float3(0.42, 0.52, 0.72) * moonHalo;
     }
     return col;
@@ -215,9 +216,9 @@ fragment float4 gg_sky_fragment(SkyVOut in [[stage_in]], constant GGFrameUniform
             float mwProfile = exp(-pow(sinB / bandWidth, 2.0));
 
             // 在连续三维银道向量 (galU, galV, sinB) 上采样星云与大裂隙暗尘埃带（全天球 C∞ 光滑无拉丝！）
-            float2 mwUV1 = float2(galU * 3.8 - galV * 2.9, sinB * 8.2 + galV * 1.4);
-            float2 mwUV2 = float2(galV * 4.1 + galU * 2.7, sinB * 9.0 - galU * 1.3);
-            float starCloud = 0.52 + 0.80 * (0.6 * gg_fbm(mwUV1 * 1.9 + float2(2.1, 0.7)) + 0.4 * gg_fbm(mwUV2 * 2.2));
+            float2 mwUV1 = float2(galU * 5.2 - galV * 3.8, sinB * 5.6 + galV * 1.6);
+            float2 mwUV2 = float2(galV * 5.4 + galU * 3.9, sinB * 6.0 - galU * 1.5);
+            float starCloud = 0.45 + 0.65 * (0.6 * gg_fbm(mwUV1 * 1.9 + float2(2.1, 0.7)) + 0.4 * gg_fbm(mwUV2 * 2.2));
             float fineCloud = gg_noise(mwUV1 * 8.5 + mwUV2 * 4.2);
             float dustRift  = smoothstep(0.36, 0.74, gg_fbm(mwUV2 * 2.8 + float2(5.4, -1.3)))
                             * exp(-pow((sinB - 0.010) / 0.044, 2.0));
@@ -228,12 +229,12 @@ fragment float4 gg_sky_fragment(SkyVOut in [[stage_in]], constant GGFrameUniform
             float  starSand = (dHash > 0.72) ? smoothstep(0.38, 0.05, length(fract(dustGrid) - 0.5)) * fract(dHash * 29.3) : 0.0;
 
             float mwLum = mwProfile * (0.34 + 0.90 * coreBulge + cygnusArm + cassioArm)
-                        * (starCloud * (0.82 + 0.36 * fineCloud) + starSand * 0.95)
-                        * (1.0 - 0.76 * dustRift);
+                        * (starCloud * (0.82 + 0.36 * fineCloud) + starSand * 1.15)
+                        * (1.0 - 0.84 * dustRift);
 
-            float3 outerArmCol = float3(0.068, 0.092, 0.148); // 旋臂年轻蓝白恒星云
-            float3 bulgeWarm   = float3(0.175, 0.132, 0.094); // 银心老年恒星暖金琥珀辉光
-            col += mix(outerArmCol, bulgeWarm, clamp(coreBulge * 1.15 + cygnusArm * 0.35, 0.0, 1.0)) * (mwLum * deepSkyVis * 2.15);
+            float3 outerArmCol = float3(0.044, 0.064, 0.114); // 旋臂年轻蓝白恒星云
+            float3 bulgeWarm   = float3(0.112, 0.082, 0.056); // 银心老年恒星暖金琥珀辉光
+            col += mix(outerArmCol, bulgeWarm, clamp(coreBulge * 1.15 + cygnusArm * 0.35, 0.0, 1.0)) * (mwLum * deepSkyVis * 0.95);
         }
 
         // (b) 仙女座大星系 Andromeda Galaxy M31（J2000 RA=10.685°, Dec=+41.269°，温润渐变核球 + 柔滑倾斜旋涡银盘！）
@@ -319,17 +320,17 @@ fragment float4 gg_sky_fragment(SkyVOut in [[stage_in]], constant GGFrameUniform
                 mare += 0.30 * exp(-((mx - 0.30) * (mx - 0.30) * 14.0 + (my + 0.02) * (my + 0.02) * 15.0)); // 静海 Mare Tranquillitatis
                 mare += 0.24 * exp(-((mx - 0.56) * (mx - 0.56) * 28.0 + (my - 0.14) * (my - 0.14) * 24.0)); // 危海 Mare Crisium
                 float crater = gg_fbm(float2(mx, my) * 6.5 + 3.1);
-                float regolithAlbedo = clamp(1.02 - mare * (0.65 + 0.45 * crater) - (crater - 0.5) * 0.14, 0.42, 1.08);
+                float regolithAlbedo = clamp(1.00 - mare * (0.85 + 0.45 * crater) - (crater - 0.5) * 0.16, 0.34, 1.05);
 
                 // Lommel-Seeliger 无大气风化层球面光照 + 明暗晨昏线环形山微起伏！
                 float sDot = dot(moonN, trueSun);
                 float terminator = smoothstep(-0.045, 0.075, sDot + (crater - 0.5) * 0.06);
                 float lommel = sDot / (max(sDot, 0.0) + mz * 0.55 + 0.08);
-                float litIntensity = terminator * clamp(lommel * 1.45, 0.0, 1.25);
+                float litIntensity = terminator * clamp(lommel * 1.15, 0.0, 0.96);
 
                 // 近地平线低空月亮受大气瑞利消光自然偏暖琥珀金，高空呈清透银白，不触发泛光死白以清晰展现正面月海轮廓！
                 float lowWarm = exp(-max(moonDir.y, 0.0) * 9.0);
-                float3 moonTint = mix(float3(1.28, 1.24, 1.16), float3(1.42, 0.96, 0.52), lowWarm * 0.72);
+                float3 moonTint = mix(float3(0.84, 0.82, 0.78), float3(1.04, 0.72, 0.38), lowWarm * 0.72);
                 float3 litMoon  = moonTint * regolithAlbedo * litIntensity * smoothstep(0.0, 0.04, moonDir.y);
 
                 // 峨眉月/残月暗面微弱地球反照（Earthshine，“新月抱旧月”）与实体遮星
@@ -337,7 +338,7 @@ fragment float4 gg_sky_fragment(SkyVOut in [[stage_in]], constant GGFrameUniform
                 float  edgeAA     = 1.0 - smoothstep(0.90, 1.0, sqrt(r2));
 
                 // 白昼/暮色中月亮暗面融于前方大气散射，夜晚月亮实体压住背后星光
-                float3 baseBehind = gg_skyColor(rd, u) * mix(1.0, 0.35, nightVis);
+                float3 baseBehind = gg_skyColor(rd, u) * mix(1.0, 0.25, nightVis);
                 float3 moonSurface = baseBehind + litMoon + earthshine;
                 col = mix(col, moonSurface, edgeAA);
             }
