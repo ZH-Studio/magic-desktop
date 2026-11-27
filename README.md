@@ -7,8 +7,8 @@
 | 壁纸 | 渲染核心 | 实时联动与视觉特性 |
 |---|---|---|
 | **太阳系（Solar System）** | JPL/Standish 行星根数 + Meeus 月球历算 + 80 张 ASTC 星体贴图 | 按当天真实宇宙日期初始化天体轨道，支持 1x 真实速度至快进观赏，含日冕辉光与土星环 |
-| **金门海岸（Golden Gate）** | 参照 `Golden Gate Sunset` 原片标定的纯程序化 3D Metal 场景 | 1937 铆接钢塔悬索桥与 Fort Point、沉海基座礁石群、太平洋斜交涌浪与随波双层海沫、本地真实时间四段色温日照 + NOAA 四分潮 + 昼行海鸥 + J2000 实时星河与 Meeus 3D 月相 |
-| **索诺玛天际（Sonoma Horizon）** | 参照 `Sonoma Horizon` 航拍标定的真 3D 丘陵与 GPU 实例化森林 | 连绵三叠圆润葡萄园山丘与 78 条真三维葡萄藤垄、海岸红杉/冷杉与秋色加州谷橡树、云隙阳光斑游走、深度软交界半体积峡谷流雾、昼行盘旋红尾鵟与全天日照/晨雾/星夜联动 |
+| **金门海岸（Golden Gate）** | 参照 `Golden Gate Sunset` 原片标定的纯程序化 3D Metal 场景 | 1937 铆接钢塔悬索桥与 Fort Point、沉海基座礁石群、太平洋斜交涌浪与随波双层海沫、慢节奏破晓日出至正午/日落四段色温、NOAA 四分潮、昼行海鸥、J2000 实时星河与西南观星 Meeus 3D 月相 |
+| **索诺玛天际（Sonoma Horizon）** | 参照 `Sonoma Horizon` 航拍标定的真 3D 丘陵与 GPU 实例化森林 | 205m 无人机高空俯瞰连绵三叠葡萄园山丘与 78+ 条真三维葡萄藤垄、海岸红杉/冷杉与秋色加州谷橡树、云隙阳光斑、深度软交界半体积峡谷流雾、昼行红尾鵟、东方破晓朝霞与 J2000 69 星星座/银河/3D 月相 |
 
 ## 架构目录
 
@@ -33,7 +33,7 @@ Sources/
 
 ```bash
 TOOLCHAINS=swift swift build
-TOOLCHAINS=swift swift test   # 68 个自动化测试（天文历算 + Golden 基线 + 三维几何 + 多时段 GPU 光学探针）
+TOOLCHAINS=swift swift test   # 75 个自动化测试（天文历算 + Golden 基线 + 三维几何 + 跨季节月相与多时段 GPU 光学探针）
 ```
 
 若需要重新烘焙「金门海岸」或「索诺玛天际」的离线程序化 ASTC 6×6 PBR 贴图（需安装 `astcenc` 5.x 与 Python `numpy`、`Pillow`）：
@@ -59,7 +59,7 @@ rm -rf /Applications/SolarWallpaper.app && cp -R dist/SolarWallpaper.app /Applic
 launchctl kickstart -k gui/$(id -u)/com.zoyanhui.solarwallpaper.watchdog
 ```
 
-菜单栏控制：切换壁纸 · 暂停 · 性能档（省电按需帧 / 24fps 流畅观赏）· 时间模式（真实时间 / 经典时刻定格 / 1秒=1小时 / 1秒=1天）· 登录时启动 · 设置为屏保 · 退出。
+菜单栏控制：切换壁纸 · 暂停 · 性能档（省电按需帧 / 24fps 流畅观赏）· 时间模式（真实时间 / 经典时刻定格 / 1秒=10分钟 / 1秒=1小时 / 1秒=1天）· 登录时启动 · 设置为屏保 · 退出。
 
 ### 2. 系统动态屏保
 
@@ -82,7 +82,7 @@ launchctl kickstart -k gui/$(id -u)/com.zoyanhui.solarwallpaper.watchdog
 - [ ] 安装后壁纸在所有显示器与所有 Space 立即生效，切换壁纸毫秒级无黑闪
 - [ ] 桌面图标可见、可点击、可框选（壁纸窗口位于桌面图标层之下且忽略鼠标事件）
 - [ ] 显示器休眠再唤醒、合盖开盖或热插拔外接屏后壁纸自动恢复正常
-- [ ] 切换真实时间 / 经典时刻定格 / 1秒=1小时 / 1秒=1天时画面连续过渡零跳变
+- [ ] 切换真实时间 / 经典时刻定格 / 1秒=10分钟 / 1秒=1小时 / 1秒=1天时画面连续过渡零跳变
 - [ ] 菜单栏勾选「设置为屏保」后触发屏保，画面与当前选中壁纸及流速一致
 - [ ] 退出应用后系统原壁纸立即还原
 
