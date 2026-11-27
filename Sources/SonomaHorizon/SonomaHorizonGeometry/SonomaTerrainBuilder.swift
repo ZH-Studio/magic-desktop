@@ -50,10 +50,11 @@ public enum SonomaTerrainBuilder {
         let secondSlope = SonomaNoise.gaussian2D(x, z, cx: 36.0, cz: 238.0, rx: 158.0, rz: 98.0, angle: 0.12)
         h += 63.5 * secondSlope
 
-        // 5. 左中景高耸尖塔红杉山岭
+        // 5. 左中景高耸尖塔红杉山岭（向西延展至左外翼防高空广角视野露底边）
         let leftForestRidge = SonomaNoise.gaussian2D(x, z, cx: -168.0, cz: 222.0, rx: 168.0, rz: 145.0, angle: -0.20)
         let farLeftRidge    = SonomaNoise.gaussian2D(x, z, cx: -330.0, cz: 485.0, rx: 255.0, rz: 255.0, angle: -0.08)
-        h += 76.0 * leftForestRidge + 84.0 * farLeftRidge
+        let outerWestRange  = SonomaNoise.gaussian2D(x, z, cx: -760.0, cz: 820.0, rx: 460.0, rz: 480.0, angle: -0.10)
+        h += 76.0 * leftForestRidge + 84.0 * farLeftRidge + 118.0 * outerWestRange
 
         // 6. 远中景第 3 片三叠平缓草甸（高度 +64m 完整露出三道柔和翠绿草浪，且低于后方蓝色海岸山脉！）
         let meadowWave1 = SonomaNoise.gaussian2D(x, z, cx: -6.0,  cz: 560.0, rx: 195.0, rz: 76.0,  angle: 0.12)
@@ -133,19 +134,19 @@ public enum SonomaTerrainBuilder {
     }
 
     private static func appendNearMidTerrain(into acc: inout SonomaMeshAccumulator) {
-        let nx = 180
-        let nz = 180
+        let nx = 210
+        let nz = 196
 
         func mapX(_ i: Int) -> Float {
             let u = Float(i) / Float(nx) * 2.0 - 1.0
-            let nonLin = u * (0.44 + 0.56 * u * u)
-            return nonLin * 660.0 + 40.0
+            let nonLin = u * (0.28 + 0.72 * u * u)
+            return nonLin * 1160.0 + 40.0
         }
 
         func mapZ(_ j: Int) -> Float {
             let v = Float(j) / Float(nz)
-            let curved = 0.28 * v + 0.72 * v * v
-            return -295.0 + curved * 1675.0
+            let curved = 0.30 * v + 0.70 * v * v
+            return -480.0 + curved * 1860.0
         }
 
         let baseIndex = UInt32(acc.vertices.count)
@@ -194,7 +195,7 @@ public enum SonomaTerrainBuilder {
                 let x = u * halfSpan
                 let rawY = distantMountainHeight(x: x, z: z)
                 let blendNear = SonomaNoise.smoothstep(1320.0, 1620.0, z)
-                let nearY = terrainHeight(x: max(-620, min(700, x)), z: 1360.0)
+                let nearY = terrainHeight(x: max(-1120, min(1200, x)), z: 1360.0)
                 let y = nearY * (1.0 - blendNear) + rawY * blendNear
 
                 let eps: Float = 14.0

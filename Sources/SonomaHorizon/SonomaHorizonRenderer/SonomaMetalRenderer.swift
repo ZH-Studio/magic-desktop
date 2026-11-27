@@ -342,12 +342,12 @@ public final class SonomaMetalRenderer {
             vineIndexCount = vineAcc.indices.count
 
             let forest = SonomaForestBuilder.buildForest()
-            let nearRedwoods = forest.redwoodInstances.filter { $0.posAndScale.z <= 50.0 }
-            let farRedwoods  = forest.redwoodInstances.filter { $0.posAndScale.z > 50.0 }
+            let nearRedwoods = forest.redwoodInstances.filter { $0.posAndScale.z <= -75.0 }
+            let farRedwoods  = forest.redwoodInstances.filter { $0.posAndScale.z > -75.0 }
             let orderedRedwoods = nearRedwoods + farRedwoods
 
-            let nearOaks = forest.oakInstances.filter { $0.posAndScale.z <= 165.0 }
-            let farOaks  = forest.oakInstances.filter { $0.posAndScale.z > 165.0 }
+            let nearOaks = forest.oakInstances.filter { $0.posAndScale.z <= 125.0 }
+            let farOaks  = forest.oakInstances.filter { $0.posAndScale.z > 125.0 }
             let orderedOaks = nearOaks + farOaks
 
             guard let nrvb = device.makeBuffer(bytes: forest.nearRedwoodMesh.vertices, length: MemoryLayout<SonomaVertex>.stride * forest.nearRedwoodMesh.vertices.count),

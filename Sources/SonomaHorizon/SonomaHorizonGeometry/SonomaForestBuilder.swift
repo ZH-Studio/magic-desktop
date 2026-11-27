@@ -611,8 +611,8 @@ public enum SonomaForestBuilder {
         }
 
         var fgSeq: UInt32 = 300
-        for gx in stride(from: Float(-175.0), through: Float(8.0), by: 6.8) {
-            for gz in stride(from: Float(-268.0), through: Float(-122.0), by: 6.8) {
+        for gx in stride(from: Float(-220.0), through: Float(16.0), by: 7.2) {
+            for gz in stride(from: Float(-310.0), through: Float(-122.0), by: 7.2) {
                 fgSeq &+= 1
                 let jx = (SonomaNoise.hash2i(Int32(gx * 2), Int32(gz * 2), seed: 901) - 0.5) * 5.8
                 let jz = (SonomaNoise.hash2i(Int32(gx * 2), Int32(gz * 2), seed: 919) - 0.5) * 5.8
@@ -641,10 +641,10 @@ public enum SonomaForestBuilder {
         var cellSeq: UInt32 = 2000
         while gz <= 1300.0 {
             let stepZ = gz > 560.0 ? baseCell * 1.75 : baseCell
-            let spanX: Float = gz > 480.0 ? 640.0 : 540.0
+            let spanX: Float = gz > 480.0 ? 780.0 : 580.0
             var gx: Float = -spanX
             while gx <= spanX + 90.0 {
-                let stepX = (abs(gx) > 290.0 || gz > 560.0) ? baseCell * 1.65 : baseCell
+                let stepX = (abs(gx) > 290.0 || gz > 560.0) ? baseCell * 1.75 : baseCell
                 cellSeq &+= 1
                 let jx = (SonomaNoise.hash2i(Int32(gx), Int32(gz), seed: 1201) - 0.5) * stepX * 0.88
                 let jz = (SonomaNoise.hash2i(Int32(gx), Int32(gz), seed: 1237) - 0.5) * stepZ * 0.88

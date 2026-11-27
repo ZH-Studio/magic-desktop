@@ -144,18 +144,18 @@ public enum SonomaSceneBuilder {
     ) -> SonomaSnapshot {
         let isCanonical = abs(simDate.timeIntervalSince(canonicalHorizonDate)) < 1.0
 
-        // 1. 240s 周期高空宽阔航拍推进（拉高拉远至索诺玛谷地上空俯瞰整片红杉林海、葡萄园山丘与远山流雾，避免贴脸草树暴露模型感）
+        // 1. 240s 周期高空无人机俯瞰推进（高出主山丘 ~120m、远眺 ~500m，宏阔俯瞰整片红杉林海、三叠葡萄园与峡谷云雾）
         let cyclePeriod: Double = 240.0
         let phase = enableDolly ? (0.5 - 0.5 * cos(2.0 * .pi * realElapsed / cyclePeriod)) : 0.0
         let s = Float(phase)
 
-        let camStart = SIMD3<Float>(-24.0, 134.0, -356.0)
-        let camEnd   = SIMD3<Float>(-12.5, 128.5, -310.0)
+        let camStart = SIMD3<Float>(-28.0, 205.0, -475.0)
+        let camEnd   = SIMD3<Float>(-16.0, 195.0, -420.0)
         let camPos   = simd_mix(camStart, camEnd, SIMD3<Float>(repeating: s))
 
         let yawDeg: Float = 2.2 - s * 1.0
-        let pitchDeg: Float = -6.3 + Float(sin(realElapsed * 0.045)) * 0.04
-        let fovYDeg: Float = 31.2
+        let pitchDeg: Float = -10.0 + Float(sin(realElapsed * 0.045)) * 0.04
+        let fovYDeg: Float = 39.0
 
         let yaw = yawDeg * .pi / 180.0
         let pitch = pitchDeg * .pi / 180.0
