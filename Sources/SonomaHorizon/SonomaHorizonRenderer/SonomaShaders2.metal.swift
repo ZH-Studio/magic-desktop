@@ -436,6 +436,173 @@ extension SonomaShaderSource {
     }
 
     // =========================================================================
+    // Pass 1F: 草原放牧牛羊群（3D 分体关节变形 + 荷斯坦/海福特/安格斯/绵羊毛色 + 太阳阴影）
+    // =========================================================================
+    struct SHLivestockIn {
+        float3 position  [[attribute(0)]];
+        float3 normal    [[attribute(1)]];
+        float4 uvAndPart [[attribute(2)]]; // xy=uv, z=part(0躯干,1/2腿,3颈头,4尾), w=coatMask
+    };
+
+    struct SHLivestockInstance {
+        float4 posAndScale; // xyz=贴地世界坐标, w=体型缩放
+        float4 dirAndGait;  // x=cos(yaw), y=slopePitch, z=sin(yaw), w=gaitPhase
+        float4 animAndCoat; // x=grazeAmount, y=moveSpeedNorm, z=coatVariant, w=species(0牛,1羊)
+    };
+
+    struct SHLivestockVaryings {
+        float4 position [[position]];
+        float3 worldPos;
+        float3 normal;
+        float2 uv;
+        float  coatMask;
+        float  coatVariant;
+        float  species;
+    };
+
+    inline void sh_deformLivestock(
+        SHLivestockIn in,
+        SHLivestockInstance inst,
+        float windTime,
+        thread float3& outWorldPos,
+        thread float3& outWorldNrm
+    ) {
+        float3 p = in.position;
+        float3 n = in.normal;
+        int part = int(round(in.uvAndPart.z));
+        float species = inst.animAndCoat.w;
+        float graze = inst.animAndCoat.x;
+        float moveAmp = inst.animAndCoat.y;
+        float gait = inst.dirAndGait.w;
+
+        if (part == 1 || part == 2) {
+            float pivotY = mix(0.78, 0.44, species);
+            float legSgn = (part == 1) ? 1.0 : -1.0;
+            float ang = sin(gait) * legSgn * moveAmp * 0.28;
+            float c = cos(ang), s = sin(ang);
+            float dy = p.y - pivotY;
+            float zOff = (p.z > 0.0) ? mix(0.42, 0.20, species) : mix(-0.62, -0.28, species);
+            float dz = p.z - zOff;
+            p.y = pivotY + dy * c - dz * s;
+            p.z = zOff   + dy * s + dz * c;
+            float ny = n.y * c - n.z * s;
+            float nz = n.y * s + n.z * c;
+            n.y = ny; n.z = nz;
+        } else if (part == 3) {
+            float3 neckPivot = (species < 0.5) ? float3(0.0, 1.04, 0.64) : float3(0.0, 0.58, 0.32);
+            float nibble = sin(windTime * 2.6 + inst.posAndScale.x * 1.3) * 0.045 * graze;
+            float headPitch = graze * 0.72 + nibble; // 正值绕 X 轴向下俯仰低头吃草
+            float c = cos(headPitch), s = sin(headPitch);
+            float3 rel = p - neckPivot;
+            p.y = neckPivot.y + rel.y * c - rel.z * s;
+            p.z = neckPivot.z + rel.y * s + rel.z * c;
+            float ny = n.y * c - n.z * s;
+            float nz = n.y * s + n.z * c;
+            n.y = ny; n.z = nz;
+        } else if (part == 4) {
+            float swish = sin(windTime * 2.1 + inst.posAndScale.z * 1.7) * 0.05;
+            p.x += swish * max(0.0, mix(1.10, 0.58, species) - p.y);
+        }
+
+        // 缩放并施加沿体纵轴坡度俯仰 (slopePitch: +Z 抬高对应 -X 旋转)
+        p *= inst.posAndScale.w;
+        float pitch = inst.dirAndGait.y;
+        float cp = cos(pitch), sp = sin(pitch);
+        float py = p.y * cp + p.z * sp;
+        float pz = -p.y * sp + p.z * cp;
+        p.y = py; p.z = pz;
+        float ny = n.y * cp + n.z * sp;
+        float nz = -n.y * sp + n.z * cp;
+        n.y = ny; n.z = nz;
+
+        // 偏航旋转至世界朝向 (sinY, 0, cosY) = (dir.z, 0, dir.x)
+        float cy = inst.dirAndGait.x;
+        float sy = inst.dirAndGait.z;
+        outWorldPos = inst.posAndScale.xyz + float3(p.x * cy + p.z * sy, p.y, -p.x * sy + p.z * cy);
+        outWorldNrm = normalize(float3(n.x * cy + n.z * sy, n.y, -n.x * sy + n.z * cy));
+    }
+
+    vertex float4 sh_shadow_livestock_vertex(
+        SHLivestockIn in [[stage_in]],
+        uint iid [[instance_id]],
+        constant SHUniforms& u [[buffer(0)]],
+        device const SHLivestockInstance* instances [[buffer(2)]]
+    ) {
+        float3 wp, wn;
+        sh_deformLivestock(in, instances[iid], u.timeAndFactors.x, wp, wn);
+        return u.lightViewProj * float4(wp, 1.0);
+    }
+
+    vertex SHLivestockVaryings sh_livestock_vertex(
+        SHLivestockIn in [[stage_in]],
+        uint iid [[instance_id]],
+        constant SHUniforms& u [[buffer(0)]],
+        device const SHLivestockInstance* instances [[buffer(2)]]
+    ) {
+        SHLivestockInstance inst = instances[iid];
+        float3 wp, wn;
+        sh_deformLivestock(in, inst, u.timeAndFactors.x, wp, wn);
+        SHLivestockVaryings out;
+        out.position = u.viewProj * float4(wp, 1.0);
+        out.worldPos = wp;
+        out.normal = wn;
+        out.uv = in.uvAndPart.xy;
+        out.coatMask = in.uvAndPart.w;
+        out.coatVariant = inst.animAndCoat.z;
+        out.species = inst.animAndCoat.w;
+        return out;
+    }
+
+    fragment float4 sh_livestock_fragment(
+        SHLivestockVaryings in [[stage_in]],
+        constant SHUniforms& u [[buffer(0)]],
+        texture2d<float> cloudTex  [[texture(1)]],
+        depth2d<float>   shadowTex [[texture(3)]],
+        sampler smp [[sampler(0)]]
+    ) {
+        float3 N = normalize(in.normal);
+        float3 L = normalize(u.sunDirAndFog.xyz);
+        float mask = in.coatMask;
+        float v = in.coatVariant;
+        float3 albedo;
+
+        if (in.species < 0.5) {
+            if (mask > 0.24) {
+                albedo = float3(0.035, 0.030, 0.028); // 深色角、蹄、鼻
+            } else if (mask > 0.08) {
+                albedo = (v < 0.72) ? float3(0.74, 0.72, 0.67) : float3(0.042, 0.035, 0.030);
+            } else if (v < 0.38) {
+                float patchNoise = sh_fbm3(float3(in.uv * 2.2, v * 17.0 + 1.3));
+                float spot = smoothstep(0.46, 0.54, patchNoise);
+                albedo = mix(float3(0.028, 0.028, 0.032), float3(0.76, 0.74, 0.70), spot); // 荷斯坦黑白花奶牛
+            } else if (v < 0.72) {
+                albedo = float3(0.24, 0.085, 0.032); // 海福特栗棕红牛
+            } else {
+                albedo = float3(0.042, 0.034, 0.028); // 安格斯深褐黑牛
+            }
+        } else {
+            if (mask > 0.62) {
+                albedo = float3(0.062, 0.058, 0.055); // 绵羊深炭灰头耳蹄
+            } else {
+                float wool = 0.90 + 0.16 * sh_noise3(float3(in.uv * 6.5, v * 11.0));
+                float3 creamWool = float3(0.72, 0.69, 0.63);
+                float3 greyWool  = float3(0.48, 0.46, 0.44);
+                albedo = mix(creamWool, greyWool, smoothstep(0.75, 0.95, v)) * wool;
+            }
+        }
+
+        float ndotl = max(dot(N, L), 0.0);
+        float shadow = sh_sampleShadow(in.worldPos, N, u, shadowTex);
+        float gobo = sh_cloudGobo(in.worldPos, u, cloudTex, smp);
+        float hemi = 0.55 + 0.45 * N.y;
+        float3 ambient = u.ambientSky.xyz * hemi;
+        float wrap = smoothstep(-0.35, 0.85, dot(N, L)) * 0.18;
+        float3 lit = albedo * (ambient + u.sunColor.xyz * (ndotl * shadow * gobo + wrap * gobo));
+        lit = sh_applyAerialPerspective(lit, in.worldPos, u);
+        return float4(max(lit, 0.0), 1.0);
+    }
+
+    // =========================================================================
     // Pass 2: 面向相机的 365 团三维蓬松体积云雾簇（径向归零零拉丝 + 真实深度软交界！）
     // =========================================================================
     struct SHFogIn {
