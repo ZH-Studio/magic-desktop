@@ -21,7 +21,7 @@ public enum SonomaLivestockSimulator {
         let coatVariant: Float
     }
 
-    // 避让右下牧场 5 棵老谷橡树、18 组风化裸岩聚落与 2 根倒伏红杉枯木（对齐 SonomaForestBuilder / SonomaForegroundDetailBuilder）
+    // 避让右下牧场 5 棵老谷橡树、18 组风化裸岩聚落、2 根倒伏枯木与 2 处高密灌丛核心（对齐 SonomaForestBuilder / SonomaForegroundDetailBuilder）
     public static let rightPastureObstacles: [(x: Float, z: Float, r: Float)] = [
         // 5 棵老谷橡树及低冠基座
         ( 58.0, -68.0, 6.4), ( 71.0, -78.0, 6.8), ( 49.0, -82.0, 5.4),
@@ -33,15 +33,26 @@ public enum SonomaLivestockSimulator {
         (132.0,  -52.0, 6.6), ( 84.0,  -36.0, 5.6), ( 96.0,  -22.0, 5.4),
         ( 52.0, -182.0, 5.5), ( 48.0, -142.0, 5.1), ( 58.0,  -95.0, 5.3),
         ( 66.0,  -48.0, 5.0), ( 74.0,    2.0, 5.4), (154.0,  -94.0, 6.8),
-        // 2 根近景风化倒伏枯木
+        // 2 根近景风化倒伏枯木 + 2 处高灌丛核心
         ( 82.0, -138.0, 4.6), (114.0,  -82.0, 4.2),
+        (122.0,  -16.0, 4.6), (138.0,  -88.0, 4.4),
     ]
 
     private static let herdSpecs: [AnimalSpec] = {
         var specs: [AnimalSpec] = []
+        var placedCenters: [SIMD2<Float>] = []
         var idSeq = 0
 
-        func addGroup(count: Int, species: Float, center: SIMD2<Float>, radius: Float, isFar: Bool, scaleRange: ClosedRange<Float>) {
+        func addGroup(
+            count: Int,
+            species: Float,
+            center: SIMD2<Float>,
+            groupRadius: Float,
+            stepRadius: Float,
+            isFar: Bool,
+            scaleRange: ClosedRange<Float>
+        ) {
+            let minAnchorSpacing: Float = isFar ? 7.5 : (species < 0.5 ? 5.2 : 3.8)
             for k in 0..<count {
                 let h1 = SonomaNoise.hash2i(Int32(idSeq), 11, seed: 6101)
                 let h2 = SonomaNoise.hash2i(Int32(idSeq), 29, seed: 6121)
@@ -50,22 +61,39 @@ public enum SonomaLivestockSimulator {
                 let phase = h2 * cycle + Float(k) * 3.7
                 let scale = scaleRange.lowerBound + h3 * (scaleRange.upperBound - scaleRange.lowerBound)
 
-                // 按黄金角在牧群领地内分散个体锚点，避免同组牛羊扎堆重叠
-                var subCenter = center
-                if k > 0 {
-                    let ringDist = radius * 0.46 * sqrt(Float(k) / Float(max(count - 1, 1)))
-                    let goldenAng = Float(k) * 2.3999632 + species * 1.15
-                    let cand = center + SIMD2<Float>(cos(goldenAng) * ringDist, sin(goldenAng) * ringDist * 0.85)
-                    if isSafePasturePoint(cand, isFarMeadow: isFar) {
-                        subCenter = cand
+                // 为每个个体分配完全位于障碍净空之外的独立安全草地圆盘，使圆盘内任意两点直线漫步天然无穿石且步速悠闲（~0.35-0.65m/s）
+                var chosenAnchor = center
+                for attempt in 0..<96 {
+                    let cand: SIMD2<Float>
+                    if attempt == 0 && k == 0 {
+                        cand = center
+                    } else if attempt < 24 {
+                        let frac = sqrt((Float(k) + 0.5 + Float(attempt) * 0.35) / Float(max(count + 6, 1)))
+                        let rDist = min(groupRadius, frac * groupRadius * 0.92)
+                        let ang = Float(k * 7 + attempt) * 2.3999632 + species * 1.15
+                        cand = center + SIMD2<Float>(cos(ang) * rDist, sin(ang) * rDist * 0.88)
+                    } else {
+                        let u1 = SonomaNoise.hash2i(Int32(idSeq * 131 + attempt), 5, seed: 6163)
+                        let u2 = SonomaNoise.hash2i(Int32(idSeq * 131 + attempt), 19, seed: 6173)
+                        let ang = u1 * 2.0 * .pi
+                        let rDist = sqrt(u2) * groupRadius * 1.15
+                        cand = center + SIMD2<Float>(cos(ang) * rDist, sin(ang) * rDist * 0.90)
+                    }
+
+                    guard isSafeGrazingDisk(center: cand, radius: stepRadius, isFarMeadow: isFar) else { continue }
+                    let tooClose = placedCenters.contains { simd_distance($0, cand) < minAnchorSpacing }
+                    if !tooClose || attempt >= 64 {
+                        chosenAnchor = cand
+                        break
                     }
                 }
+                placedCenters.append(chosenAnchor)
 
                 specs.append(AnimalSpec(
                     id: idSeq,
                     speciesFlag: species,
-                    homeCenter: subCenter,
-                    wanderRadius: radius * 0.82,
+                    homeCenter: chosenAnchor,
+                    wanderRadius: stepRadius,
                     isFarMeadow: isFar,
                     cycleDuration: cycle,
                     phaseOffset: phase,
@@ -77,13 +105,13 @@ public enum SonomaLivestockSimulator {
         }
 
         // 右下牧场西翼牛群 (5)、东翼牛群 (4) + 远中景第 3 叠绿草甸牛群 (11) = 20 头牛
-        addGroup(count: 5,  species: 0.0, center: SIMD2<Float>( 74.0, -88.0), radius: 22.0, isFar: false, scaleRange: 0.92...1.12)
-        addGroup(count: 4,  species: 0.0, center: SIMD2<Float>(124.0, -24.0), radius: 24.0, isFar: false, scaleRange: 0.92...1.10)
-        addGroup(count: 11, species: 0.0, center: SIMD2<Float>(-8.0,  592.0), radius: 48.0, isFar: true,  scaleRange: 0.94...1.14)
+        addGroup(count: 5,  species: 0.0, center: SIMD2<Float>( 74.0, -88.0), groupRadius: 24.0, stepRadius: 3.3, isFar: false, scaleRange: 0.92...1.12)
+        addGroup(count: 4,  species: 0.0, center: SIMD2<Float>(124.0, -28.0), groupRadius: 24.0, stepRadius: 3.3, isFar: false, scaleRange: 0.92...1.10)
+        addGroup(count: 11, species: 0.0, center: SIMD2<Float>(-8.0,  592.0), groupRadius: 52.0, stepRadius: 3.6, isFar: true,  scaleRange: 0.94...1.14)
 
         // 右下牧场近前羊群 (7) + 中坡羊群 (7) = 14 只羊
-        addGroup(count: 7, species: 1.0, center: SIMD2<Float>(68.0, -134.0), radius: 18.0, isFar: false, scaleRange: 0.88...1.10)
-        addGroup(count: 7, species: 1.0, center: SIMD2<Float>(98.0,  -42.0), radius: 20.0, isFar: false, scaleRange: 0.88...1.10)
+        addGroup(count: 7, species: 1.0, center: SIMD2<Float>(68.0, -134.0), groupRadius: 20.0, stepRadius: 2.8, isFar: false, scaleRange: 0.88...1.10)
+        addGroup(count: 7, species: 1.0, center: SIMD2<Float>(98.0,  -42.0), groupRadius: 22.0, stepRadius: 2.8, isFar: false, scaleRange: 0.88...1.10)
 
         return specs
     }()
@@ -124,21 +152,10 @@ public enum SonomaLivestockSimulator {
         let grazeAmount: Float
 
         if u < 0.36 {
-            // 缓步从 p0 走往 p1（五次平滑起停，遇裸岩/树干自动弧形绕行）
+            // 缓步从 p0 走往 p1（五次平滑起停；个体安全草地圆盘内凸性保证全段无障碍穿模与零跳变）
             let s = smootherstep(0.0, 0.36, u)
-            let rawPos = simd_mix(p0, p1, SIMD2<Float>(repeating: s))
-            if spec.isFarMeadow {
-                posXZ = rawPos
-                yaw = yaw01
-            } else {
-                posXZ = deflectAroundObstacles(rawPos)
-                let sPrev = max(0.0, s - 0.025)
-                let sNext = min(1.0, s + 0.025)
-                let pPrev = deflectAroundObstacles(simd_mix(p0, p1, SIMD2<Float>(repeating: sPrev)))
-                let pNext = deflectAroundObstacles(simd_mix(p0, p1, SIMD2<Float>(repeating: sNext)))
-                let tangent = pNext - pPrev
-                yaw = simd_length_squared(tangent) > 1e-5 ? atan2(tangent.x, tangent.y) : yaw01
-            }
+            posXZ = simd_mix(p0, p1, SIMD2<Float>(repeating: s))
+            yaw = yaw01
             moveSpeedNorm = sin(min(1.0, max(0.0, u / 0.36)) * .pi)
             grazeAmount = 0.0
         } else if u < 0.43 {
@@ -172,9 +189,10 @@ public enum SonomaLivestockSimulator {
         let probeHalf: Float = (spec.speciesFlag < 0.5 ? 0.72 : 0.40) * spec.scale
         let pf = posXZ + fwdXZ * probeHalf
         let pb = posXZ - fwdXZ * probeHalf
-        let hFront = SonomaTerrainBuilder.terrainHeight(x: pf.x, z: pf.y)
-        let hBack  = SonomaTerrainBuilder.terrainHeight(x: pb.x, z: pb.y)
-        let groundY = 0.5 * (hFront + hBack) - 0.02
+        let hFront  = SonomaTerrainBuilder.terrainHeight(x: pf.x, z: pf.y)
+        let hBack   = SonomaTerrainBuilder.terrainHeight(x: pb.x, z: pb.y)
+        let hCenter = SonomaTerrainBuilder.terrainHeight(x: posXZ.x, z: posXZ.y)
+        let groundY = max(0.5 * (hFront + hBack) - 0.02, hCenter - 0.14)
         let slopePitch = max(-0.48, min(0.48, atan2(hFront - hBack, 2.0 * probeHalf)))
 
         let stepDist = simd_distance(p0, p1)
@@ -196,12 +214,13 @@ public enum SonomaLivestockSimulator {
 
     private static func waypoint(for spec: AnimalSpec, cycleIndex: Int) -> SIMD2<Float> {
         let seedBase = Int32(truncatingIfNeeded: spec.id &* 97 &+ cycleIndex &* 31)
-        for attempt in 0..<24 {
+        for attempt in 0..<16 {
             let r1 = SonomaNoise.hash2i(seedBase &+ Int32(attempt * 13), 3, seed: 6203)
             let r2 = SonomaNoise.hash2i(seedBase &+ Int32(attempt * 17), 7, seed: 6217)
-            let ang = r1 * 2.0 * .pi
-            let dist = sqrt(r2) * spec.wanderRadius
-            let cand = spec.homeCenter + SIMD2<Float>(cos(ang) * dist, sin(ang) * dist * 0.85)
+            // 相邻周期沿个人草地片区准对向漫步（2.8m..6.8m 悠闲步幅）
+            let ang = Float(spec.id) * 1.91 + Float(cycleIndex) * 2.35 + (r1 - 0.5) * 1.35 + Float(attempt) * 0.45
+            let dist = (0.58 + 0.42 * r2) * spec.wanderRadius
+            let cand = spec.homeCenter + SIMD2<Float>(cos(ang) * dist, sin(ang) * dist * 0.88)
             if isSafePasturePoint(cand, isFarMeadow: spec.isFarMeadow) {
                 return cand
             }
@@ -209,26 +228,28 @@ public enum SonomaLivestockSimulator {
         return spec.homeCenter
     }
 
-    private static func deflectAroundObstacles(_ p: SIMD2<Float>) -> SIMD2<Float> {
-        var out = p
-        for _ in 0..<2 {
+    private static func isSafeGrazingDisk(center: SIMD2<Float>, radius: Float, isFarMeadow: Bool) -> Bool {
+        if !isFarMeadow {
+            if center.x > 160.0 - radius || center.y < -172.0 + radius || center.y > 38.0 - radius { return false }
+            if center.x < SonomaTerrainBuilder.fencePathX(z: center.y) + 5.5 + radius { return false }
             for obs in rightPastureObstacles {
-                let dx = out.x - obs.x
-                let dz = out.y - obs.z
-                let d2 = dx * dx + dz * dz
-                if d2 < obs.r * obs.r {
-                    if d2 > 1e-4 {
-                        let invD = obs.r / sqrt(d2)
-                        out = SIMD2<Float>(obs.x + dx * invD, obs.z + dz * invD)
-                    } else {
-                        out = SIMD2<Float>(obs.x + obs.r, obs.z)
-                    }
-                }
+                let clearR = obs.r + radius + 0.25
+                let dx = center.x - obs.x
+                let dz = center.y - obs.z
+                if dx * dx + dz * dz < clearR * clearR { return false }
             }
-            let minX = SonomaTerrainBuilder.fencePathX(z: out.y) + 5.5
-            if out.x < minX { out.x = minX }
         }
-        return out
+        let probes: [SIMD2<Float>] = [
+            center,
+            center + SIMD2<Float>( radius, 0),
+            center + SIMD2<Float>(-radius, 0),
+            center + SIMD2<Float>(0,  radius),
+            center + SIMD2<Float>(0, -radius),
+        ]
+        for q in probes where !isSafePasturePoint(q, isFarMeadow: isFarMeadow) {
+            return false
+        }
+        return true
     }
 
     private static func isSafePasturePoint(_ p: SIMD2<Float>, isFarMeadow: Bool) -> Bool {
@@ -241,8 +262,7 @@ public enum SonomaLivestockSimulator {
             for obs in rightPastureObstacles {
                 let dx = p.x - obs.x
                 let dz = p.y - obs.z
-                let clearR = obs.r + 0.4
-                if dx * dx + dz * dz < clearR * clearR { return false }
+                if dx * dx + dz * dz < obs.r * obs.r { return false }
             }
         }
 

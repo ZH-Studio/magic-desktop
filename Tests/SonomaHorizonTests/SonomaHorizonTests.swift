@@ -320,6 +320,31 @@ struct SonomaHorizonGeometryTests {
         #expect(movedCount >= 20, "绝大多数牛羊应在 18s~42s 周期内明显在草地走动: moved=\(movedCount)")
         #expect((grazingValues.min() ?? 1.0) < 0.15 && (grazingValues.max() ?? 0.0) > 0.75,
                 "牧群应同时包含抬头走动(≈0)与低头吃草(≈1)状态")
+
+        // 3. 连续步进 120s（Δt = 0.2s）：校验全牧群全程悠闲缓步（无瞬移甩尾、无超速奔跑、全程避开裸岩橡树）
+        let dt: Float = 0.2
+        var prev = SonomaLivestockSimulator.simulate(windTime: 0.0)
+        var maxObservedSpeed: Float = 0.0
+        for step in 1...600 {
+            let t = Float(step) * dt
+            let cur = SonomaLivestockSimulator.simulate(windTime: t)
+            let prevAll = prev.cattle + prev.sheep
+            let curAll = cur.cattle + cur.sheep
+            for i in 0..<curAll.count {
+                let a = SIMD2<Float>(prevAll[i].posAndScale.x, prevAll[i].posAndScale.z)
+                let b = SIMD2<Float>(curAll[i].posAndScale.x, curAll[i].posAndScale.z)
+                let speed = simd_distance(a, b) / dt
+                maxObservedSpeed = max(maxObservedSpeed, speed)
+                if b.y < 200.0 {
+                    for obs in SonomaLivestockSimulator.rightPastureObstacles {
+                        #expect(hypot(b.x - obs.x, b.y - obs.z) >= obs.r - 0.05)
+                    }
+                }
+            }
+            prev = cur
+        }
+        #expect(maxObservedSpeed > 0.30 && maxObservedSpeed < 1.50,
+                "牛羊峰值漫步速度应保持悠闲牧场步速(0.3~1.5m/s)，绝无奔跑或瞬移: maxSpeed=\(maxObservedSpeed)m/s")
     }
 }
 

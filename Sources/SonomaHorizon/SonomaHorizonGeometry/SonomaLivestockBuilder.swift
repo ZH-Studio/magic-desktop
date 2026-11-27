@@ -132,7 +132,7 @@ public enum SonomaLivestockBuilder {
         ]
         for leg in legs {
             appendTaperedLimb(
-                from: SIMD3<Float>(leg.x, 0.44, leg.z),
+                from: SIMD3<Float>(leg.x, 0.50, leg.z),
                 to: SIMD3<Float>(leg.x, 0.00, leg.z),
                 rBase: 0.052, rTip: 0.034, sides: 6,
                 part: leg.part, coatMask: 0.75, vertices: &verts, indices: &idx
