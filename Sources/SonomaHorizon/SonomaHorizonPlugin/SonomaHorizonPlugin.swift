@@ -19,6 +19,8 @@ public final class SonomaHorizonPlugin: WallpaperPlugin {
             ClockOption(id: "horizon", title: "黄金斜阳（经典原片定格）",
                         behavior: .pinned(SonomaSceneBuilder.canonicalHorizonDate),
                         autoPromoteSmooth: false),
+            ClockOption(id: "tenMin", title: "1秒 = 10分钟（柔和延时观景）",
+                        behavior: .scaled(rate: 600), autoPromoteSmooth: true),
             ClockOption(id: "hour", title: "1秒 = 1小时（快进云海/日夜）",
                         behavior: .scaled(rate: 3600), autoPromoteSmooth: true),
             ClockOption(id: "day", title: "1秒 = 1天",
@@ -75,9 +77,12 @@ public final class SonomaHorizonPlugin: WallpaperPlugin {
         if rate >= 40_000 {
             // 1秒 = 1天（86400x 昼夜长延时）：云海与光斑翻涌流淌，红尾鵟与离散星点退场，保留银河与月相轨迹
             return (1.20, 8.5, 0.0, 0.0, 0.0, 0.0)
-        } else if rate >= 100 {
+        } else if rate >= 2_000 {
             // 1秒 = 1小时（3600x 云海延时）：云影与山谷雾明显流动，红尾鵟与杂星退场免飘雪感，仅留温和一等孤星与流转银河
             return (1.35, 4.6, 0.0, 0.28, 0.0, 0.0)
+        } else if rate >= 100 {
+            // 1秒 = 10分钟（600x 柔和延时观景）：红尾鵟保持舒缓盘旋，流云柔和推进，星座清晰可见且天球缓缓移动
+            return (1.18, 2.2, 1.0, 1.0, 0.55, 0.0)
         } else {
             // 真实时间 / 黄金斜阳定格（1x 航拍实拍态）：微风、流云、盘旋红尾鵟与全部真实星空自然呈现
             return (1.0, 1.0, 1.0, 1.0, 1.0, 0.0)

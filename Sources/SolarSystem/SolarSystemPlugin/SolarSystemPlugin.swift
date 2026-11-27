@@ -16,6 +16,7 @@ public final class SolarSystemPlugin: WallpaperPlugin {
         submenuTitle: "时间流速",
         options: [
             ClockOption(id: "real", title: "真实", behavior: .scaled(rate: 1), autoPromoteSmooth: false),
+            ClockOption(id: "tenMin", title: "1秒 = 10分钟", behavior: .scaled(rate: 600), autoPromoteSmooth: true),
             ClockOption(id: "hour", title: "1秒 = 1小时", behavior: .scaled(rate: 3600), autoPromoteSmooth: true),
             ClockOption(id: "day", title: "1秒 = 1天", behavior: .scaled(rate: 86400), autoPromoteSmooth: true),
             ClockOption(id: "week", title: "1秒 = 1周", behavior: .scaled(rate: 604800), autoPromoteSmooth: true),

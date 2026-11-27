@@ -180,30 +180,34 @@ struct GoldenGateRenderTests {
         #expect(ocean.vertices.count > 12_000)
     }
 
-    @Test("时间流速分级运动适配：1x 实拍、3600x 观潮延时与 86400x 长曝光车流光带")
+    @Test("时间流速分级运动适配：1x 实拍、600x 柔和延时、3600x 观潮延时与 86400x 长曝光车流光带")
     func timeScaleMotionAdaptation() throws {
-        let mReal = GoldenGatePlugin.motionTargets(forRate: 1.0)
-        let mHour = GoldenGatePlugin.motionTargets(forRate: 3600.0)
-        let mDay  = GoldenGatePlugin.motionTargets(forRate: 86400.0)
+        let plugin = GoldenGatePlugin()
+        #expect(plugin.clockSpec.options.map(\.id) == ["real", "sunset", "tenMin", "hour", "day"])
+
+        let mReal   = GoldenGatePlugin.motionTargets(forRate: 1.0)
+        let mTenMin = GoldenGatePlugin.motionTargets(forRate: 600.0)
+        let mHour   = GoldenGatePlugin.motionTargets(forRate: 3600.0)
+        let mDay    = GoldenGatePlugin.motionTargets(forRate: 86400.0)
 
         #expect(mReal.birdVisibility == 1.0 && mReal.shipVisibility == 1.0 && mReal.trafficTrail == 0.0)
         #expect(mReal.starVisibility == 1.0 && mReal.backgroundStarVisibility == 1.0 && mReal.starTrailFactor == 0.0)
+        #expect(mTenMin.birdVisibility == 1.0 && mTenMin.shipVisibility == 1.0 && mTenMin.starVisibility == 1.0 && mTenMin.backgroundStarVisibility > 0.4 && mTenMin.backgroundStarVisibility < 0.7)
         #expect(mHour.birdVisibility == 0.0 && mHour.shipVisibility == 1.0 && mHour.maritimeSpeed > 3.0 && mHour.trafficTrail > 0.5)
         #expect(mHour.starVisibility > 0.1 && mHour.starVisibility < 0.45 && mHour.backgroundStarVisibility == 0.0 && mHour.starTrailFactor == 0.0)
         #expect(mDay.birdVisibility == 0.0  && mDay.shipVisibility == 0.0  && mDay.trafficTrail == 1.0)
         #expect(mDay.starVisibility == 0.0  && mDay.backgroundStarVisibility == 0.0 && mDay.starTrailFactor == 0.0)
 
         guard let device = MTLCreateSystemDefaultDevice() else { return }
-        let plugin = GoldenGatePlugin()
         try plugin.prepare(device: device)
 
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 480, height: 270, mipmapped: false)
         desc.usage = [.renderTarget, .shaderRead]
         let tex = try #require(device.makeTexture(descriptor: desc))
 
-        // 连续模拟 1x -> 3600x -> 86400x 流速热切换，验证 Metal 着色器与增量积分器全程零异常完成
+        // 连续模拟 1x -> 600x -> 3600x -> 86400x 流速热切换，验证 Metal 着色器与增量积分器全程零异常完成
         let baseDate = GoldenGateSceneBuilder.canonicalSunsetDate
-        for (step, rate) in [(0, 1.0), (1, 1.0), (2, 3600.0), (3, 3600.0), (4, 86400.0), (5, 86400.0)] {
+        for (step, rate) in [(0, 1.0), (1, 600.0), (2, 3600.0), (3, 3600.0), (4, 86400.0), (5, 86400.0)] {
             let cmd = try plugin.encodeFrame(
                 simDate: baseDate.addingTimeInterval(Double(step) * 600),
                 realElapsed: Double(step) * 0.25,

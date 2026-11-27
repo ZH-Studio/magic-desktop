@@ -165,13 +165,15 @@ struct SonomaHorizonRendererTests {
         let plugin = SonomaHorizonPlugin()
         #expect(plugin.id == "sonoma")
         #expect(plugin.clockSpec.defaultOptionID == "real")
-        #expect(plugin.clockSpec.options.map(\.id) == ["real", "horizon", "hour", "day"])
+        #expect(plugin.clockSpec.options.map(\.id) == ["real", "horizon", "tenMin", "hour", "day"])
 
-        let realTargets = SonomaHorizonPlugin.motionTargets(forRate: 1.0)
-        let hourTargets = SonomaHorizonPlugin.motionTargets(forRate: 3600.0)
-        let dayTargets  = SonomaHorizonPlugin.motionTargets(forRate: 86400.0)
+        let realTargets   = SonomaHorizonPlugin.motionTargets(forRate: 1.0)
+        let tenMinTargets = SonomaHorizonPlugin.motionTargets(forRate: 600.0)
+        let hourTargets   = SonomaHorizonPlugin.motionTargets(forRate: 3600.0)
+        let dayTargets    = SonomaHorizonPlugin.motionTargets(forRate: 86400.0)
 
         #expect(realTargets.hawkVisibility == 1.0 && realTargets.starVisibility == 1.0 && realTargets.backgroundStarVisibility == 1.0 && realTargets.starTrailFactor == 0.0)
+        #expect(tenMinTargets.hawkVisibility == 1.0 && tenMinTargets.cloudFogSpeed > 1.8 && tenMinTargets.starVisibility == 1.0 && tenMinTargets.backgroundStarVisibility > 0.4 && tenMinTargets.backgroundStarVisibility < 0.7)
         #expect(hourTargets.hawkVisibility == 0.0 && hourTargets.cloudFogSpeed > 3.5 && hourTargets.starVisibility > 0.1 && hourTargets.starVisibility < 0.45 && hourTargets.backgroundStarVisibility == 0.0 && hourTargets.starTrailFactor == 0.0)
         #expect(dayTargets.hawkVisibility == 0.0 && dayTargets.cloudFogSpeed > hourTargets.cloudFogSpeed && dayTargets.starVisibility == 0.0 && dayTargets.backgroundStarVisibility == 0.0 && dayTargets.starTrailFactor == 0.0)
     }
