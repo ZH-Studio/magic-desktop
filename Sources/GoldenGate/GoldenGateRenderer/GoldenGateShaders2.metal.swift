@@ -731,12 +731,12 @@ fragment float4 gg_composite_fragment(FSOut in [[stage_in]],
               + bloom2.sample(smp, uv).rgb * 0.20;
     col += bl * float3(1.05, 0.88, 0.72) * 0.40;
 
-    float expScale = mix(0.86, 1.04, u.timeNightGolden.y);
+    float expScale = mix(0.86, 0.98, u.timeNightGolden.y);
     col *= expScale;
     float3 aces = clamp((col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14), 0.0, 1.0);
     if (u.timeNightGolden.y > 0.001) {
         float3 toeCurve = aces / (aces + float3(0.06));
-        aces = mix(aces, max(aces, toeCurve * 0.12), u.timeNightGolden.y * 0.20);
+        aces = mix(aces, max(aces, toeCurve * 0.10), u.timeNightGolden.y * 0.18);
     }
 
     float3 srgb = pow(max(aces, 0.0), float3(1.0 / 1.75));

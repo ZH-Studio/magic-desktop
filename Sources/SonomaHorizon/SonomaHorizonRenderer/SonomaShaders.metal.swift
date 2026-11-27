@@ -291,14 +291,14 @@ enum SonomaShaderSource {
                 float2 mwUV2 = float2(galV * 4.1 + galU * 2.7, sinB * 9.0 - galU * 1.3);
                 float2 dustGrid = (mwUV1 + mwUV2 * 0.73) * 95.0;
                 float  dHash    = sh_hash2(floor(dustGrid));
-                float  starSand = (dHash > 0.72) ? smoothstep(0.22, 0.02, length(fract(dustGrid) - 0.5)) * fract(dHash * 29.3) * u.starMotion.y : 0.0;
+                float  starSand = (dHash > 0.72) ? smoothstep(0.30, 0.03, length(fract(dustGrid) - 0.5)) * fract(dHash * 29.3) * u.starMotion.y : 0.0;
 
                 float mwLum = mwProfile * (0.34 + 0.90 * coreBulge + cygnusArm + cassioArm)
-                            * (starCloud * (0.82 + 0.36 * fineCloud) + starSand * 0.35)
-                            * (1.0 - 0.84 * dustRift);
-                float3 outerArmCol = float3(0.042, 0.062, 0.110);
-                float3 bulgeWarm   = float3(0.105, 0.078, 0.056);
-                col += mix(outerArmCol, bulgeWarm, clamp(coreBulge * 1.15 + cygnusArm * 0.35, 0.0, 1.0)) * (mwLum * deepSkyVis * 0.52);
+                            * (starCloud * (0.82 + 0.36 * fineCloud) + starSand * 0.45)
+                            * (1.0 - 0.82 * dustRift);
+                float3 outerArmCol = float3(0.046, 0.066, 0.112);
+                float3 bulgeWarm   = float3(0.118, 0.088, 0.064);
+                col += mix(outerArmCol, bulgeWarm, clamp(coreBulge * 1.15 + cygnusArm * 0.35, 0.0, 1.0)) * (mwLum * deepSkyVis * 0.80);
             }
 
             // (b) M31 仙女座大星系（倾斜 3.4:1 旋涡银盘 + 尘埃环 + 核球）
@@ -345,14 +345,15 @@ enum SonomaShaderSource {
             float2 sCell = floor(starGrid);
             float2 sFrac = fract(starGrid) - 0.5;
             float  sHash = sh_hash2(sCell);
-            if (sHash > 0.994 && u.starMotion.y > 0.005) {
+            if (sHash > 0.988 && u.starMotion.y > 0.005) {
                 float2 jitter = float2(fract(sHash * 31.7) - 0.5, fract(sHash * 67.3) - 0.5) * 0.52;
                 float  dStar  = length(sFrac - jitter);
                 float  magW   = pow(fract(sHash * 113.1), 2.4);
-                float  twink  = 0.92 + 0.08 * sin(u.timeAndFactors.x * (1.6 + fract(sHash * 19.0) * 2.2) + sHash * 50.0);
-                float  pt     = smoothstep(0.13, 0.015, dStar) * (0.25 + 0.95 * magW) * twink;
+                float  twinkAmp = mix(0.05, 0.18, smoothstep(0.7, 0.99, u.starMotion.y));
+                float  twink  = (1.0 - twinkAmp) + twinkAmp * sin(u.timeAndFactors.x * (1.6 + fract(sHash * 19.0) * 2.2) + sHash * 50.0);
+                float  pt     = smoothstep(0.20, 0.02, dStar) * (0.25 + 0.95 * magW) * twink;
                 float3 stTint = mix(float3(0.82, 0.90, 1.12), float3(1.10, 0.94, 0.78), fract(sHash * 43.9));
-                float3 cubeStar = stTint * pt * 0.45 * u.starMotion.y * nightVis * horizonExtinct * (0.55 + 0.45 * u.trueSunAndClarity.w);
+                float3 cubeStar = stTint * pt * 0.95 * u.starMotion.y * nightVis * horizonExtinct * (0.55 + 0.45 * u.trueSunAndClarity.w);
                 float maxC = max(cubeStar.r, max(cubeStar.g, cubeStar.b));
                 col += cubeStar * min(1.0, 0.76 / max(maxC, 1e-4));
             }

@@ -190,7 +190,7 @@ fragment float4 gg_sky_fragment(SkyVOut in [[stage_in]], constant GGFrameUniform
         col = mix(abyssFloor, col, abyssFade);
     }
     float nightVis = smoothstep(0.08, 0.72, u.timeNightGolden.y);
-    float horizonExtinct = smoothstep(0.025, 0.22, rd.y); // 近地平线真实瑞利大气消光
+    float horizonExtinct = smoothstep(0.010, 0.17, rd.y); // 近地平线真实瑞利大气消光（兼顾璀璨星野与地平大气）
 
     // 1. 夜晚真实宇宙天球：银河系银道带（含大裂隙尘埃带）、仙女座大星系 M31、昴星团 M45 与随地球自转的背景繁星
     if (nightVis > 0.005 && rd.y > 0.002) {
@@ -219,7 +219,7 @@ fragment float4 gg_sky_fragment(SkyVOut in [[stage_in]], constant GGFrameUniform
             // 在连续三维银道向量 (galU, galV, sinB) 上采样星云与大裂隙暗尘埃带（全天球 C∞ 光滑无拉丝！）
             float2 mwUV1 = float2(galU * 5.2 - galV * 3.8, sinB * 5.6 + galV * 1.6);
             float2 mwUV2 = float2(galV * 5.4 + galU * 3.9, sinB * 6.0 - galU * 1.5);
-            float starCloud = 0.45 + 0.65 * (0.6 * gg_fbm(mwUV1 * 1.9 + float2(2.1, 0.7)) + 0.4 * gg_fbm(mwUV2 * 2.2));
+            float starCloud = 0.48 + 0.72 * (0.6 * gg_fbm(mwUV1 * 1.9 + float2(2.1, 0.7)) + 0.4 * gg_fbm(mwUV2 * 2.2));
             float fineCloud = gg_noise(mwUV1 * 8.5 + mwUV2 * 4.2);
             float dustRift  = smoothstep(0.36, 0.74, gg_fbm(mwUV2 * 2.8 + float2(5.4, -1.3)))
                             * exp(-pow((sinB - 0.010) / 0.044, 2.0));
@@ -227,15 +227,15 @@ fragment float4 gg_sky_fragment(SkyVOut in [[stage_in]], constant GGFrameUniform
             // 银河微星沙尘层（高密度细碎恒星颗粒，快进时淡出避免下雪感）
             float2 dustGrid = (mwUV1 + mwUV2 * 0.73) * 95.0;
             float  dHash    = gg_hash(floor(dustGrid));
-            float  starSand = (dHash > 0.72) ? smoothstep(0.22, 0.02, length(fract(dustGrid) - 0.5)) * fract(dHash * 29.3) * u.starMotion.y : 0.0;
+            float  starSand = (dHash > 0.72) ? smoothstep(0.32, 0.04, length(fract(dustGrid) - 0.5)) * fract(dHash * 29.3) * u.starMotion.y : 0.0;
 
             float mwLum = mwProfile * (0.34 + 0.90 * coreBulge + cygnusArm + cassioArm)
-                        * (starCloud * (0.82 + 0.36 * fineCloud) + starSand * 0.35)
-                        * (1.0 - 0.84 * dustRift);
+                        * (starCloud * (0.82 + 0.36 * fineCloud) + starSand * 0.50)
+                        * (1.0 - 0.80 * dustRift);
 
-            float3 outerArmCol = float3(0.044, 0.064, 0.114); // 旋臂年轻蓝白恒星云
-            float3 bulgeWarm   = float3(0.112, 0.082, 0.056); // 银心老年恒星暖金琥珀辉光
-            col += mix(outerArmCol, bulgeWarm, clamp(coreBulge * 1.15 + cygnusArm * 0.35, 0.0, 1.0)) * (mwLum * deepSkyVis * 0.56);
+            float3 outerArmCol = float3(0.050, 0.068, 0.112); // 旋臂年轻蓝白恒星云
+            float3 bulgeWarm   = float3(0.130, 0.098, 0.072); // 银心老年恒星暖金琥珀辉光
+            col += mix(outerArmCol, bulgeWarm, clamp(coreBulge * 1.15 + cygnusArm * 0.35, 0.0, 1.0)) * (mwLum * deepSkyVis * 0.95);
         }
 
         // (b) 仙女座大星系 Andromeda Galaxy M31（J2000 RA=10.685°, Dec=+41.269°，温润渐变核球 + 柔滑倾斜旋涡银盘！）
@@ -283,15 +283,17 @@ fragment float4 gg_sky_fragment(SkyVOut in [[stage_in]], constant GGFrameUniform
         float2 sCell = floor(starGrid);
         float2 sFrac = fract(starGrid) - 0.5;
         float  sHash = gg_hash(sCell);
-        if (sHash > 0.994 && u.starMotion.y > 0.005) {
+        if (sHash > 0.986 && u.starMotion.y > 0.005) {
             float2 jitter = float2(fract(sHash * 31.7) - 0.5, fract(sHash * 67.3) - 0.5) * 0.52;
             float  dStar  = length(sFrac - jitter);
             float  magW   = pow(fract(sHash * 113.1), 2.4);
-            float  twink  = 0.92 + 0.08 * sin(u.timeNightGolden.x * (1.6 + fract(sHash * 19.0) * 2.2) + sHash * 50.0);
-            float  pt     = smoothstep(0.13, 0.015, dStar) * (0.25 + 0.95 * magW) * twink;
+            float  twinkAmp = mix(0.06, 0.22, smoothstep(0.7, 0.99, u.starMotion.y));
+            float  twink  = (1.0 - twinkAmp) + twinkAmp * sin(u.timeNightGolden.x * (1.6 + fract(sHash * 19.0) * 2.2) + sHash * 50.0);
+            float  pt     = smoothstep(0.22, 0.02, dStar) * (0.25 + 0.95 * magW) * twink;
             float3 stTint = mix(float3(0.82, 0.90, 1.12), float3(1.10, 0.94, 0.78), fract(sHash * 43.9));
-            float3 cubeStar = stTint * pt * 0.45 * u.starMotion.y * nightVis * horizonExtinct * (0.55 + 0.45 * u.trueSunAndClarity.w);
-            col += min(cubeStar, float3(0.76));
+            float3 cubeStar = stTint * pt * 1.28 * u.starMotion.y * nightVis * horizonExtinct * (0.55 + 0.45 * u.trueSunAndClarity.w);
+            float  maxC = max(cubeStar.r, max(cubeStar.g, cubeStar.b));
+            col += cubeStar * min(1.0, 1.05 / max(maxC, 1e-4));
         }
     }
 
@@ -332,7 +334,7 @@ fragment float4 gg_sky_fragment(SkyVOut in [[stage_in]], constant GGFrameUniform
 
                 // 近地平线低空月亮受大气瑞利消光自然偏暖琥珀金，高空呈清透银白，不触发泛光死白以清晰展现正面月海轮廓！
                 float lowWarm = exp(-max(moonDir.y, 0.0) * 9.0);
-                float3 moonTint = mix(float3(0.96, 0.94, 0.88), float3(1.16, 0.80, 0.42), lowWarm * 0.72);
+                float3 moonTint = mix(float3(1.02, 1.00, 0.94), float3(1.22, 0.84, 0.44), lowWarm * 0.72);
                 float3 litMoon  = moonTint * regolithAlbedo * litIntensity * smoothstep(0.0, 0.04, moonDir.y);
 
                 // 峨眉月/残月暗面微弱地球反照（Earthshine，“新月抱旧月”）与实体遮星
@@ -435,7 +437,7 @@ vertex StarVOut gg_star_vertex(GGActorVertexIn in [[stage_in]], constant GGFrame
     }
 
     // 大气消光与低空湍流闪烁（快进倍率自动渐隐暗星且关闭闪烁，仅保留柔和一等主星避免飘雪感）
-    float extinct = smoothstep(0.02, 0.20, worldDir.y);
+    float extinct = smoothstep(0.008, 0.18, worldDir.y);
     float brightWeight = smoothstep(2.2, 0.9, vMag);
     float starMotionFade = pow(max(starVis, 0.0), 1.0 + 3.0 * (1.0 - brightWeight));
     float twinkleMix = min(1.0 - smoothstep(0.05, 0.3, u.starMotion.z), smoothstep(0.2, 0.8, u.starMotion.y));

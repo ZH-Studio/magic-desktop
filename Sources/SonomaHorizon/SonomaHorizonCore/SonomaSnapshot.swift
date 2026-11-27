@@ -368,9 +368,9 @@ public enum SonomaSceneBuilder {
         solarDir: SIMD3<Float>,
         isCanonical: Bool
     ) -> AtmospherePalette {
-        // 1. 静谧星夜基准（深邃静谧靛蓝夜色，兼顾山脊与地形轮廓辨识度）
+        // 1. 静谧星夜基准（深邃天顶反差，兼顾山脊与地形轮廓辨识度）
         let nightSun   = SIMD3<Float>(0.052, 0.070, 0.118)
-        let nightZen   = SIMD3<Float>(0.005, 0.010, 0.026)
+        let nightZen   = SIMD3<Float>(0.004, 0.008, 0.022)
         let nightHorW  = SIMD3<Float>(0.013, 0.021, 0.044)
         let nightHorE  = SIMD3<Float>(0.010, 0.017, 0.036)
         let nightHazeW = SIMD3<Float>(0.016, 0.024, 0.048)

@@ -620,11 +620,11 @@ extension SonomaShaderSource {
 
         // 宽动态单反 HDR 胶片曲线 + 夜间适中暗适应曝光/暗部趾保护 + 原片温暖奶油金分色调色
         float night = u.timeAndFactors.z;
-        float expScale = mix(1.14, 1.22, night);
+        float expScale = mix(1.14, 1.18, night);
         float3 mapped = sh_acesFilm(combined * expScale);
         if (night > 0.001) {
             float3 toeCurve = mapped / (mapped + float3(0.055));
-            mapped = mix(mapped, max(mapped, toeCurve * 0.10), night * 0.18);
+            mapped = mix(mapped, max(mapped, toeCurve * 0.09), night * 0.16);
         }
         float luma = dot(mapped, float3(0.2126, 0.7152, 0.0722));
         float3 warmHighlightTint = float3(1.045, 0.995, 0.915);

@@ -458,13 +458,13 @@ public enum GoldenGateSceneBuilder {
             goldenFactor: 0.35
         )
 
-        // 夜晚：深邃静谧靛蓝夜空、海崖礁石轮廓与旧金山城区微暖夜空辉光；有月夜进一步叠加银白月辉
+        // 夜晚：深邃静谧靛蓝天顶反差、清晰海岸礁石轮廓与旧金山城区微暖夜空辉光；有月夜进一步叠加银白月辉
         let night = AtmospherePalette(
             sunColor:     SIMD3<Float>(0.055, 0.072, 0.125),
-            zenithWest:   SIMD3<Float>(0.006, 0.011, 0.028),
-            zenithEast:   SIMD3<Float>(0.008, 0.014, 0.032),
-            horizonWest:  SIMD3<Float>(0.015, 0.024, 0.048),
-            horizonEast:  SIMD3<Float>(0.028, 0.028, 0.048),
+            zenithWest:   SIMD3<Float>(0.004, 0.008, 0.022),
+            zenithEast:   SIMD3<Float>(0.006, 0.010, 0.026),
+            horizonWest:  SIMD3<Float>(0.014, 0.022, 0.045),
+            horizonEast:  SIMD3<Float>(0.026, 0.026, 0.046),
             hazeWarm:     SIMD3<Float>(0.030, 0.034, 0.054),
             hazeCool:     SIMD3<Float>(0.018, 0.026, 0.046),
             ambientSky:   SIMD3<Float>(0.048, 0.064, 0.105),
