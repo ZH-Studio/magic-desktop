@@ -489,8 +489,8 @@ enum SonomaShaderSource {
             pos.x += sin(u.timeAndFactors.x * 1.15 + pos.x * 0.16 + pos.z * 0.11) * 0.045 * flex;
         } else if (mat == 14u && in.ao > 0.55) {
             float wave = sin(u.timeAndFactors.x * 0.85 + pos.x * 0.09 + pos.z * 0.07);
-            pos.x += wave * 0.036;
-            pos.z += cos(u.timeAndFactors.x * 0.72 + pos.z * 0.11) * 0.024;
+            pos.x += wave * 0.006;
+            pos.z += cos(u.timeAndFactors.x * 0.72 + pos.z * 0.11) * 0.004;
         }
 
         out.position = u.viewProj * float4(pos, 1.0);

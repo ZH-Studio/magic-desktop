@@ -165,9 +165,9 @@ extension SonomaShaderSource {
             rotPos += twigJitter * (hScale * 0.065);
         }
 
-        // 树根严格锚定不动，树梢微风幅度收敛至自然轻柔尺度 (0.12m)
+        // 树根严格锚定不动，树梢微风幅度收敛至远距航拍自然尺度 (0.065m)
         float hNorm = clamp(in.position.y, 0.0, 1.0);
-        float swayAmp = hNorm * hNorm * inst.windAndOcc.y * 0.12;
+        float swayAmp = hNorm * hNorm * inst.windAndOcc.y * 0.065;
         float gust = 0.84 + 0.16 * sin(u.timeAndFactors.x * 0.35 + inst.posAndScale.z * 0.012);
         float wPhase = u.timeAndFactors.x * 0.95 + inst.windAndOcc.x + inst.posAndScale.x * 0.025;
         rotPos.x += sin(wPhase) * swayAmp * gust;

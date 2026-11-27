@@ -220,13 +220,13 @@ public enum SonomaForegroundDetailBuilder {
                 let species = SonomaNoise.fbm2D(px * 0.022 + 1.7, pz * 0.022 - 2.3, octaves: 3, seed: 4201)
                 let jitterSp = min(0.96, max(0.02, species + (r1 - 0.5) * 0.22))
                 let bladeH: Float = (jitterSp > 0.28 && jitterSp < 0.62)
-                    ? (0.52 + r2 * 0.45)
-                    : (0.36 + r2 * 0.38)
+                    ? (0.24 + r2 * 0.16)
+                    : (0.18 + r2 * 0.14)
 
                 appendGrassTuft(
                     x: px, z: pz,
                     height: bladeH,
-                    spread: 0.52 + r1 * 0.36,
+                    spread: 0.28 + r1 * 0.14,
                     speciesVariant: jitterSp,
                     seed: grassSeq,
                     into: &acc
@@ -247,8 +247,8 @@ public enum SonomaForegroundDetailBuilder {
 
                 appendGrassTuft(
                     x: px, z: pz,
-                    height: 0.42 + r2 * 0.48,
-                    spread: 0.45 + r1 * 0.28,
+                    height: 0.20 + r2 * 0.16,
+                    spread: 0.26 + r1 * 0.14,
                     speciesVariant: min(0.92, r2 * 0.88),
                     seed: grassSeq,
                     into: &acc
@@ -279,7 +279,7 @@ public enum SonomaForegroundDetailBuilder {
             let sideDir = SIMD3<Float>(-sa, 0, ca)
 
             let bH = height * (0.78 + 0.42 * SonomaNoise.hash2i(Int32(seed), Int32(b + 9), seed: 4441))
-            let halfBaseW: Float = 0.13 + spread * 0.14
+            let halfBaseW: Float = 0.06 + spread * 0.06
             let center = SIMD3<Float>(x, groundY, z) + outDir * (spread * 0.22)
 
             let p0 = center - sideDir * halfBaseW
