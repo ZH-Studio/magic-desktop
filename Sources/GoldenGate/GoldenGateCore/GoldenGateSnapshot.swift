@@ -230,17 +230,17 @@ public enum GoldenGateSceneBuilder {
         if palette.nightFactor > 0.05 && !isCanonicalSunset {
             // 无月晴夜保持深邃靛蓝夜空与清晰海岸礁石轮廓；月升起后随真实月相与仰角叠加适度清冷银白月辉（高仰角适度收束防宛如白昼）
             let nightBlend = smoothstep(0.25, 0.95, palette.nightFactor)
-            let overheadDamp = 1.0 - 0.70 * smoothstep(0.25, 0.85, sky.moonDir.y)
-            let moonSunBoost = SIMD3<Float>(0.50, 0.60, 0.84) * activeMoonLight * overheadDamp
-            palette.sunColor = simd_mix(palette.sunColor, palette.sunColor * 0.85 + moonSunBoost, SIMD3<Float>(repeating: nightBlend))
-            let moonSkyGlow = SIMD3<Float>(0.012, 0.019, 0.036) * activeMoonLight * nightBlend
-            palette.zenithWest  += moonSkyGlow * 0.75
-            palette.zenithEast  += moonSkyGlow * 0.75
-            palette.horizonWest += moonSkyGlow * 1.15
-            palette.horizonEast += moonSkyGlow * 1.05
-            palette.hazeWarm    += moonSkyGlow * 0.85
-            palette.hazeCool    += moonSkyGlow * 0.95
-            palette.ambientSky  += moonSkyGlow * 1.45
+            let overheadDamp = 1.0 - 0.58 * smoothstep(0.25, 0.85, sky.moonDir.y)
+            let moonSunBoost = SIMD3<Float>(0.94, 1.10, 1.48) * activeMoonLight * overheadDamp
+            palette.sunColor = simd_mix(palette.sunColor, palette.sunColor + moonSunBoost, SIMD3<Float>(repeating: nightBlend))
+            let moonSkyGlow = SIMD3<Float>(0.014, 0.022, 0.042) * activeMoonLight * nightBlend
+            palette.zenithWest  += moonSkyGlow * 0.60
+            palette.zenithEast  += moonSkyGlow * 0.60
+            palette.horizonWest += moonSkyGlow * 1.02
+            palette.horizonEast += moonSkyGlow * 0.96
+            palette.hazeWarm    += moonSkyGlow * 1.08
+            palette.hazeCool    += moonSkyGlow * 1.30
+            palette.ambientSky  += moonSkyGlow * 2.95
         }
         let nightSkyClarity: Float = 1.0 - 0.36 * activeMoonLight
 
@@ -453,21 +453,21 @@ public enum GoldenGateSceneBuilder {
             horizonEast:  isSunrise ? SIMD3<Float>(0.62, 0.26, 0.22)    : SIMD3<Float>(0.06, 0.08, 0.15),
             hazeWarm:     isSunrise ? SIMD3<Float>(0.34, 0.18, 0.16)    : SIMD3<Float>(0.36, 0.15, 0.11),
             hazeCool:     SIMD3<Float>(0.04, 0.06, 0.12),
-            ambientSky:   SIMD3<Float>(0.07, 0.095, 0.165),
+            ambientSky:   SIMD3<Float>(0.106, 0.140, 0.218),
             nightFactor:  0.52,
             goldenFactor: 0.45
         )
 
         // 夜晚：深邃静谧靛蓝天顶反差、清晰海岸礁石轮廓与旧金山城区微暖夜空辉光；有月夜进一步叠加银白月辉
         let night = AtmospherePalette(
-            sunColor:     SIMD3<Float>(0.055, 0.072, 0.125),
+            sunColor:     SIMD3<Float>(0.122, 0.158, 0.252),
             zenithWest:   SIMD3<Float>(0.004, 0.008, 0.022),
             zenithEast:   SIMD3<Float>(0.006, 0.010, 0.026),
             horizonWest:  SIMD3<Float>(0.014, 0.022, 0.045),
             horizonEast:  SIMD3<Float>(0.026, 0.026, 0.046),
-            hazeWarm:     SIMD3<Float>(0.030, 0.034, 0.054),
-            hazeCool:     SIMD3<Float>(0.018, 0.026, 0.046),
-            ambientSky:   SIMD3<Float>(0.048, 0.064, 0.105),
+            hazeWarm:     SIMD3<Float>(0.036, 0.046, 0.072),
+            hazeCool:     SIMD3<Float>(0.026, 0.038, 0.064),
+            ambientSky:   SIMD3<Float>(0.100, 0.132, 0.210),
             nightFactor:  1.0,
             goldenFactor: 0.0
         )
