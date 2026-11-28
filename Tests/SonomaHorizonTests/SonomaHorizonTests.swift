@@ -415,6 +415,26 @@ struct SonomaHorizonGeometryTests {
             }
         }
         #expect(fadedNearTreelineCount >= 5, "临近林缘归隐末段 (w > 0.82) 应触发单实例柔和淡隐编码: count=\(fadedNearTreelineCount)")
+
+        // 连续步进 60s（Δt = 0.05s 近似单帧，sunElevationDeg = 1.2°）：校验归牧途中跨周期边界 (u: 1 -> 0) 步态相位模 2π 连续、无单帧腿角闪跳
+        var prevCommute = SonomaLivestockSimulator.simulate(
+            windTime: 0.0, sunElevationDeg: 1.2, walkCommute: true, isMorning: false
+        )
+        for step in 1...1200 {
+            let curCommute = SonomaLivestockSimulator.simulate(
+                windTime: Float(step) * 0.05, sunElevationDeg: 1.2, walkCommute: true, isMorning: false
+            )
+            let prevAll = prevCommute.cattle + prevCommute.sheep
+            let curAll = curCommute.cattle + curCommute.sheep
+            #expect(prevAll.count == curAll.count)
+            for i in 0..<curAll.count {
+                let prevGait = prevAll[i].dirAndGait.w
+                let curGait = curAll[i].dirAndGait.w
+                #expect(abs(sin(curGait) - sin(prevGait)) < 0.35,
+                        "归牧途中跨周期步态 sin(gait) 不得发生单帧跳变: step=\(step) idx=\(i)")
+            }
+            prevCommute = curCommute
+        }
     }
 }
 

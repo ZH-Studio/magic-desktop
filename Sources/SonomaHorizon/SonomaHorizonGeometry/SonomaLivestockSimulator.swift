@@ -21,6 +21,7 @@ public enum SonomaLivestockSimulator {
         let coatVariant: Float
         let shelterMid: SIMD2<Float>
         let shelterTarget: SIMD2<Float>
+        let shelterCurveLen: Float
         let commuteElLow: Float
         let commuteElSpan: Float
     }
@@ -99,6 +100,7 @@ public enum SonomaLivestockSimulator {
                     isFar: isFar,
                     seedId: idSeq
                 )
+                let shelterCurveLen = simd_distance(chosenAnchor, corridor.mid) + simd_distance(corridor.mid, corridor.target)
                 // 质数步长均匀置换 34 个个体仰角槽位，使各片区牛羊在 [-2.00°, +4.50°] 窗口内自然分批错峰归圈/出栏
                 let permSlot = (idSeq * 11) % 34
                 let slotNorm = (Float(permSlot) + 0.15 + 0.70 * h2) / 34.0
@@ -116,6 +118,7 @@ public enum SonomaLivestockSimulator {
                     coatVariant: h1,
                     shelterMid: corridor.mid,
                     shelterTarget: corridor.target,
+                    shelterCurveLen: shelterCurveLen,
                     commuteElLow: commuteElLow,
                     commuteElSpan: 1.15
                 ))
@@ -232,9 +235,9 @@ public enum SonomaLivestockSimulator {
         }
 
         let stepDist = simd_distance(p0, p1)
-        let walkProgress = min(1.0, max(0.0, u / 0.36))
         let strideFreq: Float = spec.speciesFlag < 0.5 ? 3.2 : 4.8
-        let dayGaitPhase = Float(cycleIdx & 1023) * 12.0 + walkProgress * stepDist * strideFreq
+        let cycleTurns = max(1.0, (stepDist * strideFreq / (2.0 * .pi)).rounded())
+        let dayGaitPhase = smootherstep(0.0, 0.36, u) * cycleTurns * 2.0 * .pi
 
         let posXZ: SIMD2<Float>
         let yaw: Float
@@ -261,8 +264,7 @@ public enum SonomaLivestockSimulator {
             moveSpeedNorm = dayMoveSpeedNorm + (commuteSpeed - dayMoveSpeedNorm) * SonomaNoise.smoothstep(0.0, 0.06, w)
             grazeAmount = dayGrazeAmount * (1.0 - SonomaNoise.smoothstep(0.0, 0.06, w))
 
-            let approxCurveLen = simd_distance(spec.homeCenter, spec.shelterMid) + simd_distance(spec.shelterMid, spec.shelterTarget)
-            let signedArc = (isMorning ? -s : s) * approxCurveLen * strideFreq
+            let signedArc = (isMorning ? -s : s) * spec.shelterCurveLen * strideFreq
             gaitPhase = dayGaitPhase + signedArc
             opacity = w > 0.82 ? (1.0 - SonomaNoise.smoothstep(0.82, 1.0, w)) : 1.0
         } else {
