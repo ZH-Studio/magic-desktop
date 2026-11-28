@@ -32,7 +32,7 @@ enum SonomaShaderSource {
         float4   hazeCool;
         float4   ambientSky;
         float4   sceneTrueSunDir;  // 与 GGFrameUniforms 布局对齐保留字段
-        float4   starMotion;       // x=starVisibility, y=backgroundStarVisibility, z=starTrailFactor, w=0
+        float4   starMotion;       // x=starVisibility, y=backgroundStarVisibility, z=starTrailFactor, w=livestockVisibility
     };
 
     struct SHVertexIn {

@@ -529,8 +529,14 @@ extension SonomaShaderSource {
         constant SHUniforms& u [[buffer(0)]],
         device const SHLivestockInstance* instances [[buffer(2)]]
     ) {
+        SHLivestockInstance inst = instances[iid];
+        float species = (inst.animAndCoat.w >= 0.95) ? 1.0 : 0.0;
+        float instOpacity = clamp(1.0 - (inst.animAndCoat.w - species) / 0.90, 0.0, 1.0);
+        if (instOpacity < 0.25) {
+            return float4(2.0, 2.0, 2.0, 1.0);
+        }
         float3 wp, wn;
-        sh_deformLivestock(in, instances[iid], u.timeAndFactors.x, wp, wn);
+        sh_deformLivestock(in, inst, u.timeAndFactors.x, wp, wn);
         return u.lightViewProj * float4(wp, 1.0);
     }
 
@@ -603,7 +609,12 @@ extension SonomaShaderSource {
         float wrap = smoothstep(-0.35, 0.85, dot(N, L)) * 0.18;
         float3 lit = albedo * (ambient + u.sunColor.xyz * (ndotl * shadow + wrap * mix(0.35, 1.0, shadow)) * gobo);
         lit = sh_applyAerialPerspective(lit, in.worldPos, u);
-        float finalAlpha = clamp(in.instOpacity * u.starMotion.w, 0.0, 1.0);
+        float rawAlpha = clamp(in.instOpacity * u.starMotion.w, 0.0, 1.0);
+        float finalAlpha = rawAlpha;
+        if (rawAlpha > 0.004 && rawAlpha < 0.996) {
+            float ign = fract(52.9829189 * fract(dot(floor(in.position.xy), float2(0.06711056, 0.00583715))));
+            finalAlpha = clamp(rawAlpha + (ign - 0.5) * 0.22, 0.0, 1.0);
+        }
         return float4(max(lit, 0.0), finalAlpha);
     }
 

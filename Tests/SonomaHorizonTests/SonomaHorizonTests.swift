@@ -632,6 +632,26 @@ struct SonomaHorizonRendererTests {
         print(String(format: "[Sonoma Temporal] 24fps 相邻帧平均亮度差=%.5f, 剧烈跳变像素占比=%.5f", meanDiff, spikeRatio))
         #expect(meanDiff < 0.008)
         #expect(spikeRatio < 0.003)
+
+        // 5. 黄昏归牧途中 (sunElevationDeg ≈ +1.0°) 切换 1x -> 3600x：锁存归牧轨迹淡隐并经 4x MSAA 微抖动输出有效画面零报错
+        let duskSwitchDate = cal.date(from: DateComponents(year: 2026, month: 10, day: 18, hour: 17, minute: 19))!
+        let duskSwitchEl = Float(SonomaSceneBuilder.celestialState(at: duskSwitchDate, timeZone: .current).sunElevationRad * 180.0 / .pi)
+        #expect(abs(duskSwitchEl - 1.0) < 0.5)
+        for (stepElapsed, stepRate) in [(70.0, 1.0), (70.12, 3600.0), (70.55, 3600.0), (72.50, 3600.0)] {
+            let cmd = try plugin.encodeFrame(simDate: duskSwitchDate, realElapsed: stepElapsed, rate: stepRate, to: tex)
+            cmd.commit()
+            cmd.waitUntilCompleted()
+            #expect(cmd.error == nil)
+            var swPx = [UInt8](repeating: 0, count: w * h * 4)
+            tex.getBytes(&swPx, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+            var bad = 0
+            for i in stride(from: 0, to: swPx.count, by: 4) {
+                if swPx[i] > 235 && swPx[i + 2] > 235 && swPx[i + 1] < 25 { bad += 1 }
+            }
+            #expect(bad == 0)
+            let swHill = regionRGB(swPx, u0: 0.28, v0: 0.58, u1: 0.62, v1: 0.78)
+            #expect(swHill.x + swHill.y + swHill.z > 0.12)
+        }
     }
 
     @Test("夜间多季节月相轨位、疏云清晰度、70星表与 24fps 夜间零闪烁验证")

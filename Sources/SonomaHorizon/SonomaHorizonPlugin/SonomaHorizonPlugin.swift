@@ -40,6 +40,7 @@ public final class SonomaHorizonPlugin: WallpaperPlugin {
     private var cloudFogPhaseTime: Double = 0
     private var smoothedHawkVis: Float = 1.0
     private var smoothedLivestockVis: Float = 1.0
+    private var activeWalkCommute: Bool = true
     private var smoothedStarVis: Float = 1.0
     private var smoothedBgStarVis: Float = 1.0
     private var smoothedStarTrail: Float = 0.0
@@ -106,7 +107,19 @@ public final class SonomaHorizonPlugin: WallpaperPlugin {
                 cloudFogPhaseTime += rawDt * targets.cloudFogSpeed
                 let blend = Float(1.0 - exp(-rawDt * 3.2))
                 smoothedHawkVis += (targets.hawkVisibility - smoothedHawkVis) * blend
-                smoothedLivestockVis += (targets.livestockVisibility - smoothedLivestockVis) * blend
+                if targets.livestockVisibility == 0.0 {
+                    smoothedLivestockVis += (targets.livestockVisibility - smoothedLivestockVis) * blend
+                    if smoothedLivestockVis <= 0.005 {
+                        activeWalkCommute = targets.livestockWalkCommute
+                    }
+                } else if targets.livestockWalkCommute != activeWalkCommute {
+                    smoothedLivestockVis += (0.0 - smoothedLivestockVis) * Float(1.0 - exp(-rawDt * 6.0))
+                    if smoothedLivestockVis <= 0.03 {
+                        activeWalkCommute = targets.livestockWalkCommute
+                    }
+                } else {
+                    smoothedLivestockVis += (targets.livestockVisibility - smoothedLivestockVis) * blend
+                }
                 smoothedStarVis += (targets.starVisibility - smoothedStarVis) * blend
                 smoothedBgStarVis += (targets.backgroundStarVisibility - smoothedBgStarVis) * blend
                 smoothedStarTrail += (targets.starTrailFactor - smoothedStarTrail) * blend
@@ -115,6 +128,7 @@ public final class SonomaHorizonPlugin: WallpaperPlugin {
                 cloudFogPhaseTime = realElapsed * targets.cloudFogSpeed
                 smoothedHawkVis = targets.hawkVisibility
                 smoothedLivestockVis = targets.livestockVisibility
+                activeWalkCommute = targets.livestockWalkCommute
                 smoothedStarVis = targets.starVisibility
                 smoothedBgStarVis = targets.backgroundStarVisibility
                 smoothedStarTrail = targets.starTrailFactor
@@ -124,6 +138,7 @@ public final class SonomaHorizonPlugin: WallpaperPlugin {
                 cloudFogPhaseTime += cappedDt * targets.cloudFogSpeed
                 smoothedHawkVis = targets.hawkVisibility
                 smoothedLivestockVis = targets.livestockVisibility
+                activeWalkCommute = targets.livestockWalkCommute
                 smoothedStarVis = targets.starVisibility
                 smoothedBgStarVis = targets.backgroundStarVisibility
                 smoothedStarTrail = targets.starTrailFactor
@@ -133,6 +148,7 @@ public final class SonomaHorizonPlugin: WallpaperPlugin {
             cloudFogPhaseTime = realElapsed * targets.cloudFogSpeed
             smoothedHawkVis = targets.hawkVisibility
             smoothedLivestockVis = targets.livestockVisibility
+            activeWalkCommute = targets.livestockWalkCommute
             smoothedStarVis = targets.starVisibility
             smoothedBgStarVis = targets.backgroundStarVisibility
             smoothedStarTrail = targets.starTrailFactor
@@ -151,7 +167,7 @@ public final class SonomaHorizonPlugin: WallpaperPlugin {
             backgroundStarVisibility: smoothedBgStarVis,
             starTrailFactor: smoothedStarTrail,
             livestockVisibility: smoothedLivestockVis,
-            livestockWalkCommute: targets.livestockWalkCommute
+            livestockWalkCommute: activeWalkCommute
         )
         return try renderer.encode(snapshot: snap, to: target)
     }

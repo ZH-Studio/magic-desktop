@@ -111,6 +111,7 @@ public final class SonomaMetalRenderer {
     private var livestockRingSlot = 0
     private var cachedShadowWindTime: Float = -999.0
     private var cachedShadowHadLivestock = false
+    private var cachedShadowWalkCommute = true
 
     public private(set) static var lastInitError: Error?
 
@@ -678,11 +679,13 @@ public final class SonomaMetalRenderer {
         let curSunDir = simd_normalize(snapshot.sunDir)
         if simd_distance(curSunDir, cachedShadowSunDir) > 0.0012
             || (castLivestockShadows != cachedShadowHadLivestock)
+            || (snapshot.livestockWalkCommute != cachedShadowWalkCommute && castLivestockShadows)
             || (castLivestockShadows && abs(snapshot.windTime - cachedShadowWindTime) >= 0.20) {
             cachedShadowSunDir = curSunDir
             cachedShadowHadLivestock = castLivestockShadows
             if castLivestockShadows {
                 cachedShadowWindTime = snapshot.windTime
+                cachedShadowWalkCommute = snapshot.livestockWalkCommute
             }
             let rpShadow = MTLRenderPassDescriptor()
             rpShadow.depthAttachment.texture = shadowDepthTex
