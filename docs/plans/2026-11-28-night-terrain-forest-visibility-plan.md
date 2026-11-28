@@ -180,6 +180,6 @@ rm -rf .build/arm64-apple-macosx/release/SolarWallpaper_SonomaHorizonRenderer.bu
 rm -rf .build/arm64-apple-macosx/release/SolarWallpaper_GoldenGateRenderer.bundle .build/release/SolarWallpaper_GoldenGateRenderer.bundle
 TOOLCHAINS=swift bash Scripts/make-app.sh && TOOLCHAINS=swift bash Scripts/make-saver.sh
 rm -rf /Applications/SolarWallpaper.app && cp -R dist/SolarWallpaper.app /Applications/SolarWallpaper.app
-launchctl kickstart -k gui/$(id -u)/com.zoyanhui.solarwallpaper.watchdog
+launchctl kickstart -k gui/$(id -u)/com.zhstudio.solarwallpaper.watchdog
 pgrep -fl SolarWallpaper
 ```

@@ -8,7 +8,7 @@
 结果判读（2026-11-10 定案）：带 layer 的桌面层级窗口在「显示器数量变化」类事件必崩
 （AppKit 26A434 bug，详见 WallpaperWindowManager.swift）；装了看门狗 LaunchAgent 后
 本脚本的「存活 ✓」可能是看门狗 ≤1s 拉起的新实例——验证崩溃本身请临时
-`launchctl bootout gui/$(id -u)/com.zoyanhui.solarwallpaper.watchdog` 再跑。
+`launchctl bootout gui/$(id -u)/com.zhstudio.solarwallpaper.watchdog` 再跑。
 另：显示器布局变化（镜像）用 CGConfigureDisplayMirrorOfDisplay 复现（见
 docs/ 会话记录），比本脚本的分辨率切换更致命。
 

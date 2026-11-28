@@ -26,7 +26,7 @@ final class SolarSaverView: ScreenSaverView {
     private var activity: NSObjectProtocol?
 
     private var frameLoop: DispatchSourceTimer?
-    private let frameQueue = DispatchQueue(label: "com.zoyanhui.solarsaver.frames", qos: .userInteractive)
+    private let frameQueue = DispatchQueue(label: "com.zhstudio.solarsaver.frames", qos: .userInteractive)
 
     private var surfaces: [IOSurface] = []
     private var surfaceTextures: [MTLTexture] = []

@@ -16,9 +16,43 @@
 # 8fps（前台直跑同二进制 41.7ms 完美 24fps，launchd Background 拉起 125ms）。
 # 壁纸常驻前台显示，Interactive 语义本就正确。
 #
-# 用法：./Scripts/install-watchdog.sh <app-bundle-路径>   （缺省 dist/SolarWallpaper.app）
+# 用法：
+#   安装/更新守护：./Scripts/install-watchdog.sh [app-bundle-路径]
+#   卸载/回退守护：./Scripts/install-watchdog.sh --uninstall
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+LABEL="com.zhstudio.solarwallpaper.watchdog"
+LEGACY_LABEL="com.zoyanhui.solarwallpaper.watchdog"
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+LEGACY_PLIST="$HOME/Library/LaunchAgents/$LEGACY_LABEL.plist"
+
+cleanup_legacy_watchdog() {
+    if [ -f "$LEGACY_PLIST" ] || launchctl print "gui/$(id -u)/$LEGACY_LABEL" >/dev/null 2>&1; then
+        launchctl bootout "gui/$(id -u)/$LEGACY_LABEL" 2>/dev/null || true
+        rm -f "$LEGACY_PLIST"
+    fi
+}
+
+case "${1:-}" in
+    -h|--help|help)
+        cat <<EOF
+用法: $(basename "$0") [选项 | app-bundle-路径]
+
+  $(basename "$0") [路径]        注册/更新 launchd 看门狗守护并开机自启（默认查找 /Applications/SolarWallpaper.app）
+  $(basename "$0") --uninstall   卸载看门狗守护、停止托管进程并移除 LaunchAgent plist（保留应用本体）
+  $(basename "$0") --help        显示本帮助说明
+EOF
+        exit 0
+        ;;
+    -u|--uninstall|uninstall|remove|--remove)
+        cleanup_legacy_watchdog
+        launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+        rm -f "$PLIST"
+        echo "已卸载看门狗守护并移除配置：$PLIST"
+        echo "  （应用本体未删除，后续可按需手动启动或删除 /Applications/SolarWallpaper.app）"
+        exit 0
+        ;;
+esac
 
 if [ $# -ge 1 ]; then
     APP_PATH="$1"
@@ -32,8 +66,6 @@ fi
 
 APP_PATH="$(cd "$APP_PATH" && pwd)"
 EXEC="$APP_PATH/Contents/MacOS/SolarWallpaper"
-LABEL="com.zoyanhui.solarwallpaper.watchdog"
-PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 
 [ -x "$EXEC" ] || { echo "找不到可执行文件：$EXEC" >&2; exit 1; }
 
@@ -59,7 +91,8 @@ cat > "$PLIST" <<EOF
 </plist>
 EOF
 
-# 卸载旧实例（幂等重装）再加载；-w 注册持久化（登录自动生效，替代 SMAppService）
+# 卸载旧实例（含旧版域名迁移与幂等重装）再加载；注册持久化（登录自动生效，替代 SMAppService）
+cleanup_legacy_watchdog
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 echo "看门狗已安装：$PLIST"

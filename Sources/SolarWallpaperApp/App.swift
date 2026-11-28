@@ -10,7 +10,20 @@ import SonomaHorizonPlugin
 // MARK: - 共享配置域（UserDefaults + 屏保 config.json 双同步）
 
 let sharedDefaults: UserDefaults = {
-    let d = UserDefaults(suiteName: "com.zoyanhui.solarwallpaper") ?? .standard
+    let d = UserDefaults(suiteName: "com.zhstudio.solarwallpaper") ?? .standard
+    // 平滑迁移旧版 com.zoyanhui.solarwallpaper 偏好配置，升级后保留用户当前选中的壁纸与流速
+    if d.object(forKey: "wallpaper") == nil,
+       let legacySuite = UserDefaults(suiteName: "com.zoyanhui.solarwallpaper") {
+        let migrateKeys = [
+            "wallpaper", "paused", "mode", "timeScale",
+            "solar.timeMode", "solar.mode",
+            "goldengate.timeMode", "goldengate.mode",
+            "sonoma.timeMode", "sonoma.mode",
+        ]
+        for key in migrateKeys where d.object(forKey: key) == nil {
+            if let v = legacySuite.object(forKey: key) { d.set(v, forKey: key) }
+        }
+    }
     for key in ["paused", "mode", "timeScale"] where d.object(forKey: key) == nil {
         if let v = UserDefaults.standard.object(forKey: key) { d.set(v, forKey: key) }
     }

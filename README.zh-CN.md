@@ -88,7 +88,7 @@ cp -R dist/SolarWallpaper.app /Applications/SolarWallpaper.app
 后续拉取新代码重新执行 `./Scripts/make-app.sh` 并覆盖 `/Applications/SolarWallpaper.app` 后，使用以下命令平滑重启（**开启看门狗后请勿再手动 `open`，以免同时运行两个实例**）：
 
 ```bash
-launchctl kickstart -k gui/$(id -u)/com.zoyanhui.solarwallpaper.watchdog
+launchctl kickstart -k gui/$(id -u)/com.zhstudio.solarwallpaper.watchdog
 ```
 
 #### 3. 构建并启用系统动态屏保（可选）
@@ -99,13 +99,16 @@ launchctl kickstart -k gui/$(id -u)/com.zoyanhui.solarwallpaper.watchdog
 
 安装完成后，直接在右上角壁纸菜单栏点击「**设置为屏保**」即可一键生效（若系统原屏保闲置时间为「永不」，会自动设为 5 分钟；再次点击「取消设置为屏保」即恢复默认）。在菜单栏切换壁纸或时间流速时，屏保配置会自动实时同步。
 
-### 彻底卸载
+### 卸载与回退
 
 ```bash
-launchctl bootout gui/$(id -u)/com.zoyanhui.solarwallpaper.watchdog 2>/dev/null || true
-rm -f ~/Library/LaunchAgents/com.zoyanhui.solarwallpaper.watchdog.plist
+# 仅取消开机自启与看门狗守护（保留应用与屏保）：
+./Scripts/install-watchdog.sh --uninstall
+
+# 彻底卸载全部组件（守护 + 桌面应用 + 动态屏保）：
+./Scripts/install-watchdog.sh --uninstall
 pkill -x SolarWallpaper 2>/dev/null || true
-rm -rf /Applications/SolarWallpaper.app ~/Library/Screen Savers/SolarSaver.saver
+rm -rf /Applications/SolarWallpaper.app ~/Library/Screen\ Savers/SolarSaver.saver
 ```
 
 ## 开发者构建、测试与贴图重烘焙

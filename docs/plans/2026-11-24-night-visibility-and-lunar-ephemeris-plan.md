@@ -584,7 +584,7 @@ rm -rf .build/arm64-apple-macosx/release/SolarWallpaper_SonomaHorizonRenderer.bu
 rm -rf .build/arm64-apple-macosx/release/SolarWallpaper_GoldenGateRenderer.bundle .build/release/SolarWallpaper_GoldenGateRenderer.bundle
 bash Scripts/make-app.sh && bash Scripts/make-saver.sh
 rm -rf /Applications/SolarWallpaper.app && cp -R dist/SolarWallpaper.app /Applications/SolarWallpaper.app
-launchctl kickstart -k gui/$(id -u)/com.zoyanhui.solarwallpaper.watchdog
+launchctl kickstart -k gui/$(id -u)/com.zhstudio.solarwallpaper.watchdog
 ```
 
 - [ ] **Step 5: 提交全部代码并向用户展示多季节夜间对比图路径与实测情况**
