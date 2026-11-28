@@ -88,7 +88,7 @@ cp -R dist/SolarWallpaper.app /Applications/SolarWallpaper.app
 When updating `/Applications/SolarWallpaper.app` after pulling new commits, restart via `launchctl` (**do not run `open` manually while the watchdog is active**, to avoid running duplicate instances):
 
 ```bash
-launchctl kickstart -k gui/$(id -u)/com.zoyanhui.solarwallpaper.watchdog
+launchctl kickstart -k gui/$(id -u)/com.zhstudio.solarwallpaper.watchdog
 ```
 
 #### 3. Build & Enable the System Screen Saver (Optional)

@@ -21,8 +21,17 @@
 #   卸载/回退守护：./Scripts/install-watchdog.sh --uninstall
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-LABEL="com.zoyanhui.solarwallpaper.watchdog"
+LABEL="com.zhstudio.solarwallpaper.watchdog"
+LEGACY_LABEL="com.zoyanhui.solarwallpaper.watchdog"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+LEGACY_PLIST="$HOME/Library/LaunchAgents/$LEGACY_LABEL.plist"
+
+cleanup_legacy_watchdog() {
+    if [ -f "$LEGACY_PLIST" ] || launchctl print "gui/$(id -u)/$LEGACY_LABEL" >/dev/null 2>&1; then
+        launchctl bootout "gui/$(id -u)/$LEGACY_LABEL" 2>/dev/null || true
+        rm -f "$LEGACY_PLIST"
+    fi
+}
 
 case "${1:-}" in
     -h|--help|help)
@@ -36,6 +45,7 @@ EOF
         exit 0
         ;;
     -u|--uninstall|uninstall|remove|--remove)
+        cleanup_legacy_watchdog
         launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
         rm -f "$PLIST"
         echo "已卸载看门狗守护并移除配置：$PLIST"
@@ -81,7 +91,8 @@ cat > "$PLIST" <<EOF
 </plist>
 EOF
 
-# 卸载旧实例（幂等重装）再加载；-w 注册持久化（登录自动生效，替代 SMAppService）
+# 卸载旧实例（含旧版域名迁移与幂等重装）再加载；注册持久化（登录自动生效，替代 SMAppService）
+cleanup_legacy_watchdog
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 echo "看门狗已安装：$PLIST"

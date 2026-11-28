@@ -192,7 +192,7 @@ Expected: 太阳系 + 金门海岸 + 索诺玛天际全量单测 100% 通过，�
 Run:
 ```bash
 rm -rf /Applications/SolarWallpaper.app && cp -R dist/SolarWallpaper.app /Applications/SolarWallpaper.app
-defaults write com.zoyanhui.solarwallpaper wallpaper -string "sonoma"
-launchctl kickstart -k gui/$(id -u)/com.zoyanhui.solarwallpaper.watchdog
+defaults write com.zhstudio.solarwallpaper wallpaper -string "sonoma"
+launchctl kickstart -k gui/$(id -u)/com.zhstudio.solarwallpaper.watchdog
 ```
 验证单实例运行、CPU/GPU 占用清凉、桌面与屏保热切换正常，最后在 `dev` 分支提交全部干净代码。

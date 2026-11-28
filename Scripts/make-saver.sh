@@ -64,13 +64,13 @@ cat > "$OUT/Contents/Info.plist" <<EOF
 <dict>
     <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
     <key>CFBundleExecutable</key><string>SolarSaver</string>
-    <key>CFBundleIdentifier</key><string>com.zoyanhui.solarsaver</string>
+    <key>CFBundleIdentifier</key><string>com.zhstudio.solarsaver</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleName</key><string>SolarSaver</string>
     <key>CFBundlePackageType</key><string>BNDL</string>
     <key>CFBundleShortVersionString</key><string>1.2.1</string>
     <key>CFBundleVersion</key><string>4</string>
-    <key>NSHumanReadableCopyright</key><string>Copyright © 2026 zoyanhui. Licensed under Apache-2.0.</string>
+    <key>NSHumanReadableCopyright</key><string>Copyright © 2026 ZH-Studio. Licensed under Apache-2.0.</string>
     <key>NSPrincipalClass</key><string>SolarSaverView</string>
 </dict>
 </plist>

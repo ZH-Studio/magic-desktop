@@ -246,7 +246,7 @@ git commit -m "feat(sonoma): 接入牧群昼夜归圈渲染、600x暮色柔和�
 rm -rf .build/arm64-apple-macosx/release/SolarWallpaper_SonomaHorizonRenderer.bundle .build/release/SolarWallpaper_SonomaHorizonRenderer.bundle
 TOOLCHAINS=swift bash Scripts/make-app.sh && TOOLCHAINS=swift bash Scripts/make-saver.sh
 rm -rf /Applications/SolarWallpaper.app && cp -R dist/SolarWallpaper.app /Applications/SolarWallpaper.app
-launchctl kickstart -k gui/$(id -u)/com.zoyanhui.solarwallpaper.watchdog
+launchctl kickstart -k gui/$(id -u)/com.zhstudio.solarwallpaper.watchdog
 pgrep -fl SolarWallpaper
 ```
 Expected: 单一 `/Applications/SolarWallpaper.app` 实例正常运行，全量单测全绿。

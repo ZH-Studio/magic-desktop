@@ -88,7 +88,7 @@ cp -R dist/SolarWallpaper.app /Applications/SolarWallpaper.app
 后续拉取新代码重新执行 `./Scripts/make-app.sh` 并覆盖 `/Applications/SolarWallpaper.app` 后，使用以下命令平滑重启（**开启看门狗后请勿再手动 `open`，以免同时运行两个实例**）：
 
 ```bash
-launchctl kickstart -k gui/$(id -u)/com.zoyanhui.solarwallpaper.watchdog
+launchctl kickstart -k gui/$(id -u)/com.zhstudio.solarwallpaper.watchdog
 ```
 
 #### 3. 构建并启用系统动态屏保（可选）

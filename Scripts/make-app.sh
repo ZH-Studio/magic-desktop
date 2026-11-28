@@ -15,10 +15,10 @@ fi
 swift build -c release
 cp .build/release/SolarWallpaperApp "$APP/Contents/MacOS/SolarWallpaper"
 
-# 拷入所有壁纸渲染插件的 SwiftPM 资源 bundle（包根自包含布局）
-cp -R .build/release/SolarWallpaper_WallpaperRenderer.bundle "$APP/SolarWallpaper_WallpaperRenderer.bundle"
-cp -R .build/release/SolarWallpaper_GoldenGateRenderer.bundle "$APP/SolarWallpaper_GoldenGateRenderer.bundle"
-cp -R .build/release/SolarWallpaper_SonomaHorizonRenderer.bundle "$APP/SolarWallpaper_SonomaHorizonRenderer.bundle"
+# 拷入所有壁纸渲染插件的 SwiftPM 资源 bundle 至标准 Contents/Resources/ 目录（满足 codesign 严格签名规范）
+cp -R .build/release/SolarWallpaper_WallpaperRenderer.bundle "$APP/Contents/Resources/SolarWallpaper_WallpaperRenderer.bundle"
+cp -R .build/release/SolarWallpaper_GoldenGateRenderer.bundle "$APP/Contents/Resources/SolarWallpaper_GoldenGateRenderer.bundle"
+cp -R .build/release/SolarWallpaper_SonomaHorizonRenderer.bundle "$APP/Contents/Resources/SolarWallpaper_SonomaHorizonRenderer.bundle"
 cp Sources/SolarSystem/WallpaperRenderer/Resources/textures/ATTRIBUTION.md "$APP/Contents/Resources/"
 
 cat > "$APP/Contents/Info.plist" <<'EOF'
@@ -27,11 +27,12 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key><string>SolarWallpaper</string>
-    <key>CFBundleIdentifier</key><string>com.zoyanhui.solarwallpaper</string>
+    <key>CFBundleIdentifier</key><string>com.zhstudio.solarwallpaper</string>
     <key>CFBundleExecutable</key><string>SolarWallpaper</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleVersion</key><string>4</string>
     <key>CFBundleShortVersionString</key><string>1.2.1</string>
-    <key>NSHumanReadableCopyright</key><string>Copyright © 2026 zoyanhui. Licensed under Apache-2.0.</string>
+    <key>NSHumanReadableCopyright</key><string>Copyright © 2026 ZH-Studio. Licensed under Apache-2.0.</string>
     <key>LSUIElement</key><true/>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSHighResolutionCapable</key><true/>
@@ -39,6 +40,5 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
 </plist>
 EOF
 
-codesign --force --sign - "$APP" || \
-    echo "warn: codesign 退出非零（包根多余 bundle 的已知告警）"
-echo "已生成 $APP (v1.2.1，含太阳系 + 金门海岸 + 索诺玛天际三壁纸)"
+codesign --force --deep --sign - "$APP"
+echo "已生成并完成签名 $APP (v1.2.1，Identifier=com.zhstudio.solarwallpaper)"

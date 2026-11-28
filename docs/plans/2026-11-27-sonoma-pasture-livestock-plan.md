@@ -1009,7 +1009,7 @@ git commit -m "test(sonoma): 补充牧群几何比例、贴地漫步吃草与全
 rm -rf .build/arm64-apple-macosx/release/SolarWallpaper_SonomaHorizonRenderer.bundle .build/release/SolarWallpaper_SonomaHorizonRenderer.bundle
 bash Scripts/make-app.sh && bash Scripts/make-saver.sh
 rm -rf /Applications/SolarWallpaper.app && cp -R dist/SolarWallpaper.app /Applications/SolarWallpaper.app
-launchctl kickstart -k gui/$(id -u)/com.zoyanhui.solarwallpaper.watchdog
+launchctl kickstart -k gui/$(id -u)/com.zhstudio.solarwallpaper.watchdog
 ```
 
 ---
