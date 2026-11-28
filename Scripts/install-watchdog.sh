@@ -18,9 +18,18 @@
 #
 # 用法：./Scripts/install-watchdog.sh <app-bundle-路径>   （缺省 dist/SolarWallpaper.app）
 set -euo pipefail
-cd "$(dirname "$0")/.."
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
-APP_PATH="${1:-dist/SolarWallpaper.app}"
+if [ $# -ge 1 ]; then
+    APP_PATH="$1"
+elif [ -d "/Applications/SolarWallpaper.app" ]; then
+    APP_PATH="/Applications/SolarWallpaper.app"
+elif [ -d "$SCRIPT_DIR/SolarWallpaper.app" ]; then
+    APP_PATH="$SCRIPT_DIR/SolarWallpaper.app"
+else
+    APP_PATH="$SCRIPT_DIR/../dist/SolarWallpaper.app"
+fi
+
 APP_PATH="$(cd "$APP_PATH" && pwd)"
 EXEC="$APP_PATH/Contents/MacOS/SolarWallpaper"
 LABEL="com.zoyanhui.solarwallpaper.watchdog"
