@@ -39,6 +39,8 @@ public final class SonomaHorizonPlugin: WallpaperPlugin {
     private var windPhaseTime: Double = 0
     private var cloudFogPhaseTime: Double = 0
     private var smoothedHawkVis: Float = 1.0
+    private var smoothedLivestockVis: Float = 1.0
+    private var activeWalkCommute: Bool = true
     private var smoothedStarVis: Float = 1.0
     private var smoothedBgStarVis: Float = 1.0
     private var smoothedStarTrail: Float = 0.0
@@ -65,27 +67,29 @@ public final class SonomaHorizonPlugin: WallpaperPlugin {
         4.0
     }
 
-    /// 根据模拟时钟倍率返回延时摄影分级运动速率（对数解耦：快进时流云翻涌加速、树梢保持柔和不鬼畜、飞鸟退场免乱闪、星空告别下雪感）
+    /// 根据模拟时钟倍率返回延时摄影分级运动速率（对数解耦：快进时流云翻涌加速、树梢保持柔和不鬼畜、飞鸟与牧群分级退场免乱闪、星空告别下雪感）
     public static func motionTargets(forRate rate: Double) -> (
         windSpeed: Double,
         cloudFogSpeed: Double,
         hawkVisibility: Float,
         starVisibility: Float,
         backgroundStarVisibility: Float,
-        starTrailFactor: Float
+        starTrailFactor: Float,
+        livestockVisibility: Float,
+        livestockWalkCommute: Bool
     ) {
         if rate >= 40_000 {
-            // 1秒 = 1天（86400x 昼夜长延时）：云海与光斑翻涌流淌，红尾鵟与离散星点退场，保留银河与月相轨迹
-            return (1.20, 8.5, 0.0, 0.0, 0.0, 0.0)
+            // 1秒 = 1天（86400x 昼夜长延时）：云海与光斑翻涌流淌，红尾鵟、牧群与离散星点退场，保留银河与月相轨迹
+            return (1.20, 8.5, 0.0, 0.0, 0.0, 0.0, 0.0, false)
         } else if rate >= 2_000 {
-            // 1秒 = 1小时（3600x 云海延时）：云影与山谷雾明显流动，红尾鵟与杂星退场免飘雪感，仅留温和一等孤星与流转银河
-            return (1.35, 4.6, 0.0, 0.28, 0.0, 0.0)
+            // 1秒 = 1小时（3600x 云海延时）：云影与山谷雾明显流动，红尾鵟、牧群与杂星退场免乱闪与飘雪感，仅留温和一等孤星与流转银河
+            return (1.35, 4.6, 0.0, 0.28, 0.0, 0.0, 0.0, false)
         } else if rate >= 100 {
-            // 1秒 = 10分钟（600x 柔和延时观景）：红尾鵟保持舒缓盘旋，流云柔和推进，星座清晰可见且天球缓缓移动
-            return (1.18, 2.2, 1.0, 1.0, 0.55, 0.0)
+            // 1秒 = 10分钟（600x 柔和延时观景）：红尾鵟盘旋与白昼放牧自然呈现、入暮柔和淡隐免快进飞奔，流云柔和推进，星座清晰可见
+            return (1.18, 2.2, 1.0, 1.0, 0.55, 0.0, 1.0, false)
         } else {
-            // 真实时间 / 黄金斜阳定格（1x 航拍实拍态）：微风、流云、盘旋红尾鵟与全部真实星空自然呈现
-            return (1.0, 1.0, 1.0, 1.0, 1.0, 0.0)
+            // 真实时间 / 黄金斜阳定格（1x 航拍实拍态）：微风、流云、盘旋红尾鵟、晨昏步行归圈牧群与全部真实星空自然呈现
+            return (1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, true)
         }
     }
 
@@ -103,6 +107,19 @@ public final class SonomaHorizonPlugin: WallpaperPlugin {
                 cloudFogPhaseTime += rawDt * targets.cloudFogSpeed
                 let blend = Float(1.0 - exp(-rawDt * 3.2))
                 smoothedHawkVis += (targets.hawkVisibility - smoothedHawkVis) * blend
+                if targets.livestockVisibility == 0.0 {
+                    smoothedLivestockVis += (targets.livestockVisibility - smoothedLivestockVis) * blend
+                    if smoothedLivestockVis <= 0.005 {
+                        activeWalkCommute = targets.livestockWalkCommute
+                    }
+                } else if targets.livestockWalkCommute != activeWalkCommute {
+                    smoothedLivestockVis += (0.0 - smoothedLivestockVis) * Float(1.0 - exp(-rawDt * 6.0))
+                    if smoothedLivestockVis <= 0.03 {
+                        activeWalkCommute = targets.livestockWalkCommute
+                    }
+                } else {
+                    smoothedLivestockVis += (targets.livestockVisibility - smoothedLivestockVis) * blend
+                }
                 smoothedStarVis += (targets.starVisibility - smoothedStarVis) * blend
                 smoothedBgStarVis += (targets.backgroundStarVisibility - smoothedBgStarVis) * blend
                 smoothedStarTrail += (targets.starTrailFactor - smoothedStarTrail) * blend
@@ -110,6 +127,8 @@ public final class SonomaHorizonPlugin: WallpaperPlugin {
                 windPhaseTime = realElapsed * targets.windSpeed
                 cloudFogPhaseTime = realElapsed * targets.cloudFogSpeed
                 smoothedHawkVis = targets.hawkVisibility
+                smoothedLivestockVis = targets.livestockVisibility
+                activeWalkCommute = targets.livestockWalkCommute
                 smoothedStarVis = targets.starVisibility
                 smoothedBgStarVis = targets.backgroundStarVisibility
                 smoothedStarTrail = targets.starTrailFactor
@@ -118,6 +137,8 @@ public final class SonomaHorizonPlugin: WallpaperPlugin {
                 windPhaseTime += cappedDt * targets.windSpeed
                 cloudFogPhaseTime += cappedDt * targets.cloudFogSpeed
                 smoothedHawkVis = targets.hawkVisibility
+                smoothedLivestockVis = targets.livestockVisibility
+                activeWalkCommute = targets.livestockWalkCommute
                 smoothedStarVis = targets.starVisibility
                 smoothedBgStarVis = targets.backgroundStarVisibility
                 smoothedStarTrail = targets.starTrailFactor
@@ -126,6 +147,8 @@ public final class SonomaHorizonPlugin: WallpaperPlugin {
             windPhaseTime = realElapsed * targets.windSpeed
             cloudFogPhaseTime = realElapsed * targets.cloudFogSpeed
             smoothedHawkVis = targets.hawkVisibility
+            smoothedLivestockVis = targets.livestockVisibility
+            activeWalkCommute = targets.livestockWalkCommute
             smoothedStarVis = targets.starVisibility
             smoothedBgStarVis = targets.backgroundStarVisibility
             smoothedStarTrail = targets.starTrailFactor
@@ -142,7 +165,9 @@ public final class SonomaHorizonPlugin: WallpaperPlugin {
             hawkVisibility: smoothedHawkVis,
             starVisibility: smoothedStarVis,
             backgroundStarVisibility: smoothedBgStarVis,
-            starTrailFactor: smoothedStarTrail
+            starTrailFactor: smoothedStarTrail,
+            livestockVisibility: smoothedLivestockVis,
+            livestockWalkCommute: activeWalkCommute
         )
         return try renderer.encode(snapshot: snap, to: target)
     }

@@ -155,6 +155,287 @@ struct SonomaHorizonGeometryTests {
             #expect(v.position.x.isFinite && v.position.y.isFinite && v.position.z.isFinite)
         }
     }
+
+    @Test("牛羊 3D 原型网格比例真实（对齐 1.1m 栅栏）、四蹄精确接地 y=0 且无 NaN/退化面")
+    func livestockPrototypeDimensionsAndIntegrity() {
+        #expect(MemoryLayout<SonomaLivestockVertex>.size == 48)
+        #expect(MemoryLayout<SonomaLivestockVertex>.stride == 48)
+        #expect(MemoryLayout<SonomaLivestockVertex>.alignment == 16)
+        #expect(MemoryLayout<SonomaLivestockVertex>.offset(of: \.position) == 0)
+        #expect(MemoryLayout<SonomaLivestockVertex>.offset(of: \.normal) == 16)
+        #expect(MemoryLayout<SonomaLivestockVertex>.offset(of: \.uvAndPart) == 32)
+
+        #expect(MemoryLayout<SonomaLivestockInstance>.size == 48)
+        #expect(MemoryLayout<SonomaLivestockInstance>.stride == 48)
+        #expect(MemoryLayout<SonomaLivestockInstance>.alignment == 16)
+        #expect(MemoryLayout<SonomaLivestockInstance>.offset(of: \.posAndScale) == 0)
+        #expect(MemoryLayout<SonomaLivestockInstance>.offset(of: \.dirAndGait) == 16)
+        #expect(MemoryLayout<SonomaLivestockInstance>.offset(of: \.animAndCoat) == 32)
+
+        let sampleYaw: Float = 0.73
+        let sampleInst = SonomaLivestockInstance(
+            position: SIMD3<Float>(12.5, 45.0, -33.2),
+            scale: 1.07,
+            yaw: sampleYaw,
+            slopePitch: -0.18,
+            gaitPhase: 2.4,
+            grazeAmount: 0.65,
+            moveSpeedNorm: 0.42,
+            coatVariant: 0.81,
+            speciesFlag: 1.0
+        )
+        #expect(sampleInst.posAndScale == SIMD4<Float>(12.5, 45.0, -33.2, 1.07))
+        #expect(abs(sampleInst.dirAndGait.x - cos(sampleYaw)) < 1e-6)
+        #expect(abs(sampleInst.dirAndGait.y - (-0.18)) < 1e-6)
+        #expect(abs(sampleInst.dirAndGait.z - sin(sampleYaw)) < 1e-6)
+        #expect(abs(sampleInst.dirAndGait.w - 2.4) < 1e-6)
+        #expect(abs(sampleInst.animAndCoat.x - 0.65) < 1e-6)
+        #expect(abs(sampleInst.animAndCoat.y - 0.42) < 1e-6)
+        #expect(abs(sampleInst.animAndCoat.z - 0.81) < 1e-6)
+        #expect(abs(sampleInst.animAndCoat.w - 1.0) < 1e-6)
+
+        let cattle = SonomaLivestockBuilder.buildCattlePrototype()
+        let sheep = SonomaLivestockBuilder.buildSheepPrototype()
+
+        for (label, mesh, lenRange, heightRange) in [
+            ("cattle", cattle, Float(2.05)...Float(2.55), Float(1.25)...Float(1.62)),
+            ("sheep",  sheep,  Float(1.00)...Float(1.40), Float(0.70)...Float(0.95)),
+        ] {
+            #expect(!mesh.vertices.isEmpty && !mesh.indices.isEmpty, "\(label) 非空")
+            #expect(mesh.indices.count % 3 == 0, "\(label) 索引为完整三角形")
+            var minP = SIMD3<Float>(repeating: .greatestFiniteMagnitude)
+            var maxP = SIMD3<Float>(repeating: -.greatestFiniteMagnitude)
+            var minLegY: Float = .greatestFiniteMagnitude
+            var minBodyY: Float = .greatestFiniteMagnitude
+            var bodyTorsoVerts: [SonomaLivestockVertex] = []
+
+            for v in mesh.vertices {
+                #expect(v.position.x.isFinite && v.position.y.isFinite && v.position.z.isFinite)
+                #expect(v.normal.x.isFinite && v.normal.y.isFinite && v.normal.z.isFinite)
+                #expect(v.uvAndPart.x.isFinite && v.uvAndPart.y.isFinite && v.uvAndPart.z.isFinite && v.uvAndPart.w.isFinite)
+                #expect(abs(simd_length(v.normal) - 1.0) < 0.05)
+                minP = simd_min(minP, v.position)
+                maxP = simd_max(maxP, v.position)
+
+                let part = Int(v.uvAndPart.z.rounded())
+                if part == 1 || part == 2 {
+                    minLegY = min(minLegY, v.position.y)
+                    #expect(v.position.z > 0.10 || v.position.z < -0.10,
+                            "\(label) 前后腿必须在 z=0 两侧清晰分离: z=\(v.position.z)")
+                } else {
+                    minBodyY = min(minBodyY, v.position.y)
+                }
+                if part == 0 {
+                    bodyTorsoVerts.append(v)
+                }
+            }
+
+            // 放样躯干环周向接缝 (uCoord=0 与 uCoord=1) 的 UV 必须严格连续无硬缝
+            var seamPairCount = 0
+            for i in 0..<bodyTorsoVerts.count {
+                for j in (i + 1)..<bodyTorsoVerts.count {
+                    if simd_distance(bodyTorsoVerts[i].position, bodyTorsoVerts[j].position) < 1e-4 {
+                        let uvA = SIMD2<Float>(bodyTorsoVerts[i].uvAndPart.x, bodyTorsoVerts[i].uvAndPart.y)
+                        let uvB = SIMD2<Float>(bodyTorsoVerts[j].uvAndPart.x, bodyTorsoVerts[j].uvAndPart.y)
+                        #expect(simd_distance(uvA, uvB) < 1e-4, "\(label) 躯干纵向接缝处 UV 应连续相等: \(uvA) vs \(uvB)")
+                        seamPairCount += 1
+                    }
+                }
+            }
+            #expect(seamPairCount >= 5, "\(label) 应检查到躯干各站点的环周接缝顶点对: \(seamPairCount)")
+
+            for t in stride(from: 0, to: mesh.indices.count, by: 3) {
+                let i0 = Int(mesh.indices[t])
+                let i1 = Int(mesh.indices[t + 1])
+                let i2 = Int(mesh.indices[t + 2])
+                #expect(i0 < mesh.vertices.count && i1 < mesh.vertices.count && i2 < mesh.vertices.count)
+                let p0 = mesh.vertices[i0].position
+                let p1 = mesh.vertices[i1].position
+                let p2 = mesh.vertices[i2].position
+                let crossVec = simd_cross(p1 - p0, p2 - p0)
+                let crossLen = simd_length(crossVec)
+                #expect(crossLen > 1e-7, "\(label) 不应包含退化三角形")
+                let nAvg = mesh.vertices[i0].normal + mesh.vertices[i1].normal + mesh.vertices[i2].normal
+                #expect(simd_dot(crossVec, nAvg) < 0, "\(label) 所有三角面绕序应统一为外部视角 CCW")
+            }
+            let lengthZ = maxP.z - minP.z
+            let heightY = maxP.y - minP.y
+            #expect(abs(minP.y) < 0.03, "\(label) 四蹄最低点应严格贴合 y=0: minY=\(minP.y)")
+            #expect(abs(minLegY) < 0.03, "\(label) 腿部最低点应严格贴合 y=0: minLegY=\(minLegY)")
+            #expect(minBodyY > 0.20, "\(label) 躯干/头颈/尾巴应明显高于地面: minBodyY=\(minBodyY)")
+            #expect(lenRange.contains(lengthZ), "\(label) 体长应符合真实比例: \(lengthZ)m")
+            #expect(heightRange.contains(heightY), "\(label) 体高应符合真实比例: \(heightY)m")
+
+            // 必须精确包含躯干(0)、两组对角腿(1,2)、颈头(3)与尾巴(4)部位编码
+            let parts = Set(mesh.vertices.map { Int($0.uvAndPart.z.rounded()) })
+            #expect(parts == Set([0, 1, 2, 3, 4]), "\(label) 关节部位完整且无多余编码: \(parts)")
+        }
+    }
+
+    @Test("牧群漫步模拟器：34 只牛羊全天安全贴地游走并交替低头吃草")
+    func livestockSimulatorGrazeWanderAndGrounding() {
+        let s0 = SonomaLivestockSimulator.simulate(windTime: 0.0)
+        let s1 = SonomaLivestockSimulator.simulate(windTime: 18.0)
+        let s2 = SonomaLivestockSimulator.simulate(windTime: 42.0)
+
+        #expect(s0.cattle.count == 20, "牛群应包含右下 9 头 + 远草甸 11 头 = 20 头")
+        #expect(s0.sheep.count == 14, "羊群应包含右下近前 7 只 + 中坡 7 只 = 14 只")
+
+        // 1. 校验任意时刻所有牛羊均落在安全草地、避开橡树裸岩枯木且严格贴合 terrainHeight(x, z)
+        for t in [Float(0.0), 6.0, 12.0, 18.0, 42.0, 86_400.0] {
+            let sample = SonomaLivestockSimulator.simulate(windTime: t)
+            for inst in sample.cattle + sample.sheep {
+                let p = SIMD3<Float>(inst.posAndScale.x, inst.posAndScale.y, inst.posAndScale.z)
+                #expect(p.x.isFinite && p.y.isFinite && p.z.isFinite)
+                #expect(SonomaTerrainBuilder.mainVineyardMask(x: p.x, z: p.z) < 0.05, "牛羊不得闯入葡萄园: \(p)")
+                #expect(SonomaTerrainBuilder.upperVineyardMask(x: p.x, z: p.z) < 0.05, "牛羊不得闯入上层葡萄园: \(p)")
+                if p.z < 200.0 {
+                    #expect(p.x > SonomaTerrainBuilder.fencePathX(z: p.z) + 3.5, "右下牛羊不得穿越木栅栏: \(p)")
+                    for obs in SonomaLivestockSimulator.rightPastureObstacles {
+                        let dist = hypot(p.x - obs.x, p.z - obs.z)
+                        #expect(dist >= obs.r - 0.05, "牛羊不得踩入老橡树、裸岩堆或倒伏枯木: pos=\(p) obs=\(obs) dist=\(dist)")
+                    }
+                }
+                let expectedY = SonomaTerrainBuilder.terrainHeight(x: p.x, z: p.z)
+                #expect(abs(p.y - expectedY) < 0.25, "四蹄必须贴合地面高程: y=\(p.y) vs ground=\(expectedY)")
+            }
+        }
+
+        // 2. 验证动物真实发生移动与低头吃草切换（非静止模型）
+        let all0 = s0.cattle + s0.sheep
+        let all1 = s1.cattle + s1.sheep
+        let all2 = s2.cattle + s2.sheep
+        var movedCount = 0
+        var grazingValues: [Float] = []
+        for i in 0..<all0.count {
+            let p0 = SIMD2<Float>(all0[i].posAndScale.x, all0[i].posAndScale.z)
+            let p1 = SIMD2<Float>(all1[i].posAndScale.x, all1[i].posAndScale.z)
+            let p2 = SIMD2<Float>(all2[i].posAndScale.x, all2[i].posAndScale.z)
+            if simd_distance(p0, p1) > 1.2 || simd_distance(p1, p2) > 1.2 {
+                movedCount += 1
+            }
+            grazingValues.append(all0[i].animAndCoat.x)
+            grazingValues.append(all1[i].animAndCoat.x)
+        }
+        #expect(movedCount >= 20, "绝大多数牛羊应在 18s~42s 周期内明显在草地走动: moved=\(movedCount)")
+        #expect((grazingValues.min() ?? 1.0) < 0.15 && (grazingValues.max() ?? 0.0) > 0.75,
+                "牧群应同时包含抬头走动(≈0)与低头吃草(≈1)状态")
+
+        // 3. 连续步进 120s（Δt = 0.2s）：校验全牧群全程悠闲缓步（无瞬移甩尾、无超速奔跑、全程避开裸岩橡树）
+        let dt: Float = 0.2
+        var prev = SonomaLivestockSimulator.simulate(windTime: 0.0)
+        var maxObservedSpeed: Float = 0.0
+        for step in 1...600 {
+            let t = Float(step) * dt
+            let cur = SonomaLivestockSimulator.simulate(windTime: t)
+            let prevAll = prev.cattle + prev.sheep
+            let curAll = cur.cattle + cur.sheep
+            for i in 0..<curAll.count {
+                let a = SIMD2<Float>(prevAll[i].posAndScale.x, prevAll[i].posAndScale.z)
+                let b = SIMD2<Float>(curAll[i].posAndScale.x, curAll[i].posAndScale.z)
+                let speed = simd_distance(a, b) / dt
+                maxObservedSpeed = max(maxObservedSpeed, speed)
+                if b.y < 200.0 {
+                    for obs in SonomaLivestockSimulator.rightPastureObstacles {
+                        #expect(hypot(b.x - obs.x, b.y - obs.z) >= obs.r - 0.05)
+                    }
+                }
+            }
+            prev = cur
+        }
+        #expect(maxObservedSpeed > 0.30 && maxObservedSpeed < 1.50,
+                "牛羊峰值漫步速度应保持悠闲牧场步速(0.3~1.5m/s)，绝无奔跑或瞬移: maxSpeed=\(maxObservedSpeed)m/s")
+    }
+
+    @Test("牧群昼夜作息：白昼 34 只在场、晨昏错峰沿无障碍走廊归牧/出栏且朝向相反、深夜完全归隐清零")
+    func livestockDiurnalShelterCommuteAndNightClear() {
+        let dayHerd = SonomaLivestockSimulator.simulate(
+            windTime: 20.0, sunElevationDeg: 18.0, walkCommute: true, isMorning: false
+        )
+        #expect(dayHerd.cattle.count == 20 && dayHerd.sheep.count == 14)
+
+        let nightHerd = SonomaLivestockSimulator.simulate(
+            windTime: 20.0, sunElevationDeg: -3.0, walkCommute: true, isMorning: false
+        )
+        #expect(nightHerd.cattle.isEmpty && nightHerd.sheep.isEmpty, "深夜太阳低于 -2° 时全部牛羊必须归隐清零")
+
+        // 黄昏中段 (+1.2°)：应呈现错峰分批状态（部分已归圈退场，部分仍在场或途中，绝非一刀切）
+        let duskMid = SonomaLivestockSimulator.simulate(
+            windTime: 20.0, sunElevationDeg: 1.2, walkCommute: true, isMorning: false
+        )
+        let duskTotal = duskMid.cattle.count + duskMid.sheep.count
+        #expect(duskTotal > 4 && duskTotal < 32, "黄昏应分批错峰归牧而非同秒齐步消失: active=\(duskTotal)")
+
+        // 同一仰角下黄昏归圈 vs 清晨出栏：正在通勤途中的动物位置一致但行进朝向相反（dot < -0.85）
+        let dawnMid = SonomaLivestockSimulator.simulate(
+            windTime: 20.0, sunElevationDeg: 1.2, walkCommute: true, isMorning: true
+        )
+        #expect(duskMid.cattle.count == dawnMid.cattle.count && duskMid.sheep.count == dawnMid.sheep.count)
+        let duskAll = duskMid.cattle + duskMid.sheep
+        let dawnAll = dawnMid.cattle + dawnMid.sheep
+        var oppositeHeadingCount = 0
+        for i in 0..<duskAll.count {
+            let fDusk = SIMD2<Float>(duskAll[i].dirAndGait.z, duskAll[i].dirAndGait.x)
+            let fDawn = SIMD2<Float>(dawnAll[i].dirAndGait.z, dawnAll[i].dirAndGait.x)
+            if simd_dot(fDusk, fDawn) < -0.85 {
+                oppositeHeadingCount += 1
+            }
+        }
+        #expect(oppositeHeadingCount >= 3, "正在归圈与出栏途中的动物朝向必须相反（杜绝清晨倒退走路）: count=\(oppositeHeadingCount)")
+
+        // 细粒度扫描整个晨昏区间 [-2.0°, +4.5°]：所有在途右下牧场动物全程避开 27 处橡树/裸岩/枯木与木栅栏，且贴地准确、物种与淡隐编码合法
+        var fadedNearTreelineCount = 0
+        for step in 0...65 {
+            let el = -2.0 + Float(step) * 0.1
+            let snap = SonomaLivestockSimulator.simulate(
+                windTime: Float(step) * 2.5, sunElevationDeg: el, walkCommute: true, isMorning: false
+            )
+            for cInst in snap.cattle {
+                #expect(cInst.animAndCoat.w >= -1e-5 && cInst.animAndCoat.w <= 0.9001,
+                        "牛群物种+淡隐编码须严格落在 [0, 0.90] 防跨界误判为羊: w=\(cInst.animAndCoat.w)")
+                if cInst.animAndCoat.w > 0.10 { fadedNearTreelineCount += 1 }
+            }
+            for sInst in snap.sheep {
+                #expect(sInst.animAndCoat.w >= 0.9999 && sInst.animAndCoat.w <= 1.9001,
+                        "羊群物种+淡隐编码须严格落在 [1.0, 1.90]: w=\(sInst.animAndCoat.w)")
+                if sInst.animAndCoat.w > 1.10 { fadedNearTreelineCount += 1 }
+            }
+            for inst in snap.cattle + snap.sheep {
+                let p = SIMD3<Float>(inst.posAndScale.x, inst.posAndScale.y, inst.posAndScale.z)
+                #expect(p.x.isFinite && p.y.isFinite && p.z.isFinite)
+                let groundY = SonomaTerrainBuilder.terrainHeight(x: p.x, z: p.z)
+                #expect(abs(p.y - groundY) < 0.30, "归牧途中四蹄须贴合地面: el=\(el) y=\(p.y) ground=\(groundY)")
+                if p.z < 200.0 {
+                    #expect(p.x > SonomaTerrainBuilder.fencePathX(z: p.z) + 3.5, "归牧途中不得穿越木栅栏: \(p)")
+                    for obs in SonomaLivestockSimulator.rightPastureObstacles {
+                        let d = hypot(p.x - obs.x, p.z - obs.z)
+                        #expect(d >= obs.r - 0.05, "归牧途中不得穿入裸岩/橡树/枯木: el=\(el) pos=\(p) obs=\(obs) d=\(d)")
+                    }
+                }
+            }
+        }
+        #expect(fadedNearTreelineCount >= 5, "临近林缘归隐末段 (w > 0.82) 应触发单实例柔和淡隐编码: count=\(fadedNearTreelineCount)")
+
+        // 连续步进 60s（Δt = 0.05s 近似单帧，sunElevationDeg = 1.2°）：校验归牧途中跨周期边界 (u: 1 -> 0) 步态相位模 2π 连续、无单帧腿角闪跳
+        var prevCommute = SonomaLivestockSimulator.simulate(
+            windTime: 0.0, sunElevationDeg: 1.2, walkCommute: true, isMorning: false
+        )
+        for step in 1...1200 {
+            let curCommute = SonomaLivestockSimulator.simulate(
+                windTime: Float(step) * 0.05, sunElevationDeg: 1.2, walkCommute: true, isMorning: false
+            )
+            let prevAll = prevCommute.cattle + prevCommute.sheep
+            let curAll = curCommute.cattle + curCommute.sheep
+            #expect(prevAll.count == curAll.count)
+            for i in 0..<curAll.count {
+                let prevGait = prevAll[i].dirAndGait.w
+                let curGait = curAll[i].dirAndGait.w
+                #expect(abs(sin(curGait) - sin(prevGait)) < 0.35,
+                        "归牧途中跨周期步态 sin(gait) 不得发生单帧跳变: step=\(step) idx=\(i)")
+            }
+            prevCommute = curCommute
+        }
+    }
 }
 
 @Suite("Sonoma Horizon Metal Renderer & Plugin")
@@ -176,6 +457,29 @@ struct SonomaHorizonRendererTests {
         #expect(tenMinTargets.hawkVisibility == 1.0 && tenMinTargets.cloudFogSpeed > 1.8 && tenMinTargets.starVisibility == 1.0 && tenMinTargets.backgroundStarVisibility > 0.4 && tenMinTargets.backgroundStarVisibility < 0.7)
         #expect(hourTargets.hawkVisibility == 0.0 && hourTargets.cloudFogSpeed > 3.5 && hourTargets.starVisibility > 0.1 && hourTargets.starVisibility < 0.45 && hourTargets.backgroundStarVisibility == 0.0 && hourTargets.starTrailFactor == 0.0)
         #expect(dayTargets.hawkVisibility == 0.0 && dayTargets.cloudFogSpeed > hourTargets.cloudFogSpeed && dayTargets.starVisibility == 0.0 && dayTargets.backgroundStarVisibility == 0.0 && dayTargets.starTrailFactor == 0.0)
+
+        #expect(realTargets.livestockVisibility == 1.0 && realTargets.livestockWalkCommute == true)
+        #expect(tenMinTargets.livestockVisibility == 1.0 && tenMinTargets.livestockWalkCommute == false)
+        #expect(hourTargets.livestockVisibility == 0.0 && hourTargets.livestockWalkCommute == false)
+        #expect(dayTargets.livestockVisibility == 0.0 && dayTargets.livestockWalkCommute == false)
+
+        // 校验 600x (walkCommute=false) 在暮色区间 (-2°..+3.5°) 平滑淡隐、入夜归零，而经典定格态恒为 1.0
+        let canonicalSnap = SonomaSceneBuilder.makeSnapshot(
+            simDate: SonomaSceneBuilder.canonicalHorizonDate, realElapsed: 0, aspect: 1.6
+        )
+        #expect(canonicalSnap.livestockVisibility == 1.0 && canonicalSnap.livestockWalkCommute == false)
+
+        let tz = TimeZone(identifier: "America/Los_Angeles")!
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = tz
+        let twilightDate = cal.date(from: DateComponents(year: 2026, month: 10, day: 18, hour: 17, minute: 20))!
+        let tenMinTwilightSnap = SonomaSceneBuilder.makeSnapshot(
+            simDate: twilightDate, realElapsed: 10, aspect: 1.6, timeZone: tz,
+            livestockVisibility: tenMinTargets.livestockVisibility,
+            livestockWalkCommute: tenMinTargets.livestockWalkCommute
+        )
+        #expect(tenMinTwilightSnap.sunElevationDeg > -2.0 && tenMinTwilightSnap.sunElevationDeg < 3.5)
+        #expect(tenMinTwilightSnap.livestockVisibility > 0.02 && tenMinTwilightSnap.livestockVisibility < 0.98)
     }
 
     @Test("GPU 离屏多时段渲染：全画幅零坏点、原片分区光学特征吻合且单帧 GPU < 6ms")
@@ -328,6 +632,26 @@ struct SonomaHorizonRendererTests {
         print(String(format: "[Sonoma Temporal] 24fps 相邻帧平均亮度差=%.5f, 剧烈跳变像素占比=%.5f", meanDiff, spikeRatio))
         #expect(meanDiff < 0.008)
         #expect(spikeRatio < 0.003)
+
+        // 5. 黄昏归牧途中 (sunElevationDeg ≈ +1.0°) 切换 1x -> 3600x：锁存归牧轨迹淡隐并经 4x MSAA 微抖动输出有效画面零报错
+        let duskSwitchDate = cal.date(from: DateComponents(year: 2026, month: 10, day: 18, hour: 17, minute: 19))!
+        let duskSwitchEl = Float(SonomaSceneBuilder.celestialState(at: duskSwitchDate, timeZone: .current).sunElevationRad * 180.0 / .pi)
+        #expect(abs(duskSwitchEl - 1.0) < 0.5)
+        for (stepElapsed, stepRate) in [(70.0, 1.0), (70.12, 3600.0), (70.55, 3600.0), (72.50, 3600.0)] {
+            let cmd = try plugin.encodeFrame(simDate: duskSwitchDate, realElapsed: stepElapsed, rate: stepRate, to: tex)
+            cmd.commit()
+            cmd.waitUntilCompleted()
+            #expect(cmd.error == nil)
+            var swPx = [UInt8](repeating: 0, count: w * h * 4)
+            tex.getBytes(&swPx, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+            var bad = 0
+            for i in stride(from: 0, to: swPx.count, by: 4) {
+                if swPx[i] > 235 && swPx[i + 2] > 235 && swPx[i + 1] < 25 { bad += 1 }
+            }
+            #expect(bad == 0)
+            let swHill = regionRGB(swPx, u0: 0.28, v0: 0.58, u1: 0.62, v1: 0.78)
+            #expect(swHill.x + swHill.y + swHill.z > 0.12)
+        }
     }
 
     @Test("夜间多季节月相轨位、疏云清晰度、70星表与 24fps 夜间零闪烁验证")
@@ -472,8 +796,8 @@ struct SonomaHorizonRendererTests {
         let mlFog    = regionLuma(moonless.px, u0: 0.58, v0: 0.16, u1: 0.94, v1: 0.38)
         let mlSky    = regionLuma(moonless.px, u0: 0.04, v0: 0.02, u1: 0.96, v1: 0.16)
         print(String(format: "[Sonoma Night Stats] Moonless vine=%.4f forest=%.4f fog=%.4f sky=%.4f", mlVine, mlForest, mlFog, mlSky))
-        #expect(mlVine > 0.035 && mlForest > 0.035 && mlFog > 0.08,
-                "无月晴夜主葡萄园/森林/山谷夜雾均应折衷可见不死黑: vine=\(mlVine), forest=\(mlForest), fog=\(mlFog)")
+        #expect(mlVine > 0.088 && mlForest > 0.088 && mlFog > 0.12,
+                "无月晴夜主葡萄园/森林/山谷夜雾均应清晰可辨轮廓层次、彻底告别死黑: vine=\(mlVine), forest=\(mlForest), fog=\(mlFog)")
         #expect(mlSky > 0.07 && mlSky < 0.22,
                 "无月晴夜银河星空深邃静谧不过亮: sky=\(mlSky)")
 
@@ -548,6 +872,157 @@ struct SonomaHorizonRendererTests {
         print(String(format: "[Sonoma Night Temporal] 24fps 夜间相邻帧平均亮度差=%.5f, 剧烈跳变占比=%.5f", nMeanDiff, nSpikeRatio))
         #expect(nMeanDiff < 0.008)
         #expect(nSpikeRatio < 0.003)
+    }
+
+    @Test("草原牛羊全天渲染：昼夜安全零坏点、跨时段行走产生真实画面变化且保持 24fps 稳定")
+    func livestockEndToEndRenderAndMotion() throws {
+        guard let device = MTLCreateSystemDefaultDevice(), device.supportsFamily(.apple1) else {
+            return
+        }
+        let renderer = try #require(SonomaMetalRenderer(device: device))
+        let tz = TimeZone(identifier: "America/Los_Angeles")!
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = tz
+        let noon = cal.date(from: DateComponents(year: 2026, month: 10, day: 18, hour: 13, minute: 30))!
+        let night = cal.date(from: DateComponents(year: 2026, month: 8, day: 27, hour: 4, minute: 20))!
+
+        let w = 960, h = 600
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]
+        desc.storageMode = .shared
+        let tex = try #require(device.makeTexture(descriptor: desc))
+
+        func makeSnap(date: Date, windTime: Float, livestockVis: Float = 1.0, walkCommute: Bool = true) -> SonomaSnapshot {
+            SonomaSceneBuilder.makeSnapshot(
+                simDate: date, realElapsed: 30.0, aspect: Float(w) / Float(h),
+                timeZone: tz, enableDolly: false, windTimeOverride: windTime, cloudFogTimeOverride: 0.0,
+                livestockVisibility: livestockVis, livestockWalkCommute: walkCommute
+            )
+        }
+
+        func renderSnap(_ snap: SonomaSnapshot) throws -> [UInt8] {
+            let cmd = try renderer.encode(snapshot: snap, to: tex)
+            cmd.commit()
+            cmd.waitUntilCompleted()
+            if let err = cmd.error { throw err }
+            var px = [UInt8](repeating: 0, count: w * h * 4)
+            tex.getBytes(&px, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+            return px
+        }
+
+        let pxA = try renderSnap(makeSnap(date: noon, windTime: 0.0))
+        let pxB = try renderSnap(makeSnap(date: noon, windTime: 18.0))
+        let pxBNoLivestock = try renderSnap(makeSnap(date: noon, windTime: 18.0, livestockVis: 0.0, walkCommute: false))
+
+        let nightSnapA = makeSnap(date: night, windTime: 0.0)
+        let nightSnapB = makeSnap(date: night, windTime: 18.0)
+        #expect(nightSnapA.sunElevationDeg < -10.0)
+        #expect(nightSnapA.livestockVisibility == 0.0 && nightSnapB.livestockVisibility == 0.0)
+
+        let pxNightA = try renderSnap(nightSnapA)
+        let pxNightB = try renderSnap(nightSnapB)
+        let pxNightZeroA = try renderSnap(makeSnap(date: night, windTime: 0.0, livestockVis: 0.0, walkCommute: false))
+        let pxNightZeroB = try renderSnap(makeSnap(date: night, windTime: 18.0, livestockVis: 0.0, walkCommute: false))
+
+        // 构造假设未归圈的深夜对照快照（强制 livestockVisibility=1.0, walkCommute=false），验证若不归圈深夜确有动物像素而实际已 100% 清零
+        let unshelteredNightSnapB = SonomaSnapshot(
+            cameraPos: nightSnapB.cameraPos,
+            cameraForward: nightSnapB.cameraForward,
+            cameraRight: nightSnapB.cameraRight,
+            cameraUp: nightSnapB.cameraUp,
+            tanHalfFovY: nightSnapB.tanHalfFovY,
+            aspect: nightSnapB.aspect,
+            sunDir: nightSnapB.sunDir,
+            sunElevationDeg: nightSnapB.sunElevationDeg,
+            sunColor: nightSnapB.sunColor,
+            skyZenithWest: nightSnapB.skyZenithWest,
+            skyZenithEast: nightSnapB.skyZenithEast,
+            skyHorizonWest: nightSnapB.skyHorizonWest,
+            skyHorizonEast: nightSnapB.skyHorizonEast,
+            hazeWarmColor: nightSnapB.hazeWarmColor,
+            hazeCoolColor: nightSnapB.hazeCoolColor,
+            ambientSkyColor: nightSnapB.ambientSkyColor,
+            nightFactor: nightSnapB.nightFactor,
+            goldenFactor: nightSnapB.goldenFactor,
+            fogDensity: nightSnapB.fogDensity,
+            cloudDeckCoverage: nightSnapB.cloudDeckCoverage,
+            windTime: nightSnapB.windTime,
+            cloudFogTime: nightSnapB.cloudFogTime,
+            hawkVisibility: nightSnapB.hawkVisibility,
+            homesteadWarmth: nightSnapB.homesteadWarmth,
+            eqAxisX: nightSnapB.eqAxisX,
+            eqAxisY: nightSnapB.eqAxisY,
+            eqAxisZ: nightSnapB.eqAxisZ,
+            moonDir: nightSnapB.moonDir,
+            moonIllumination: nightSnapB.moonIllumination,
+            trueSunDir: nightSnapB.trueSunDir,
+            nightSkyClarity: nightSnapB.nightSkyClarity,
+            sceneTrueSunDir: nightSnapB.sceneTrueSunDir,
+            starVisibility: nightSnapB.starVisibility,
+            backgroundStarVisibility: nightSnapB.backgroundStarVisibility,
+            starTrailFactor: nightSnapB.starTrailFactor,
+            livestockVisibility: 1.0,
+            livestockWalkCommute: false
+        )
+        let pxNightUnshelteredB = try renderSnap(unshelteredNightSnapB)
+
+        // 右下牧场区域 (u ∈ [0.52, 0.96], v ∈ [0.55, 0.96])：
+        // 1) 白昼跨时段行走产生显著像素变化，且同风场相位下牛羊实体像素真实存在；
+        // 2) 深夜牛羊已全部归圈停绘：扣除橡树/草尖微风摆动基准后牧群残留与行走变化严格为 0！
+        var changedPixels = 0
+        var noonLivestockPixels = 0
+        var unshelteredNightLivestockPixels = 0
+        var nightChangedPixels = 0
+        for y in Int(Double(h) * 0.55)..<Int(Double(h) * 0.96) {
+            for x in Int(Double(w) * 0.52)..<Int(Double(w) * 0.96) {
+                let i = (y * w + x) * 4
+                let diff = abs(Int(pxA[i]) - Int(pxB[i])) + abs(Int(pxA[i + 1]) - Int(pxB[i + 1])) + abs(Int(pxA[i + 2]) - Int(pxB[i + 2]))
+                if diff > 15 { changedPixels += 1 }
+
+                let noonHerdDiff = abs(Int(pxB[i]) - Int(pxBNoLivestock[i]))
+                    + abs(Int(pxB[i + 1]) - Int(pxBNoLivestock[i + 1]))
+                    + abs(Int(pxB[i + 2]) - Int(pxBNoLivestock[i + 2]))
+                if noonHerdDiff > 15 { noonLivestockPixels += 1 }
+
+                let unshelteredDiff = abs(Int(pxNightUnshelteredB[i]) - Int(pxNightB[i]))
+                    + abs(Int(pxNightUnshelteredB[i + 1]) - Int(pxNightB[i + 1]))
+                    + abs(Int(pxNightUnshelteredB[i + 2]) - Int(pxNightB[i + 2]))
+                if unshelteredDiff > 10 { unshelteredNightLivestockPixels += 1 }
+
+                // 深夜实际帧与无牧群真值帧逐像素比对（消除树叶/野草微风摆动干扰，纯测牧群残留与运动）
+                let residualA = abs(Int(pxNightA[i]) - Int(pxNightZeroA[i]))
+                    + abs(Int(pxNightA[i + 1]) - Int(pxNightZeroA[i + 1]))
+                    + abs(Int(pxNightA[i + 2]) - Int(pxNightZeroA[i + 2]))
+                let residualB = abs(Int(pxNightB[i]) - Int(pxNightZeroB[i]))
+                    + abs(Int(pxNightB[i + 1]) - Int(pxNightZeroB[i + 1]))
+                    + abs(Int(pxNightB[i + 2]) - Int(pxNightZeroB[i + 2]))
+                if residualA > 0 || residualB > 0 { nightChangedPixels += 1 }
+            }
+        }
+        #expect(changedPixels >= 20, "白昼牛羊行走应导致右下牧场产生清晰像素变化: changed=\(changedPixels)")
+        #expect(noonLivestockPixels >= 80, "白昼右下牧场应真实绘出清晰可见的牛羊与投射阴影: pixels=\(noonLivestockPixels)")
+        #expect(unshelteredNightLivestockPixels >= 15, "未归圈对照帧在满月夜牧场本会出现动物像素，而归圈后已彻底清除: removed=\(unshelteredNightLivestockPixels)")
+        #expect(nightChangedPixels == 0, "深夜牛羊已全部归圈停绘，右下牧场不得残留任何牛羊或行走像素: nightChanged=\(nightChangedPixels)")
+
+        // 远谷草甸与酒庄农舍区域 (u ∈ [0.30, 0.62], v ∈ [0.28, 0.48]) 的夜间暖黄窗光依然保留完好
+        var maxLuma = 0.0
+        for y in Int(Double(h) * 0.28)..<Int(Double(h) * 0.48) {
+            for x in Int(Double(w) * 0.30)..<Int(Double(w) * 0.62) {
+                let i = (y * w + x) * 4
+                let luma = 0.2126 * Double(pxNightA[i]) + 0.7152 * Double(pxNightA[i + 1]) + 0.0722 * Double(pxNightA[i + 2])
+                if luma > maxLuma { maxLuma = luma }
+            }
+        }
+        #expect(maxLuma > 160.0, "深夜远谷与酒庄农舍暖窗灯光必须完整保留: maxLuma=\(maxLuma)")
+
+        // 无品红坏点
+        for px in [pxA, pxB, pxNightA, pxNightB] {
+            var bad = 0
+            for i in stride(from: 0, to: px.count, by: 4) {
+                if px[i] > 235 && px[i + 2] > 235 && px[i + 1] < 25 { bad += 1 }
+            }
+            #expect(bad == 0)
+        }
     }
 }
 

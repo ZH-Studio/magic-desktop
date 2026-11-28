@@ -476,6 +476,14 @@ fragment float4 gg_star_fragment(StarVOut in [[stage_in]]) {
 
 // MARK: - 不透明 3D PBR 通道（含潮汐水位实时浸湿效果）
 
+// 人眼暗视觉 Purkinje 光谱迁移（视杆细胞 507nm 银青灰响应，白昼 night==0 严格恒等零增量）
+inline float3 gg_nightScotopicAlbedo(float3 albedo, float night, float floorLum, float shiftAmt) {
+    if (night <= 0.001) { return albedo; }
+    float lum = dot(albedo, float3(0.24, 0.64, 0.12));
+    float3 scotopic = float3(0.78, 0.96, 1.24) * max(lum, floorLum);
+    return mix(albedo, scotopic, clamp(night * shiftAmt, 0.0, 0.65));
+}
+
 struct GGVOut {
     float4 pos [[position]];
     float3 normal;
@@ -599,6 +607,7 @@ fragment float4 gg_opaque_fragment(GGVOut in [[stage_in]],
         float3 cliffRock = float3(0.11, 0.095, 0.082);  // 陡崖裸岩
         albedo = mix(chaparral, goldGrass, smoothstep(0.32, 0.72, vegMacro * 0.65 + n.y * 0.35));
         albedo = mix(albedo, cliffRock, rockSteep * 0.75) * (0.78 + 0.42 * gully);
+        albedo = gg_nightScotopicAlbedo(albedo, u.timeNightGolden.y, 0.052, 0.54);
         // 冲沟法线微扰动，让白昼与清晨斜阳在远山山坡投出真实沟壑立体体积！
         n = normalize(n + float3((gully - 0.5) * 0.24, 0.0, (vegMacro - 0.5) * 0.24));
         roughness = 0.96;
@@ -639,6 +648,7 @@ fragment float4 gg_opaque_fragment(GGVOut in [[stage_in]],
         float4 cobAlb = cobbleAlbedo.sample(smp, cobUV);
         float4 cobNrm = cobbleNormal.sample(smp, cobUV);
         albedo = mix(sandAlb, cobAlb.rgb * 0.82, cobbleMix);
+        albedo = gg_nightScotopicAlbedo(albedo, u.timeNightGolden.y, 0.040, 0.40);
 
         float3 N = n;
         // 纯粹细腻天然风沙与砂砾微凹凸法线（无人工正弦垄沟！）
@@ -663,7 +673,7 @@ fragment float4 gg_opaque_fragment(GGVOut in [[stage_in]],
         float3 hSand = normalize(sunDir + v + float3(0, 1e-4, 0));
         // 阳光下石英砂粒针尖微晶闪烁（Quartz Micro-glint）
         float sandSparkle = pow(max(dot(n, hSand), 1e-4), mix(36.0, 180.0, wetFilm)) * (0.04 + 0.24 * wetFilm) * smoothstep(0.65, 0.98, saltPepper);
-        float3 direct = albedo * (u.sunColor.xyz * ndl * (1.0 - u.timeNightGolden.y * 0.85) + u.ambientSky.xyz * 0.95 * ao * cavityShadow)
+        float3 direct = albedo * (u.sunColor.xyz * ndl * (1.0 - u.timeNightGolden.y * 0.35) + u.ambientSky.xyz * 0.95 * ao * cavityShadow)
                       + u.sunColor.xyz * sandSparkle * ndl;
 
         float3 reflN = normalize(mix(n, float3(0, 1, 0), tidePool * 0.92));
@@ -739,6 +749,7 @@ fragment float4 gg_opaque_fragment(GGVOut in [[stage_in]],
         float wetZone = 1.0 - smoothstep(0.06, 1.12, heightAboveTide);
         float airWetFilm = wetZone * smoothstep(-0.05, 0.06, heightAboveTide); // 仅水面上方暴露在空气中的湿岩面有薄水膜！
         albedo *= mix(float3(1.0), float3(0.46, 0.50, 0.52), wetZone);
+        albedo = gg_nightScotopicAlbedo(albedo, u.timeNightGolden.y, 0.042, 0.46);
         // 粗粝海蚀岩即使浸湿也保留微凹石纹粗糙度 (>= 0.34)，绝不能变成光滑不锈钢镜子把夕阳反射成 9 倍死白块！
         roughness = mix(roughness, 0.34, airWetFilm * 0.80);
         specStrength = mix(0.03, 0.24, airWetFilm) * cavityShadow;
@@ -777,7 +788,7 @@ fragment float4 gg_opaque_fragment(GGVOut in [[stage_in]],
     float rockFacetContrast = (mat == 8 || mat == 11) ? (0.68 + 0.52 * pow(skyUp, 1.8) + 0.28 * westOceanBounce) : (0.85 + 0.42 * westOceanBounce);
     // 白昼高仰角阳光照射广阔海面与海岸后，向大桥与混凝土竖直西立面反射柔和的海洋天光间接照明（Daytime Sea-Bounce Indirect GI，严格仅限白昼！）
     float sunHighBounce = clamp(sunDir.y, 0.0, 1.0) * dayWestBounce * ((mat == 1 || mat == 2 || mat == 4) ? 0.18 : 0.05);
-    float nightCliffLift = (mat == 6) ? 0.16 : ((mat == 8 || mat == 11) ? 0.10 : 0.06);
+    float nightCliffLift = (mat == 6) ? 0.40 : ((mat == 8 || mat == 11) ? 0.20 : 0.06);
     float3 hemiAmbient = (u.ambientSky.xyz * ((0.40 + 0.95 * skyUp) * rockFacetContrast + nightCliffLift * u.timeNightGolden.y)
                         + u.sunColor.xyz * sunHighBounce
                         + u.hazeWarm.xyz * (0.06 * sunSideBounce))
@@ -825,10 +836,10 @@ fragment float4 gg_opaque_fragment(GGVOut in [[stage_in]],
     float mieScatter = pow(sunAlign, 4.2);
 
     if (mat == 6) {
-        // 晴朗白昼空气清透，露出远山金褐草坡与深绿冲沟立体光影；晨昏低角度阳光时保留浓郁大气霞雾！
+        // 晴朗白昼空气清透，露出远山金褐草坡与深绿冲沟立体光影；晨昏低角度阳光时保留浓郁大气霞雾；晴朗星夜适度收敛浓雾以展现山脊轮廓！
         float distKm = dist * 0.001;
         float layerDepth = smoothstep(2.45, 4.20, distKm);
-        float hazeDensity = mix(0.32, 0.72, u.timeNightGolden.z);
+        float hazeDensity = mix(mix(0.32, 0.22, u.timeNightGolden.y), 0.72, u.timeNightGolden.z);
         float fogFactor = mix(hazeDensity * 0.72, hazeDensity * 1.18, layerDepth);
         float lowMist = exp(-max(in.worldPos.y, 0.0) * 0.0090);
         float warmWeight = clamp(mieScatter * 1.50 + pow(sunAlign, 2.0) * 0.42, 0.0, 1.0);

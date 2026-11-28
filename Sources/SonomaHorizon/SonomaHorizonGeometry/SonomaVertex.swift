@@ -119,6 +119,50 @@ public struct SonomaStarVertex: Sendable {
     }
 }
 
+/// 48 字节对齐牧群动物 3D 顶点（与 MSL `SHLivestockIn` 严格同构；+Z 为前方，+Y 为上，y=0 为四蹄底面）
+public struct SonomaLivestockVertex: Sendable {
+    public var position: SIMD3<Float>   // 16B
+    public var normal: SIMD3<Float>     // 16B
+    /// x,y = 体表花斑坐标; z = 关节部位(0躯干, 1左前右后腿, 2右前左后腿, 3颈头耳角, 4尾); w = 毛色分区(0牛主色, 0.15牛白斑, 0.30角蹄鼻, 0.50羊绒体, 0.75羊深头蹄)
+    public var uvAndPart: SIMD4<Float>  // 16B -> 合计 48B
+
+    public init(position: SIMD3<Float>, normal: SIMD3<Float>, uv: SIMD2<Float>, part: Float, coatMask: Float) {
+        self.position = position
+        self.normal = normal
+        self.uvAndPart = SIMD4<Float>(uv.x, uv.y, part, coatMask)
+    }
+}
+
+/// 48 字节对齐硬件实例化牧群动物描述（与 MSL `SHLivestockInstance` 严格同构）
+public struct SonomaLivestockInstance: Sendable {
+    /// xyz = 实时贴地世界坐标, w = 个体体型缩放
+    public var posAndScale: SIMD4<Float>
+    /// x = cos(yaw), y = 坡度俯仰倾角(rad), z = sin(yaw), w = 行走步态相位(rad)
+    public var dirAndGait: SIMD4<Float>
+    /// x = 低头吃草权重(0..1), y = 迈步幅度(0..1), z = 毛色品种变体(0..1), w = 物种与透明度编码((species>=0.5 ? 1 : 0) + (1 - opacity)*0.9)
+    public var animAndCoat: SIMD4<Float>
+
+    public init(
+        position: SIMD3<Float>,
+        scale: Float,
+        yaw: Float,
+        slopePitch: Float,
+        gaitPhase: Float,
+        grazeAmount: Float,
+        moveSpeedNorm: Float,
+        coatVariant: Float,
+        speciesFlag: Float,
+        opacity: Float = 1.0
+    ) {
+        let baseSpecies: Float = speciesFlag >= 0.5 ? 1.0 : 0.0
+        let clampedOpacity = min(1.0, max(0.0, opacity))
+        let packedSpeciesAndFade = baseSpecies + (1.0 - clampedOpacity) * 0.90
+        self.posAndScale = SIMD4<Float>(position.x, position.y, position.z, scale)
+        self.dirAndGait = SIMD4<Float>(cos(yaw), slopePitch, sin(yaw), gaitPhase)
+        self.animAndCoat = SIMD4<Float>(grazeAmount, moveSpeedNorm, coatVariant, packedSpeciesAndFade)
+    }
+}
+
 /// 三角网格构建累加器
 public struct SonomaMeshAccumulator: Sendable {
     public var vertices: [SonomaVertex] = []

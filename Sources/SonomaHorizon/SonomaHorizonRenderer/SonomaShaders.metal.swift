@@ -32,7 +32,7 @@ enum SonomaShaderSource {
         float4   hazeCool;
         float4   ambientSky;
         float4   sceneTrueSunDir;  // 与 GGFrameUniforms 布局对齐保留字段
-        float4   starMotion;       // x=starVisibility, y=backgroundStarVisibility, z=starTrailFactor, w=0
+        float4   starMotion;       // x=starVisibility, y=backgroundStarVisibility, z=starTrailFactor, w=livestockVisibility
     };
 
     struct SHVertexIn {
@@ -197,6 +197,14 @@ enum SonomaShaderSource {
         float3 col = mix(baseCol, hazeCol, hazeAmount);
         col = mix(col, mistTint, poolAmt);
         return col;
+    }
+
+    // ---- 人眼暗视觉 Purkinje 光谱迁移（视杆细胞 507nm 清冷松翠响应，白昼 night==0 严格恒等零增量） ----
+    inline float3 sh_nightScotopicAlbedo(float3 albedo, float night, float floorLum, float shiftAmt) {
+        if (night <= 0.001) { return albedo; }
+        float lum = dot(albedo, float3(0.24, 0.64, 0.12));
+        float3 scotopic = float3(0.56, 0.96, 0.86) * max(lum, floorLum);
+        return mix(albedo, scotopic, clamp(smoothstep(0.20, 1.0, night) * shiftAmt, 0.0, 0.65));
     }
 
     // =========================================================================
@@ -729,6 +737,10 @@ enum SonomaShaderSource {
             roughness = 0.85;
         }
 
+        if (mat != 8u && mat != 9u && mat != 13u) {
+            albedo = sh_nightScotopicAlbedo(albedo, u.timeAndFactors.z, 0.042, 0.50);
+        }
+
         float ndotl = max(dot(N, L), 0.0);
         float rawShadow = (mat == 5u) ? 1.0 : sh_sampleShadow(in.worldPos, geomN, u, shadowTex);
         float shadow = mix(rawShadow, 1.0, 0.28 * u.timeAndFactors.w);
@@ -739,8 +751,9 @@ enum SonomaShaderSource {
         float sunHemisphere = smoothstep(-0.65, 0.85, dot(geomN, L));
         float3 warmCloudBounce = u.skyHorizonWest.xyz * sunHemisphere * (0.18 + 0.34 * u.timeAndFactors.w) * (1.0 - u.timeAndFactors.z);
         float3 coolSkyFill     = u.skyHorizonEast.xyz * (1.0 - sunHemisphere) * (0.12 + 0.18 * u.timeAndFactors.w) * (1.0 - u.timeAndFactors.z);
+        float3 nightSkyFill    = float3(0.014, 0.022, 0.034) * hemi * u.timeAndFactors.z;
         float effectiveAO = mix(0.38, 1.0, cavityAO);
-        float3 ambient = (u.ambientSky.xyz * mix(0.55, 1.15, hemi) + warmCloudBounce + coolSkyFill) * effectiveAO;
+        float3 ambient = (u.ambientSky.xyz * mix(0.55, 1.15, hemi) + warmCloudBounce + coolSkyFill + nightSkyFill) * effectiveAO;
 
         float sunWrap = smoothstep(-0.15, 0.85, dot(geomN, L));
         float3 sssTerm = albedo * float3(1.30, 1.20, 0.62) * u.sunColor.xyz * (sunWrap * 0.36) * sssWeight * directMask;
@@ -806,6 +819,7 @@ enum SonomaShaderSource {
 
         float bushClump = smoothstep(0.16, 0.80, rawLeafDensity);
         float3 albedo = mix(darkCordonWood, canopyHue, bushClump) * (0.58 + 0.72 * vineFine.a);
+        albedo = sh_nightScotopicAlbedo(albedo, u.timeAndFactors.z, 0.050, 0.54);
 
         float nrmScale = 0.48 * detailAtten * (1.0 - upperSoft * 0.50);
         float3 N = normalize(mix(geomN, float3(-0.34, 0.91, -0.22), upperSoft * 0.48) + float3(tNrm.x + (vineFine.a - 0.5) * 1.3, 0.0, tNrm.y + (fol.b - 0.5) * 1.3) * nrmScale);
@@ -822,10 +836,12 @@ enum SonomaShaderSource {
         float sunHemisphere = smoothstep(-0.65, 0.85, dot(geomN, L));
         float3 warmCloudBounce = u.skyHorizonWest.xyz * sunHemisphere * (0.18 + 0.34 * u.timeAndFactors.w) * (1.0 - u.timeAndFactors.z);
         float3 coolSkyFill     = u.skyHorizonEast.xyz * (1.0 - sunHemisphere) * (0.12 + 0.18 * u.timeAndFactors.w) * (1.0 - u.timeAndFactors.z);
-        float3 ambient = (u.ambientSky.xyz * mix(0.55, 1.15, hemi) + warmCloudBounce + coolSkyFill) * mix(0.20, 1.0, cavityAO);
+        float3 nightSkyFill    = float3(0.016, 0.025, 0.036) * hemi * u.timeAndFactors.z;
+        float3 ambient = (u.ambientSky.xyz * mix(0.55, 1.15, hemi) + warmCloudBounce + coolSkyFill + nightSkyFill) * mix(mix(0.20, 0.42, u.timeAndFactors.z), 1.0, cavityAO);
 
         float sunWrap = smoothstep(-0.15, 0.85, dot(geomN, L));
-        float3 sssTerm = albedo * float3(1.32, 1.22, 0.60) * u.sunColor.xyz * (sunWrap * 0.40) * sssWeight * directMask;
+        float3 vineSssTint = mix(float3(1.32, 1.22, 0.60), float3(0.72, 1.06, 0.96), u.timeAndFactors.z);
+        float3 sssTerm = albedo * vineSssTint * u.sunColor.xyz * (sunWrap * 0.40) * sssWeight * directMask;
 
         float3 lit = albedo * (ambient + u.sunColor.xyz * ndotl * directMask * mix(0.28, 1.0, cavityAO)) + sssTerm;
         lit = sh_applyAerialPerspective(lit, in.worldPos, u);

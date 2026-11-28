@@ -209,7 +209,7 @@ extension SonomaShaderSource {
 
         if (mat == 12u) {
             float4 bark = barkTex.sample(smp, in.uv * 1.4);
-            float3 trunkCol = bark.rgb * 0.46 * in.ao;
+            float3 trunkCol = sh_nightScotopicAlbedo(bark.rgb * 0.46, u.timeAndFactors.z, 0.028, 0.40) * in.ao;
             float ndotl = max(dot(geomN, L), 0.0);
             float gobo = sh_cloudGobo(in.worldPos, u, cloudTex, smp);
             float3 lit = trunkCol * (u.ambientSky.xyz * 0.50 + u.sunColor.xyz * ndotl * gobo * 0.65);
@@ -242,11 +242,11 @@ extension SonomaShaderSource {
         float fineSpeckle = 0.52 + 0.78 * ((mat == 10u) ? subTex.r : subTex.g);
 
         if (mat == 10u) {
-            // ★ 深化海岸红杉阴阳面高对比：背阴侧沉入浓郁深墨松绿，向阳左侧树冠与尖梢闪耀原片同款醇厚夕阳金琥珀火彩！
+            // ★ 深化海岸红杉阴阳面高对比：背阴侧沉入浓郁深墨松绿，向阳左侧树冠与尖梢闪耀原片同款醇厚夕阳金琥珀火彩（入夜自然收敛防树尖挂霜感）！
             float3 deepConifer = float3(0.008, 0.022, 0.008);
             float3 midRedwood  = float3(0.038, 0.072, 0.013);
             float3 warmSunTip  = float3(0.185, 0.168, 0.024);
-            float tipBlend = smoothstep(0.14, 0.92, in.localHeight) * (0.42 + 0.58 * in.autumnTint);
+            float tipBlend = smoothstep(0.14, 0.92, in.localHeight) * (0.42 + 0.58 * in.autumnTint) * mix(1.0, 0.32, u.timeAndFactors.z);
             float3 baseHue = mix(deepConifer, mix(midRedwood, warmSunTip, tipBlend), leafDetail);
             albedo = baseHue * fineSpeckle * in.lumaBias;
             cavityAO *= mix(0.26, 1.0, leafDetail);
@@ -275,6 +275,7 @@ extension SonomaShaderSource {
             cavityAO *= mix(0.38, 1.0, smoothstep(0.12, 0.85, cardSample.g));
             crownTranslucency = 0.52 * leafDetail * smoothstep(0.18, 0.95, in.ao);
         }
+        albedo = sh_nightScotopicAlbedo(albedo, u.timeAndFactors.z, 0.056, 0.58);
 
         float nStrength = (mat == 11u ? 0.44 : 0.50) * detailAtten;
         float3 nPerturb = (float3(cardSample.b, folWorld.a, subTex.g) - 0.5) * nStrength;
@@ -283,18 +284,21 @@ extension SonomaShaderSource {
         float ndotl = max(dot(N, L), 0.0);
         float gobo = sh_cloudGobo(in.worldPos, u, cloudTex, smp);
 
-        // ★ 森林漫天霞光双半球间接补光：黄昏背阴林冠浸润温润琥珀霞光与清透暮蓝天光，层次清晰绝不黑成一团墨块！
+        // ★ 森林漫天霞光双半球间接补光：黄昏背阴林冠浸润温润琥珀霞光与清透暮蓝天光，入夜保留柔和松翠天顶漫射层次！
         float hemi = 0.48 + 0.52 * geomN.y;
         float sunHemi = smoothstep(-0.60, 0.85, dot(geomN, L));
         float3 warmBounce = u.skyHorizonWest.xyz * sunHemi * (0.18 + 0.32 * u.timeAndFactors.w) * (1.0 - u.timeAndFactors.z);
         float3 coolFill   = u.skyHorizonEast.xyz * (1.0 - sunHemi) * (0.12 + 0.16 * u.timeAndFactors.w) * (1.0 - u.timeAndFactors.z);
-        float treeAO = mix(0.30, 1.0, cavityAO);
-        float3 ambient = (u.ambientSky.xyz * hemi + warmBounce + coolFill) * treeAO;
+        float3 nightCanopyFill = float3(0.028, 0.045, 0.064) * (0.52 + 0.48 * hemi) * u.timeAndFactors.z;
+        float treeAO = mix(mix(0.30, 0.60, u.timeAndFactors.z), 1.0, cavityAO);
+        float3 ambient = (u.ambientSky.xyz * mix(hemi, 0.68 + 0.46 * hemi, u.timeAndFactors.z) + warmBounce + coolFill + nightCanopyFill) * treeAO;
 
-        // 100% 视角无关的太阳冠层包裹透射光（仅取决于树冠几何朝向与太阳夹角，运镜移动时零闪烁！）
+        // 100% 视角无关的太阳冠层包裹透射光（入夜收拢透射倍率消除红杉尖端挂霜泛白感！）
         float sunCanopyWrap = smoothstep(-0.28, 0.72, dot(geomN, L));
-        float3 sssGlow = albedo * float3(1.45, 1.22, 0.56) * u.sunColor.xyz
-                       * (sunCanopyWrap * 0.48) * crownTranslucency * gobo;
+        float3 sssTint = mix(float3(1.45, 1.22, 0.56), float3(0.68, 1.04, 0.92), u.timeAndFactors.z);
+        float sssScale = mix(0.48, 0.16, u.timeAndFactors.z);
+        float3 sssGlow = albedo * sssTint * u.sunColor.xyz
+                       * (sunCanopyWrap * sssScale) * crownTranslucency * gobo;
 
         float3 lit = albedo * (ambient + u.sunColor.xyz * ndotl * gobo * mix(0.52, 1.0, cavityAO))
                    + sssGlow;
@@ -316,7 +320,7 @@ extension SonomaShaderSource {
         float3 geomN = normalize(in.normal);
         float3 L = normalize(u.sunDirAndFog.xyz);
         if (mat == 12u) {
-            float3 trunkCol = barkTex.sample(smp, in.uv).rgb * 0.45 * in.ao;
+            float3 trunkCol = sh_nightScotopicAlbedo(barkTex.sample(smp, in.uv).rgb * 0.45, u.timeAndFactors.z, 0.028, 0.40) * in.ao;
             float3 lit = trunkCol * (u.ambientSky.xyz * 0.5 + u.sunColor.xyz * max(dot(geomN, L), 0.0) * 0.65);
             return float4(max(sh_applyAerialPerspective(lit, in.worldPos, u), 0.0), 1.0);
         }
@@ -327,22 +331,27 @@ extension SonomaShaderSource {
         if (mat == 10u) {
             float3 deepC = float3(0.010, 0.024, 0.009);
             float3 sunC  = float3(0.155, 0.145, 0.022);
-            float tb = smoothstep(0.20, 0.94, in.localHeight) * (0.42 + 0.58 * in.autumnTint);
+            float tb = smoothstep(0.20, 0.94, in.localHeight) * (0.42 + 0.58 * in.autumnTint) * mix(1.0, 0.32, u.timeAndFactors.z);
             albedo = mix(deepC, sunC, tb * leafVal) * (0.52 + 0.68 * leafVal) * in.lumaBias;
         } else {
             float3 olive = float3(0.036, 0.068, 0.014);
             float3 gold  = float3(0.115, 0.080, 0.018);
             albedo = mix(olive, gold, in.autumnTint) * (0.48 + 0.68 * leafVal) * in.lumaBias;
         }
-        float cavityAO = mix(0.32, 1.0, pow(clamp(in.ao, 0.06, 1.0), 1.2) * (0.38 + 0.62 * leafVal));
+        albedo = sh_nightScotopicAlbedo(albedo, u.timeAndFactors.z, 0.056, 0.58);
+        float cavityAO = mix(mix(0.32, 0.60, u.timeAndFactors.z), 1.0, pow(clamp(in.ao, 0.06, 1.0), 1.2) * (0.38 + 0.62 * leafVal));
         float gobo = sh_cloudGobo(in.worldPos, u, cloudTex, smp);
         float hemi = 0.48 + 0.52 * geomN.y;
         float sunHemi = smoothstep(-0.60, 0.85, dot(geomN, L));
-        float3 ambient = (u.ambientSky.xyz * hemi
-                        + u.skyHorizonWest.xyz * sunHemi * (0.18 + 0.32 * u.timeAndFactors.w) * (1.0 - u.timeAndFactors.z)) * cavityAO;
+        float3 nightCanopyFill = float3(0.028, 0.045, 0.064) * (0.52 + 0.48 * hemi) * u.timeAndFactors.z;
+        float3 ambient = (u.ambientSky.xyz * mix(hemi, 0.68 + 0.46 * hemi, u.timeAndFactors.z)
+                        + u.skyHorizonWest.xyz * sunHemi * (0.18 + 0.32 * u.timeAndFactors.w) * (1.0 - u.timeAndFactors.z)
+                        + nightCanopyFill) * cavityAO;
         float sunWrap = smoothstep(-0.28, 0.72, dot(geomN, L));
+        float3 sssTint = mix(float3(1.4, 1.2, 0.55), float3(0.68, 1.04, 0.92), u.timeAndFactors.z);
+        float sssScale = mix(0.35, 0.14, u.timeAndFactors.z);
         float3 lit = albedo * (ambient + u.sunColor.xyz * max(dot(geomN, L), 0.0) * gobo * cavityAO)
-                   + albedo * float3(1.4, 1.2, 0.55) * u.sunColor.xyz * (sunWrap * 0.35) * in.localHeight * gobo;
+                   + albedo * sssTint * u.sunColor.xyz * (sunWrap * sssScale) * in.localHeight * gobo;
         return float4(max(sh_applyAerialPerspective(lit, in.worldPos, u), 0.0), 1.0);
     }
 
@@ -433,6 +442,189 @@ extension SonomaShaderSource {
         float3 lit = baseCol * (u.ambientSky.xyz * 0.85 + u.sunColor.xyz * (ndotl + trans));
         lit = sh_applyAerialPerspective(lit, in.worldPos, u);
         return float4(max(lit, 0.0), 1.0);
+    }
+
+    // =========================================================================
+    // Pass 1F: 草原放牧牛羊群（3D 分体关节变形 + 荷斯坦/海福特/安格斯/绵羊毛色 + 太阳阴影）
+    // =========================================================================
+    struct SHLivestockIn {
+        float3 position  [[attribute(0)]];
+        float3 normal    [[attribute(1)]];
+        float4 uvAndPart [[attribute(2)]]; // xy=uv, z=part(0躯干,1/2腿,3颈头,4尾), w=coatMask
+    };
+
+    struct SHLivestockInstance {
+        float4 posAndScale; // xyz=贴地世界坐标, w=体型缩放
+        float4 dirAndGait;  // x=cos(yaw), y=slopePitch, z=sin(yaw), w=gaitPhase
+        float4 animAndCoat; // x=grazeAmount, y=moveSpeedNorm, z=coatVariant, w=species+(1-opacity)*0.9
+    };
+
+    struct SHLivestockVaryings {
+        float4 position [[position]];
+        float3 worldPos;
+        float3 normal;
+        float2 uv;
+        float  coatMask;
+        float  coatVariant;
+        float  species;
+        float  instOpacity;
+    };
+
+    inline void sh_deformLivestock(
+        SHLivestockIn in,
+        SHLivestockInstance inst,
+        float windTime,
+        thread float3& outWorldPos,
+        thread float3& outWorldNrm
+    ) {
+        float3 p = in.position;
+        float3 n = in.normal;
+        int part = int(round(in.uvAndPart.z));
+        float species = (inst.animAndCoat.w >= 0.95) ? 1.0 : 0.0;
+        float graze = inst.animAndCoat.x;
+        float moveAmp = inst.animAndCoat.y;
+        float gait = inst.dirAndGait.w;
+
+        if (part == 1 || part == 2) {
+            float pivotY = mix(0.78, 0.44, species);
+            float legSgn = (part == 1) ? 1.0 : -1.0;
+            float ang = sin(gait) * legSgn * moveAmp * 0.28;
+            float c = cos(ang), s = sin(ang);
+            float dy = p.y - pivotY;
+            float zOff = (p.z > 0.0) ? mix(0.42, 0.20, species) : mix(-0.62, -0.28, species);
+            float dz = p.z - zOff;
+            p.y = pivotY + dy * c - dz * s;
+            p.z = zOff   + dy * s + dz * c;
+            float ny = n.y * c - n.z * s;
+            float nz = n.y * s + n.z * c;
+            n.y = ny; n.z = nz;
+        } else if (part == 3) {
+            float3 neckPivot = (species < 0.5) ? float3(0.0, 1.04, 0.64) : float3(0.0, 0.58, 0.32);
+            float nibble = sin(windTime * 2.6 + inst.posAndScale.x * 1.3) * 0.045 * graze;
+            float headPitch = graze * 0.72 + nibble; // 正值绕 X 轴向下俯仰低头吃草
+            float c = cos(headPitch), s = sin(headPitch);
+            float3 rel = p - neckPivot;
+            p.y = neckPivot.y + rel.y * c - rel.z * s;
+            p.z = neckPivot.z + rel.y * s + rel.z * c;
+            float ny = n.y * c - n.z * s;
+            float nz = n.y * s + n.z * c;
+            n.y = ny; n.z = nz;
+        } else if (part == 4) {
+            float swish = sin(windTime * 2.1 + inst.animAndCoat.z * 17.0) * 0.05;
+            p.x += swish * max(0.0, mix(1.10, 0.58, species) - p.y);
+        }
+
+        // 缩放并施加沿体纵轴坡度俯仰 (slopePitch: +Z 抬高对应 -X 旋转)
+        p *= inst.posAndScale.w;
+        float pitch = inst.dirAndGait.y;
+        float cp = cos(pitch), sp = sin(pitch);
+        float py = p.y * cp + p.z * sp;
+        float pz = -p.y * sp + p.z * cp;
+        p.y = py; p.z = pz;
+        float ny = n.y * cp + n.z * sp;
+        float nz = -n.y * sp + n.z * cp;
+        n.y = ny; n.z = nz;
+
+        // 偏航旋转至世界朝向 (sinY, 0, cosY) = (dir.z, 0, dir.x)
+        float cy = inst.dirAndGait.x;
+        float sy = inst.dirAndGait.z;
+        outWorldPos = inst.posAndScale.xyz + float3(p.x * cy + p.z * sy, p.y, -p.x * sy + p.z * cy);
+        outWorldNrm = normalize(float3(n.x * cy + n.z * sy, n.y, -n.x * sy + n.z * cy));
+    }
+
+    vertex float4 sh_shadow_livestock_vertex(
+        SHLivestockIn in [[stage_in]],
+        uint iid [[instance_id]],
+        constant SHUniforms& u [[buffer(0)]],
+        device const SHLivestockInstance* instances [[buffer(2)]]
+    ) {
+        SHLivestockInstance inst = instances[iid];
+        float species = (inst.animAndCoat.w >= 0.95) ? 1.0 : 0.0;
+        float instOpacity = clamp(1.0 - (inst.animAndCoat.w - species) / 0.90, 0.0, 1.0);
+        if (instOpacity < 0.25) {
+            return float4(2.0, 2.0, 2.0, 1.0);
+        }
+        float3 wp, wn;
+        sh_deformLivestock(in, inst, u.timeAndFactors.x, wp, wn);
+        return u.lightViewProj * float4(wp, 1.0);
+    }
+
+    vertex SHLivestockVaryings sh_livestock_vertex(
+        SHLivestockIn in [[stage_in]],
+        uint iid [[instance_id]],
+        constant SHUniforms& u [[buffer(0)]],
+        device const SHLivestockInstance* instances [[buffer(2)]]
+    ) {
+        SHLivestockInstance inst = instances[iid];
+        float3 wp, wn;
+        sh_deformLivestock(in, inst, u.timeAndFactors.x, wp, wn);
+        float species = (inst.animAndCoat.w >= 0.95) ? 1.0 : 0.0;
+        float instOpacity = clamp(1.0 - (inst.animAndCoat.w - species) / 0.90, 0.0, 1.0);
+        SHLivestockVaryings out;
+        out.position = u.viewProj * float4(wp, 1.0);
+        out.worldPos = wp;
+        out.normal = wn;
+        out.uv = in.uvAndPart.xy;
+        out.coatMask = in.uvAndPart.w;
+        out.coatVariant = inst.animAndCoat.z;
+        out.species = species;
+        out.instOpacity = instOpacity;
+        return out;
+    }
+
+    fragment float4 sh_livestock_fragment(
+        SHLivestockVaryings in [[stage_in]],
+        constant SHUniforms& u [[buffer(0)]],
+        texture2d<float> cloudTex  [[texture(1)]],
+        depth2d<float>   shadowTex [[texture(3)]],
+        sampler smp [[sampler(0)]]
+    ) {
+        float3 N = normalize(in.normal);
+        float3 L = normalize(u.sunDirAndFog.xyz);
+        float mask = in.coatMask;
+        float v = in.coatVariant;
+        float3 albedo;
+
+        if (in.species < 0.5) {
+            if (mask > 0.24) {
+                albedo = float3(0.035, 0.030, 0.028); // 深色角、蹄、鼻
+            } else if (mask > 0.08) {
+                albedo = (v < 0.72) ? float3(0.74, 0.72, 0.67) : float3(0.042, 0.035, 0.030);
+            } else if (v < 0.38) {
+                float patchNoise = sh_fbm3(float3(in.uv * 2.2, v * 17.0 + 1.3));
+                float spot = smoothstep(0.46, 0.54, patchNoise);
+                albedo = mix(float3(0.028, 0.028, 0.032), float3(0.76, 0.74, 0.70), spot); // 荷斯坦黑白花奶牛
+            } else if (v < 0.72) {
+                albedo = float3(0.24, 0.085, 0.032); // 海福特栗棕红牛
+            } else {
+                albedo = float3(0.042, 0.034, 0.028); // 安格斯深褐黑牛
+            }
+        } else {
+            if (mask > 0.62) {
+                albedo = float3(0.062, 0.058, 0.055); // 绵羊深炭灰头耳蹄
+            } else {
+                float wool = 0.90 + 0.16 * sh_noise3(float3(in.uv * 6.5, v * 11.0));
+                float3 creamWool = float3(0.72, 0.69, 0.63);
+                float3 greyWool  = float3(0.48, 0.46, 0.44);
+                albedo = mix(creamWool, greyWool, smoothstep(0.75, 0.95, v)) * wool;
+            }
+        }
+
+        float ndotl = max(dot(N, L), 0.0);
+        float shadow = sh_sampleShadow(in.worldPos, N, u, shadowTex);
+        float gobo = sh_cloudGobo(in.worldPos, u, cloudTex, smp);
+        float hemi = 0.55 + 0.45 * N.y;
+        float3 ambient = u.ambientSky.xyz * hemi;
+        float wrap = smoothstep(-0.35, 0.85, dot(N, L)) * 0.18;
+        float3 lit = albedo * (ambient + u.sunColor.xyz * (ndotl * shadow + wrap * mix(0.35, 1.0, shadow)) * gobo);
+        lit = sh_applyAerialPerspective(lit, in.worldPos, u);
+        float rawAlpha = clamp(in.instOpacity * u.starMotion.w, 0.0, 1.0);
+        float finalAlpha = rawAlpha;
+        if (rawAlpha > 0.004 && rawAlpha < 0.996) {
+            float ign = fract(52.9829189 * fract(dot(floor(in.position.xy), float2(0.06711056, 0.00583715))));
+            finalAlpha = clamp(rawAlpha + (ign - 0.5) * 0.22, 0.0, 1.0);
+        }
+        return float4(max(lit, 0.0), finalAlpha);
     }
 
     // =========================================================================
@@ -538,12 +730,12 @@ extension SonomaShaderSource {
         float nightMoon = clamp(smoothstep(-0.02, 0.16, normalize(u.moonDirAndIllum.xyz).y) * u.moonDirAndIllum.w, 0.0, 1.0);
         float3 shadowFog = mix(
             float3(0.38, 0.45, 0.60),
-            mix(float3(0.018, 0.028, 0.052), float3(0.042, 0.058, 0.094), nightMoon),
+            mix(float3(0.018, 0.028, 0.052), float3(0.048, 0.066, 0.106), nightMoon),
             night
         );
         float3 sunlitFog = mix(
             float3(1.06, 0.98, 0.88) + u.sunColor.xyz * 0.14 * mieGlow,
-            mix(float3(0.026, 0.038, 0.068), float3(0.068, 0.088, 0.138), nightMoon),
+            mix(float3(0.026, 0.038, 0.068), float3(0.078, 0.102, 0.158), nightMoon),
             night
         );
         float3 fogCol = mix(shadowFog, sunlitFog, localLit * smoothstep(0.20, 0.85, puffShape + 0.22));

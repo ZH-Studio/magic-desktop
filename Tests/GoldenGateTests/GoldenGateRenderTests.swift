@@ -382,8 +382,8 @@ struct GoldenGateRenderTests {
         let mlHeads = regionLuma(moonless.px, x0: 0.08, x1: 0.52, y0: 0.43, y1: 0.52)
         let mlSky   = regionLuma(moonless.px, x0: 0.04, x1: 0.55, y0: 0.04, y1: 0.38)
         print(String(format: "[GG Night Stats] Moonless ocean=%.4f shore=%.4f heads=%.4f sky=%.4f", mlOcean, mlShore, mlHeads, mlSky))
-        #expect(mlOcean > 0.04 && mlShore > 0.04 && mlHeads > 0.04 && mlSky > 0.07 && mlSky < 0.22,
-                "无月晴夜海洋/海岸/山崖/星空应折衷适中：脱离死黑且深邃宁静不过亮: ocean=\(mlOcean), shore=\(mlShore), heads=\(mlHeads), sky=\(mlSky)")
+        #expect(mlOcean > 0.065 && mlShore > 0.082 && mlHeads > 0.082 && mlSky > 0.07 && mlSky < 0.22,
+                "无月晴夜海洋/海岸/山崖/星空应清晰可辨轮廓层次、彻底脱离死黑且星空深邃: ocean=\(mlOcean), shore=\(mlShore), heads=\(mlHeads), sky=\(mlSky)")
 
         let noonHeads = regionLuma(noon.px, x0: 0.08, x1: 0.52, y0: 0.43, y1: 0.52)
         let noonShore = regionLuma(noon.px, x0: 0.52, x1: 0.92, y0: 0.65, y1: 0.96)
