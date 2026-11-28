@@ -102,10 +102,13 @@ Once installed, click **Set as Screen Saver** in the menu-bar menu to activate i
 ### Clean Uninstall
 
 ```bash
-launchctl bootout gui/$(id -u)/com.zoyanhui.solarwallpaper.watchdog 2>/dev/null || true
-rm -f ~/Library/LaunchAgents/com.zoyanhui.solarwallpaper.watchdog.plist
+# Remove only the auto-start watchdog (keeps the app installed):
+./Scripts/install-watchdog.sh --uninstall
+
+# Full removal (watchdog + desktop app + screen saver):
+./Scripts/install-watchdog.sh --uninstall
 pkill -x SolarWallpaper 2>/dev/null || true
-rm -rf /Applications/SolarWallpaper.app ~/Library/Screen Savers/SolarSaver.saver
+rm -rf /Applications/SolarWallpaper.app ~/Library/Screen\ Savers/SolarSaver.saver
 ```
 
 ## Development, Testing & Procedural Texture Baking
