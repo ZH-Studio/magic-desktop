@@ -38,7 +38,7 @@
 2. 因开源构建使用本地签名（未购买 Apple 开发者公证证书），首次运行前清除一次 macOS 下载隔离属性即可直接体验或常驻安装：
 
 ```bash
-cd ~/Downloads/SolarWallpaper-v1.2.0-macos-arm64
+cd ~/Downloads/SolarWallpaper-v1.2.1-macos-arm64
 xattr -cr SolarWallpaper.app SolarSaver.saver
 
 # 直接启动试跑体验：

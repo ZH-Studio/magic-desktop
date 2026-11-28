@@ -29,8 +29,8 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
     <key>CFBundleName</key><string>SolarWallpaper</string>
     <key>CFBundleIdentifier</key><string>com.zoyanhui.solarwallpaper</string>
     <key>CFBundleExecutable</key><string>SolarWallpaper</string>
-    <key>CFBundleVersion</key><string>3</string>
-    <key>CFBundleShortVersionString</key><string>1.2.0</string>
+    <key>CFBundleVersion</key><string>4</string>
+    <key>CFBundleShortVersionString</key><string>1.2.1</string>
     <key>NSHumanReadableCopyright</key><string>Copyright © 2026 zoyanhui. Licensed under Apache-2.0.</string>
     <key>LSUIElement</key><true/>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
@@ -41,4 +41,4 @@ EOF
 
 codesign --force --sign - "$APP" || \
     echo "warn: codesign 退出非零（包根多余 bundle 的已知告警）"
-echo "已生成 $APP (v1.2.0，含太阳系 + 金门海岸 + 索诺玛天际三壁纸)"
+echo "已生成 $APP (v1.2.1，含太阳系 + 金门海岸 + 索诺玛天际三壁纸)"
