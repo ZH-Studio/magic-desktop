@@ -457,6 +457,29 @@ struct SonomaHorizonRendererTests {
         #expect(tenMinTargets.hawkVisibility == 1.0 && tenMinTargets.cloudFogSpeed > 1.8 && tenMinTargets.starVisibility == 1.0 && tenMinTargets.backgroundStarVisibility > 0.4 && tenMinTargets.backgroundStarVisibility < 0.7)
         #expect(hourTargets.hawkVisibility == 0.0 && hourTargets.cloudFogSpeed > 3.5 && hourTargets.starVisibility > 0.1 && hourTargets.starVisibility < 0.45 && hourTargets.backgroundStarVisibility == 0.0 && hourTargets.starTrailFactor == 0.0)
         #expect(dayTargets.hawkVisibility == 0.0 && dayTargets.cloudFogSpeed > hourTargets.cloudFogSpeed && dayTargets.starVisibility == 0.0 && dayTargets.backgroundStarVisibility == 0.0 && dayTargets.starTrailFactor == 0.0)
+
+        #expect(realTargets.livestockVisibility == 1.0 && realTargets.livestockWalkCommute == true)
+        #expect(tenMinTargets.livestockVisibility == 1.0 && tenMinTargets.livestockWalkCommute == false)
+        #expect(hourTargets.livestockVisibility == 0.0 && hourTargets.livestockWalkCommute == false)
+        #expect(dayTargets.livestockVisibility == 0.0 && dayTargets.livestockWalkCommute == false)
+
+        // 校验 600x (walkCommute=false) 在暮色区间 (-2°..+3.5°) 平滑淡隐、入夜归零，而经典定格态恒为 1.0
+        let canonicalSnap = SonomaSceneBuilder.makeSnapshot(
+            simDate: SonomaSceneBuilder.canonicalHorizonDate, realElapsed: 0, aspect: 1.6
+        )
+        #expect(canonicalSnap.livestockVisibility == 1.0 && canonicalSnap.livestockWalkCommute == false)
+
+        let tz = TimeZone(identifier: "America/Los_Angeles")!
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = tz
+        let twilightDate = cal.date(from: DateComponents(year: 2026, month: 10, day: 18, hour: 17, minute: 20))!
+        let tenMinTwilightSnap = SonomaSceneBuilder.makeSnapshot(
+            simDate: twilightDate, realElapsed: 10, aspect: 1.6, timeZone: tz,
+            livestockVisibility: tenMinTargets.livestockVisibility,
+            livestockWalkCommute: tenMinTargets.livestockWalkCommute
+        )
+        #expect(tenMinTwilightSnap.sunElevationDeg > -2.0 && tenMinTwilightSnap.sunElevationDeg < 3.5)
+        #expect(tenMinTwilightSnap.livestockVisibility > 0.02 && tenMinTwilightSnap.livestockVisibility < 0.98)
     }
 
     @Test("GPU 离屏多时段渲染：全画幅零坏点、原片分区光学特征吻合且单帧 GPU < 6ms")
@@ -849,11 +872,15 @@ struct SonomaHorizonRendererTests {
         desc.storageMode = .shared
         let tex = try #require(device.makeTexture(descriptor: desc))
 
-        func renderBytes(date: Date, windTime: Float) throws -> [UInt8] {
-            let snap = SonomaSceneBuilder.makeSnapshot(
+        func makeSnap(date: Date, windTime: Float, livestockVis: Float = 1.0, walkCommute: Bool = true) -> SonomaSnapshot {
+            SonomaSceneBuilder.makeSnapshot(
                 simDate: date, realElapsed: 30.0, aspect: Float(w) / Float(h),
-                timeZone: tz, enableDolly: false, windTimeOverride: windTime, cloudFogTimeOverride: 0.0
+                timeZone: tz, enableDolly: false, windTimeOverride: windTime, cloudFogTimeOverride: 0.0,
+                livestockVisibility: livestockVis, livestockWalkCommute: walkCommute
             )
+        }
+
+        func renderSnap(_ snap: SonomaSnapshot) throws -> [UInt8] {
             let cmd = try renderer.encode(snapshot: snap, to: tex)
             cmd.commit()
             cmd.waitUntilCompleted()
@@ -863,23 +890,113 @@ struct SonomaHorizonRendererTests {
             return px
         }
 
-        let pxA = try renderBytes(date: noon, windTime: 0.0)
-        let pxB = try renderBytes(date: noon, windTime: 18.0)
-        let pxNight = try renderBytes(date: night, windTime: 18.0)
+        let pxA = try renderSnap(makeSnap(date: noon, windTime: 0.0))
+        let pxB = try renderSnap(makeSnap(date: noon, windTime: 18.0))
+        let pxBNoLivestock = try renderSnap(makeSnap(date: noon, windTime: 18.0, livestockVis: 0.0, walkCommute: false))
 
-        // 右下牧场区域 (u ∈ [0.52, 0.96], v ∈ [0.55, 0.96]) 在固定风场与云雾下因牛羊移动应有像素变化
+        let nightSnapA = makeSnap(date: night, windTime: 0.0)
+        let nightSnapB = makeSnap(date: night, windTime: 18.0)
+        #expect(nightSnapA.sunElevationDeg < -10.0)
+        #expect(nightSnapA.livestockVisibility == 0.0 && nightSnapB.livestockVisibility == 0.0)
+
+        let pxNightA = try renderSnap(nightSnapA)
+        let pxNightB = try renderSnap(nightSnapB)
+        let pxNightZeroA = try renderSnap(makeSnap(date: night, windTime: 0.0, livestockVis: 0.0, walkCommute: false))
+        let pxNightZeroB = try renderSnap(makeSnap(date: night, windTime: 18.0, livestockVis: 0.0, walkCommute: false))
+
+        // 构造假设未归圈的深夜对照快照（强制 livestockVisibility=1.0, walkCommute=false），验证若不归圈深夜确有动物像素而实际已 100% 清零
+        let unshelteredNightSnapB = SonomaSnapshot(
+            cameraPos: nightSnapB.cameraPos,
+            cameraForward: nightSnapB.cameraForward,
+            cameraRight: nightSnapB.cameraRight,
+            cameraUp: nightSnapB.cameraUp,
+            tanHalfFovY: nightSnapB.tanHalfFovY,
+            aspect: nightSnapB.aspect,
+            sunDir: nightSnapB.sunDir,
+            sunElevationDeg: nightSnapB.sunElevationDeg,
+            sunColor: nightSnapB.sunColor,
+            skyZenithWest: nightSnapB.skyZenithWest,
+            skyZenithEast: nightSnapB.skyZenithEast,
+            skyHorizonWest: nightSnapB.skyHorizonWest,
+            skyHorizonEast: nightSnapB.skyHorizonEast,
+            hazeWarmColor: nightSnapB.hazeWarmColor,
+            hazeCoolColor: nightSnapB.hazeCoolColor,
+            ambientSkyColor: nightSnapB.ambientSkyColor,
+            nightFactor: nightSnapB.nightFactor,
+            goldenFactor: nightSnapB.goldenFactor,
+            fogDensity: nightSnapB.fogDensity,
+            cloudDeckCoverage: nightSnapB.cloudDeckCoverage,
+            windTime: nightSnapB.windTime,
+            cloudFogTime: nightSnapB.cloudFogTime,
+            hawkVisibility: nightSnapB.hawkVisibility,
+            homesteadWarmth: nightSnapB.homesteadWarmth,
+            eqAxisX: nightSnapB.eqAxisX,
+            eqAxisY: nightSnapB.eqAxisY,
+            eqAxisZ: nightSnapB.eqAxisZ,
+            moonDir: nightSnapB.moonDir,
+            moonIllumination: nightSnapB.moonIllumination,
+            trueSunDir: nightSnapB.trueSunDir,
+            nightSkyClarity: nightSnapB.nightSkyClarity,
+            sceneTrueSunDir: nightSnapB.sceneTrueSunDir,
+            starVisibility: nightSnapB.starVisibility,
+            backgroundStarVisibility: nightSnapB.backgroundStarVisibility,
+            starTrailFactor: nightSnapB.starTrailFactor,
+            livestockVisibility: 1.0,
+            livestockWalkCommute: false
+        )
+        let pxNightUnshelteredB = try renderSnap(unshelteredNightSnapB)
+
+        // 右下牧场区域 (u ∈ [0.52, 0.96], v ∈ [0.55, 0.96])：
+        // 1) 白昼跨时段行走产生显著像素变化，且同风场相位下牛羊实体像素真实存在；
+        // 2) 深夜牛羊已全部归圈停绘：扣除橡树/草尖微风摆动基准后牧群残留与行走变化严格为 0！
         var changedPixels = 0
+        var noonLivestockPixels = 0
+        var unshelteredNightLivestockPixels = 0
+        var nightChangedPixels = 0
         for y in Int(Double(h) * 0.55)..<Int(Double(h) * 0.96) {
             for x in Int(Double(w) * 0.52)..<Int(Double(w) * 0.96) {
                 let i = (y * w + x) * 4
                 let diff = abs(Int(pxA[i]) - Int(pxB[i])) + abs(Int(pxA[i + 1]) - Int(pxB[i + 1])) + abs(Int(pxA[i + 2]) - Int(pxB[i + 2]))
                 if diff > 15 { changedPixels += 1 }
+
+                let noonHerdDiff = abs(Int(pxB[i]) - Int(pxBNoLivestock[i]))
+                    + abs(Int(pxB[i + 1]) - Int(pxBNoLivestock[i + 1]))
+                    + abs(Int(pxB[i + 2]) - Int(pxBNoLivestock[i + 2]))
+                if noonHerdDiff > 15 { noonLivestockPixels += 1 }
+
+                let unshelteredDiff = abs(Int(pxNightUnshelteredB[i]) - Int(pxNightB[i]))
+                    + abs(Int(pxNightUnshelteredB[i + 1]) - Int(pxNightB[i + 1]))
+                    + abs(Int(pxNightUnshelteredB[i + 2]) - Int(pxNightB[i + 2]))
+                if unshelteredDiff > 10 { unshelteredNightLivestockPixels += 1 }
+
+                // 深夜实际帧与无牧群真值帧逐像素比对（消除树叶/野草微风摆动干扰，纯测牧群残留与运动）
+                let residualA = abs(Int(pxNightA[i]) - Int(pxNightZeroA[i]))
+                    + abs(Int(pxNightA[i + 1]) - Int(pxNightZeroA[i + 1]))
+                    + abs(Int(pxNightA[i + 2]) - Int(pxNightZeroA[i + 2]))
+                let residualB = abs(Int(pxNightB[i]) - Int(pxNightZeroB[i]))
+                    + abs(Int(pxNightB[i + 1]) - Int(pxNightZeroB[i + 1]))
+                    + abs(Int(pxNightB[i + 2]) - Int(pxNightZeroB[i + 2]))
+                if residualA > 0 || residualB > 0 { nightChangedPixels += 1 }
             }
         }
-        #expect(changedPixels >= 20, "固定云风与相机下牛羊行走应导致右下牧场产生清晰像素变化: changed=\(changedPixels)")
+        #expect(changedPixels >= 20, "白昼牛羊行走应导致右下牧场产生清晰像素变化: changed=\(changedPixels)")
+        #expect(noonLivestockPixels >= 80, "白昼右下牧场应真实绘出清晰可见的牛羊与投射阴影: pixels=\(noonLivestockPixels)")
+        #expect(unshelteredNightLivestockPixels >= 15, "未归圈对照帧在满月夜牧场本会出现动物像素，而归圈后已彻底清除: removed=\(unshelteredNightLivestockPixels)")
+        #expect(nightChangedPixels == 0, "深夜牛羊已全部归圈停绘，右下牧场不得残留任何牛羊或行走像素: nightChanged=\(nightChangedPixels)")
+
+        // 远谷草甸与酒庄农舍区域 (u ∈ [0.30, 0.62], v ∈ [0.28, 0.48]) 的夜间暖黄窗光依然保留完好
+        var maxLuma = 0.0
+        for y in Int(Double(h) * 0.28)..<Int(Double(h) * 0.48) {
+            for x in Int(Double(w) * 0.30)..<Int(Double(w) * 0.62) {
+                let i = (y * w + x) * 4
+                let luma = 0.2126 * Double(pxNightA[i]) + 0.7152 * Double(pxNightA[i + 1]) + 0.0722 * Double(pxNightA[i + 2])
+                if luma > maxLuma { maxLuma = luma }
+            }
+        }
+        #expect(maxLuma > 160.0, "深夜远谷与酒庄农舍暖窗灯光必须完整保留: maxLuma=\(maxLuma)")
 
         // 无品红坏点
-        for px in [pxA, pxB, pxNight] {
+        for px in [pxA, pxB, pxNightA, pxNightB] {
             var bad = 0
             for i in stride(from: 0, to: px.count, by: 4) {
                 if px[i] > 235 && px[i + 2] > 235 && px[i + 1] < 25 { bad += 1 }

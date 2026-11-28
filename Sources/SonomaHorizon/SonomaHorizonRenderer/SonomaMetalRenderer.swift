@@ -110,6 +110,7 @@ public final class SonomaMetalRenderer {
     private var cachedShadowSunDir = SIMD3<Float>(repeating: 99.0)
     private var livestockRingSlot = 0
     private var cachedShadowWindTime: Float = -999.0
+    private var cachedShadowHadLivestock = false
 
     public private(set) static var lastInitError: Error?
 
@@ -139,7 +140,7 @@ public final class SonomaMetalRenderer {
         var hazeCool: SIMD4<Float>
         var ambientSky: SIMD4<Float>
         var sceneTrueSunDir: SIMD4<Float>
-        var starMotion: SIMD4<Float>      // x=starVisibility, y=backgroundStarVisibility, z=starTrailFactor, w=0
+        var starMotion: SIMD4<Float>      // x=starVisibility, y=backgroundStarVisibility, z=starTrailFactor, w=livestockVisibility
     }
 
     public convenience init?(device: MTLDevice) {
@@ -286,7 +287,7 @@ public final class SonomaMetalRenderer {
             livestockPipeline = try makePipeline(
                 vertex: "sh_livestock_vertex", fragment: "sh_livestock_fragment",
                 colorFormat: .rgba16Float, vertexDesc: livestockVD, blending: false,
-                samples: sampleCount, depthFormat: .depth32Float
+                alphaToCoverage: true, samples: sampleCount, depthFormat: .depth32Float
             )
             hawkPipeline = try makePipeline(
                 vertex: "sh_hawk_vertex", fragment: "sh_hawk_fragment",
@@ -584,7 +585,7 @@ public final class SonomaMetalRenderer {
             hazeCool: pack(snapshot.hazeCoolColor),
             ambientSky: pack(snapshot.ambientSkyColor),
             sceneTrueSunDir: pack(snapshot.sceneTrueSunDir),
-            starMotion: SIMD4<Float>(snapshot.starVisibility, snapshot.backgroundStarVisibility, snapshot.starTrailFactor, 0)
+            starMotion: SIMD4<Float>(snapshot.starVisibility, snapshot.backgroundStarVisibility, snapshot.starTrailFactor, snapshot.livestockVisibility)
         )
     }
 
@@ -610,29 +611,49 @@ public final class SonomaMetalRenderer {
             }
         }
 
-        // 更新当前帧草原牧群（牛与羊）漫步、吃草与地形贴地实例缓冲（3 槽环形偏移消除 CPU/GPU 读写竞争）
-        let herd = SonomaLivestockSimulator.simulate(windTime: snapshot.windTime)
-        let activeCattleCount = min(herd.cattle.count, Self.maxCattleInstances)
-        let activeSheepCount  = min(herd.sheep.count, Self.maxSheepInstances)
-        let instStride = MemoryLayout<SonomaLivestockInstance>.stride
-        let cattleSlotOffset = livestockRingSlot * instStride * Self.maxCattleInstances
-        let sheepSlotOffset  = livestockRingSlot * instStride * Self.maxSheepInstances
-        livestockRingSlot = (livestockRingSlot + 1) % Self.livestockRingSlots
+        // 更新当前帧草原牧群（牛与羊）漫步、吃草、晨昏归圈与地形贴地实例缓冲（夜间/高倍速收牧时零开销跳过；3 槽环形偏移消除 CPU/GPU 读写竞争）
+        let activeCattleCount: Int
+        let activeSheepCount: Int
+        let cattleSlotOffset: Int
+        let sheepSlotOffset: Int
 
-        if activeCattleCount > 0 {
-            herd.cattle.withUnsafeBytes { raw in
-                if let src = raw.baseAddress {
-                    memcpy(cattleInstanceBuf.contents().advanced(by: cattleSlotOffset), src, activeCattleCount * instStride)
+        if snapshot.livestockVisibility <= 0.005 {
+            activeCattleCount = 0
+            activeSheepCount = 0
+            cattleSlotOffset = 0
+            sheepSlotOffset = 0
+        } else {
+            let herd = SonomaLivestockSimulator.simulate(
+                windTime: snapshot.windTime,
+                sunElevationDeg: snapshot.sunElevationDeg,
+                walkCommute: snapshot.livestockWalkCommute,
+                isMorning: snapshot.isMorningSun
+            )
+            activeCattleCount = min(herd.cattle.count, Self.maxCattleInstances)
+            activeSheepCount  = min(herd.sheep.count, Self.maxSheepInstances)
+            let instStride = MemoryLayout<SonomaLivestockInstance>.stride
+            cattleSlotOffset = livestockRingSlot * instStride * Self.maxCattleInstances
+            sheepSlotOffset  = livestockRingSlot * instStride * Self.maxSheepInstances
+            livestockRingSlot = (livestockRingSlot + 1) % Self.livestockRingSlots
+
+            if activeCattleCount > 0 {
+                herd.cattle.withUnsafeBytes { raw in
+                    if let src = raw.baseAddress {
+                        memcpy(cattleInstanceBuf.contents().advanced(by: cattleSlotOffset), src, activeCattleCount * instStride)
+                    }
+                }
+            }
+            if activeSheepCount > 0 {
+                herd.sheep.withUnsafeBytes { raw in
+                    if let src = raw.baseAddress {
+                        memcpy(sheepInstanceBuf.contents().advanced(by: sheepSlotOffset), src, activeSheepCount * instStride)
+                    }
                 }
             }
         }
-        if activeSheepCount > 0 {
-            herd.sheep.withUnsafeBytes { raw in
-                if let src = raw.baseAddress {
-                    memcpy(sheepInstanceBuf.contents().advanced(by: sheepSlotOffset), src, activeSheepCount * instStride)
-                }
-            }
-        }
+
+        let hasVisibleLivestock = snapshot.livestockVisibility > 0.005 && (activeCattleCount + activeSheepCount) > 0
+        let castLivestockShadows = snapshot.livestockVisibility >= 0.25 && (activeCattleCount + activeSheepCount) > 0
 
         func encodeLivestockDraws(_ enc: MTLRenderCommandEncoder) {
             if activeCattleCount > 0, cattleIndexCount > 0 {
@@ -655,9 +676,14 @@ public final class SonomaMetalRenderer {
 
         // ---- Pass 0: 2048² 太阳方向与牧群节流脏标记缓存正交阴影贴图 ----
         let curSunDir = simd_normalize(snapshot.sunDir)
-        if simd_distance(curSunDir, cachedShadowSunDir) > 0.0012 || abs(snapshot.windTime - cachedShadowWindTime) >= 0.20 {
+        if simd_distance(curSunDir, cachedShadowSunDir) > 0.0012
+            || (castLivestockShadows != cachedShadowHadLivestock)
+            || (castLivestockShadows && abs(snapshot.windTime - cachedShadowWindTime) >= 0.20) {
             cachedShadowSunDir = curSunDir
-            cachedShadowWindTime = snapshot.windTime
+            cachedShadowHadLivestock = castLivestockShadows
+            if castLivestockShadows {
+                cachedShadowWindTime = snapshot.windTime
+            }
             let rpShadow = MTLRenderPassDescriptor()
             rpShadow.depthAttachment.texture = shadowDepthTex
             rpShadow.depthAttachment.loadAction = .clear
@@ -704,8 +730,10 @@ public final class SonomaMetalRenderer {
                 )
             }
 
-            encSh.setRenderPipelineState(shadowLivestockPipeline)
-            encodeLivestockDraws(encSh)
+            if castLivestockShadows {
+                encSh.setRenderPipelineState(shadowLivestockPipeline)
+                encodeLivestockDraws(encSh)
+            }
             encSh.endEncoding()
         }
 
@@ -829,10 +857,12 @@ public final class SonomaMetalRenderer {
         }
 
         // 1F. 草原放牧牛羊群（硬件实例化关节动画 + 荷斯坦/海福特/安格斯/绵羊毛色 + 太阳投射阴影）
-        enc1.setRenderPipelineState(livestockPipeline)
-        enc1.setFragmentTexture(cloudFogTex, index: 1)
-        enc1.setFragmentTexture(shadowDepthTex, index: 3)
-        encodeLivestockDraws(enc1)
+        if hasVisibleLivestock {
+            enc1.setRenderPipelineState(livestockPipeline)
+            enc1.setFragmentTexture(cloudFogTex, index: 1)
+            enc1.setFragmentTexture(shadowDepthTex, index: 3)
+            encodeLivestockDraws(enc1)
+        }
 
         // 1E. 白昼乘山谷热气流盘旋的红尾鵟
         if snapshot.hawkVisibility > 0.01, hawkIndexCount > 0 {

@@ -45,6 +45,10 @@ public struct SonomaSnapshot: Sendable {
     public let starVisibility: Float
     public let backgroundStarVisibility: Float
     public let starTrailFactor: Float
+    public let livestockVisibility: Float
+    public let livestockWalkCommute: Bool
+
+    public var isMorningSun: Bool { sceneTrueSunDir.x > 0.0 }
 
     public init(
         cameraPos: SIMD3<Float>,
@@ -81,7 +85,9 @@ public struct SonomaSnapshot: Sendable {
         sceneTrueSunDir: SIMD3<Float>? = nil,
         starVisibility: Float = 1.0,
         backgroundStarVisibility: Float = 1.0,
-        starTrailFactor: Float = 0.0
+        starTrailFactor: Float = 0.0,
+        livestockVisibility: Float = 1.0,
+        livestockWalkCommute: Bool = true
     ) {
         self.cameraPos = cameraPos
         self.cameraForward = cameraForward
@@ -118,6 +124,8 @@ public struct SonomaSnapshot: Sendable {
         self.starVisibility = starVisibility
         self.backgroundStarVisibility = backgroundStarVisibility
         self.starTrailFactor = starTrailFactor
+        self.livestockVisibility = livestockVisibility
+        self.livestockWalkCommute = livestockWalkCommute
     }
 }
 
@@ -140,7 +148,9 @@ public enum SonomaSceneBuilder {
         hawkVisibility: Float = 1.0,
         starVisibility: Float = 1.0,
         backgroundStarVisibility: Float = 1.0,
-        starTrailFactor: Float = 0.0
+        starTrailFactor: Float = 0.0,
+        livestockVisibility: Float = 1.0,
+        livestockWalkCommute: Bool = true
     ) -> SonomaSnapshot {
         let isCanonical = abs(simDate.timeIntervalSince(canonicalHorizonDate)) < 1.0
 
@@ -252,10 +262,21 @@ public enum SonomaSceneBuilder {
             cloudDeckCoverage = dayCloud * (1.0 - nightCloudFactor) + 0.19 * nightCloudFactor
         }
 
-        // 5. 红尾鵟昼行生物钟与农舍夜间暖窗点亮
+        // 5. 红尾鵟昼行生物钟、牧群昼夜归圈可见度与农舍夜间暖窗点亮
         let diurnalHawk = isCanonical ? Float(1.0) : smoothstep(-4.0, 2.0, sunElDeg)
         let effectiveHawkVis = hawkVisibility * diurnalHawk
         let homesteadWarmth = isCanonical ? Float(0.18) : smoothstep(2.5, -5.5, sunElDeg)
+
+        let effectiveWalkCommute = isCanonical ? false : livestockWalkCommute
+        let effectiveLivestockVis: Float
+        if isCanonical {
+            effectiveLivestockVis = 1.0
+        } else if effectiveWalkCommute {
+            effectiveLivestockVis = sunElDeg <= -2.0 ? 0.0 : livestockVisibility
+        } else {
+            let diurnalLivestock = smoothstep(-2.0, 3.5, sunElDeg)
+            effectiveLivestockVis = livestockVisibility * diurnalLivestock
+        }
 
         let wTime = windTimeOverride ?? Float(realElapsed)
         let cfTime = cloudFogTimeOverride ?? wTime
@@ -295,7 +316,9 @@ public enum SonomaSceneBuilder {
             sceneTrueSunDir: sceneTrueSunWorld,
             starVisibility: starVisibility,
             backgroundStarVisibility: backgroundStarVisibility,
-            starTrailFactor: starTrailFactor
+            starTrailFactor: starTrailFactor,
+            livestockVisibility: effectiveLivestockVis,
+            livestockWalkCommute: effectiveWalkCommute
         )
     }
 

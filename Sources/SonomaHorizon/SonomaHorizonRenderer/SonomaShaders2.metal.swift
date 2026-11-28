@@ -447,7 +447,7 @@ extension SonomaShaderSource {
     struct SHLivestockInstance {
         float4 posAndScale; // xyz=贴地世界坐标, w=体型缩放
         float4 dirAndGait;  // x=cos(yaw), y=slopePitch, z=sin(yaw), w=gaitPhase
-        float4 animAndCoat; // x=grazeAmount, y=moveSpeedNorm, z=coatVariant, w=species(0牛,1羊)
+        float4 animAndCoat; // x=grazeAmount, y=moveSpeedNorm, z=coatVariant, w=species+(1-opacity)*0.9
     };
 
     struct SHLivestockVaryings {
@@ -458,6 +458,7 @@ extension SonomaShaderSource {
         float  coatMask;
         float  coatVariant;
         float  species;
+        float  instOpacity;
     };
 
     inline void sh_deformLivestock(
@@ -470,7 +471,7 @@ extension SonomaShaderSource {
         float3 p = in.position;
         float3 n = in.normal;
         int part = int(round(in.uvAndPart.z));
-        float species = inst.animAndCoat.w;
+        float species = (inst.animAndCoat.w >= 0.95) ? 1.0 : 0.0;
         float graze = inst.animAndCoat.x;
         float moveAmp = inst.animAndCoat.y;
         float gait = inst.dirAndGait.w;
@@ -542,6 +543,8 @@ extension SonomaShaderSource {
         SHLivestockInstance inst = instances[iid];
         float3 wp, wn;
         sh_deformLivestock(in, inst, u.timeAndFactors.x, wp, wn);
+        float species = (inst.animAndCoat.w >= 0.95) ? 1.0 : 0.0;
+        float instOpacity = clamp(1.0 - (inst.animAndCoat.w - species) / 0.90, 0.0, 1.0);
         SHLivestockVaryings out;
         out.position = u.viewProj * float4(wp, 1.0);
         out.worldPos = wp;
@@ -549,7 +552,8 @@ extension SonomaShaderSource {
         out.uv = in.uvAndPart.xy;
         out.coatMask = in.uvAndPart.w;
         out.coatVariant = inst.animAndCoat.z;
-        out.species = inst.animAndCoat.w;
+        out.species = species;
+        out.instOpacity = instOpacity;
         return out;
     }
 
@@ -599,7 +603,8 @@ extension SonomaShaderSource {
         float wrap = smoothstep(-0.35, 0.85, dot(N, L)) * 0.18;
         float3 lit = albedo * (ambient + u.sunColor.xyz * (ndotl * shadow + wrap * mix(0.35, 1.0, shadow)) * gobo);
         lit = sh_applyAerialPerspective(lit, in.worldPos, u);
-        return float4(max(lit, 0.0), 1.0);
+        float finalAlpha = clamp(in.instOpacity * u.starMotion.w, 0.0, 1.0);
+        return float4(max(lit, 0.0), finalAlpha);
     }
 
     // =========================================================================
