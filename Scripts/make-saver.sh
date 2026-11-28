@@ -8,7 +8,14 @@ OUT="dist/$BUNDLE"
 rm -rf "$OUT"
 mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources"
 
-TOOLCHAINS=swift swift build -c release
+# 兼容 Xcode 16+ 默认工具链与旧版 Xcode + Swift.org 6.0 工具链
+if [ -z "${TOOLCHAINS:-}" ] && ! swift --version 2>/dev/null | grep -qE "Swift version [6-9]\."; then
+    if TOOLCHAINS=swift swift --version 2>/dev/null | grep -qE "Swift version [6-9]\."; then
+        export TOOLCHAINS=swift
+    fi
+fi
+
+swift build -c release
 
 BUILDDIR=$(find .build -maxdepth 2 -type d -name release | head -1)
 OBJS=$(find \

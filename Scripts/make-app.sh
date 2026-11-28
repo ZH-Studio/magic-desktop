@@ -4,7 +4,15 @@ cd "$(dirname "$0")/.."
 APP="dist/SolarWallpaper.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-TOOLCHAINS=swift swift build -c release
+
+# 兼容 Xcode 16+ 默认工具链与旧版 Xcode + Swift.org 6.0 工具链
+if [ -z "${TOOLCHAINS:-}" ] && ! swift --version 2>/dev/null | grep -qE "Swift version [6-9]\."; then
+    if TOOLCHAINS=swift swift --version 2>/dev/null | grep -qE "Swift version [6-9]\."; then
+        export TOOLCHAINS=swift
+    fi
+fi
+
+swift build -c release
 cp .build/release/SolarWallpaperApp "$APP/Contents/MacOS/SolarWallpaper"
 
 # 拷入所有壁纸渲染插件的 SwiftPM 资源 bundle（包根自包含布局）
