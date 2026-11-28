@@ -242,11 +242,11 @@ extension SonomaShaderSource {
         float fineSpeckle = 0.52 + 0.78 * ((mat == 10u) ? subTex.r : subTex.g);
 
         if (mat == 10u) {
-            // ★ 深化海岸红杉阴阳面高对比：背阴侧沉入浓郁深墨松绿，向阳左侧树冠与尖梢闪耀原片同款醇厚夕阳金琥珀火彩！
+            // ★ 深化海岸红杉阴阳面高对比：背阴侧沉入浓郁深墨松绿，向阳左侧树冠与尖梢闪耀原片同款醇厚夕阳金琥珀火彩（入夜自然收敛防树尖挂霜感）！
             float3 deepConifer = float3(0.008, 0.022, 0.008);
             float3 midRedwood  = float3(0.038, 0.072, 0.013);
             float3 warmSunTip  = float3(0.185, 0.168, 0.024);
-            float tipBlend = smoothstep(0.14, 0.92, in.localHeight) * (0.42 + 0.58 * in.autumnTint);
+            float tipBlend = smoothstep(0.14, 0.92, in.localHeight) * (0.42 + 0.58 * in.autumnTint) * mix(1.0, 0.32, u.timeAndFactors.z);
             float3 baseHue = mix(deepConifer, mix(midRedwood, warmSunTip, tipBlend), leafDetail);
             albedo = baseHue * fineSpeckle * in.lumaBias;
             cavityAO *= mix(0.26, 1.0, leafDetail);
@@ -275,7 +275,7 @@ extension SonomaShaderSource {
             cavityAO *= mix(0.38, 1.0, smoothstep(0.12, 0.85, cardSample.g));
             crownTranslucency = 0.52 * leafDetail * smoothstep(0.18, 0.95, in.ao);
         }
-        albedo = sh_nightScotopicAlbedo(albedo, u.timeAndFactors.z, 0.038, 0.54);
+        albedo = sh_nightScotopicAlbedo(albedo, u.timeAndFactors.z, 0.056, 0.58);
 
         float nStrength = (mat == 11u ? 0.44 : 0.50) * detailAtten;
         float3 nPerturb = (float3(cardSample.b, folWorld.a, subTex.g) - 0.5) * nStrength;
@@ -284,20 +284,21 @@ extension SonomaShaderSource {
         float ndotl = max(dot(N, L), 0.0);
         float gobo = sh_cloudGobo(in.worldPos, u, cloudTex, smp);
 
-        // ★ 森林漫天霞光双半球间接补光：黄昏背阴林冠浸润温润琥珀霞光与清透暮蓝天光，层次清晰绝不黑成一团墨块！
+        // ★ 森林漫天霞光双半球间接补光：黄昏背阴林冠浸润温润琥珀霞光与清透暮蓝天光，入夜保留柔和松翠天顶漫射层次！
         float hemi = 0.48 + 0.52 * geomN.y;
         float sunHemi = smoothstep(-0.60, 0.85, dot(geomN, L));
         float3 warmBounce = u.skyHorizonWest.xyz * sunHemi * (0.18 + 0.32 * u.timeAndFactors.w) * (1.0 - u.timeAndFactors.z);
         float3 coolFill   = u.skyHorizonEast.xyz * (1.0 - sunHemi) * (0.12 + 0.16 * u.timeAndFactors.w) * (1.0 - u.timeAndFactors.z);
-        float3 nightCanopyFill = float3(0.028, 0.040, 0.068) * (0.48 + 0.52 * hemi) * u.timeAndFactors.z;
-        float treeAO = mix(mix(0.30, 0.54, u.timeAndFactors.z), 1.0, cavityAO);
-        float3 ambient = (u.ambientSky.xyz * mix(hemi, 0.65 + 0.50 * hemi, u.timeAndFactors.z) + warmBounce + coolFill + nightCanopyFill) * treeAO;
+        float3 nightCanopyFill = float3(0.028, 0.045, 0.064) * (0.52 + 0.48 * hemi) * u.timeAndFactors.z;
+        float treeAO = mix(mix(0.30, 0.60, u.timeAndFactors.z), 1.0, cavityAO);
+        float3 ambient = (u.ambientSky.xyz * mix(hemi, 0.68 + 0.46 * hemi, u.timeAndFactors.z) + warmBounce + coolFill + nightCanopyFill) * treeAO;
 
-        // 100% 视角无关的太阳冠层包裹透射光（仅取决于树冠几何朝向与太阳夹角，运镜移动时零闪烁！）
+        // 100% 视角无关的太阳冠层包裹透射光（入夜收拢透射倍率消除红杉尖端挂霜泛白感！）
         float sunCanopyWrap = smoothstep(-0.28, 0.72, dot(geomN, L));
-        float3 sssTint = mix(float3(1.45, 1.22, 0.56), float3(0.95, 1.18, 1.48), u.timeAndFactors.z);
+        float3 sssTint = mix(float3(1.45, 1.22, 0.56), float3(0.68, 1.04, 0.92), u.timeAndFactors.z);
+        float sssScale = mix(0.48, 0.16, u.timeAndFactors.z);
         float3 sssGlow = albedo * sssTint * u.sunColor.xyz
-                       * (sunCanopyWrap * 0.48) * crownTranslucency * gobo;
+                       * (sunCanopyWrap * sssScale) * crownTranslucency * gobo;
 
         float3 lit = albedo * (ambient + u.sunColor.xyz * ndotl * gobo * mix(0.52, 1.0, cavityAO))
                    + sssGlow;
@@ -330,26 +331,27 @@ extension SonomaShaderSource {
         if (mat == 10u) {
             float3 deepC = float3(0.010, 0.024, 0.009);
             float3 sunC  = float3(0.155, 0.145, 0.022);
-            float tb = smoothstep(0.20, 0.94, in.localHeight) * (0.42 + 0.58 * in.autumnTint);
+            float tb = smoothstep(0.20, 0.94, in.localHeight) * (0.42 + 0.58 * in.autumnTint) * mix(1.0, 0.32, u.timeAndFactors.z);
             albedo = mix(deepC, sunC, tb * leafVal) * (0.52 + 0.68 * leafVal) * in.lumaBias;
         } else {
             float3 olive = float3(0.036, 0.068, 0.014);
             float3 gold  = float3(0.115, 0.080, 0.018);
             albedo = mix(olive, gold, in.autumnTint) * (0.48 + 0.68 * leafVal) * in.lumaBias;
         }
-        albedo = sh_nightScotopicAlbedo(albedo, u.timeAndFactors.z, 0.038, 0.54);
-        float cavityAO = mix(mix(0.32, 0.54, u.timeAndFactors.z), 1.0, pow(clamp(in.ao, 0.06, 1.0), 1.2) * (0.38 + 0.62 * leafVal));
+        albedo = sh_nightScotopicAlbedo(albedo, u.timeAndFactors.z, 0.056, 0.58);
+        float cavityAO = mix(mix(0.32, 0.60, u.timeAndFactors.z), 1.0, pow(clamp(in.ao, 0.06, 1.0), 1.2) * (0.38 + 0.62 * leafVal));
         float gobo = sh_cloudGobo(in.worldPos, u, cloudTex, smp);
         float hemi = 0.48 + 0.52 * geomN.y;
         float sunHemi = smoothstep(-0.60, 0.85, dot(geomN, L));
-        float3 nightCanopyFill = float3(0.028, 0.040, 0.068) * (0.48 + 0.52 * hemi) * u.timeAndFactors.z;
-        float3 ambient = (u.ambientSky.xyz * mix(hemi, 0.65 + 0.50 * hemi, u.timeAndFactors.z)
+        float3 nightCanopyFill = float3(0.028, 0.045, 0.064) * (0.52 + 0.48 * hemi) * u.timeAndFactors.z;
+        float3 ambient = (u.ambientSky.xyz * mix(hemi, 0.68 + 0.46 * hemi, u.timeAndFactors.z)
                         + u.skyHorizonWest.xyz * sunHemi * (0.18 + 0.32 * u.timeAndFactors.w) * (1.0 - u.timeAndFactors.z)
                         + nightCanopyFill) * cavityAO;
         float sunWrap = smoothstep(-0.28, 0.72, dot(geomN, L));
-        float3 sssTint = mix(float3(1.4, 1.2, 0.55), float3(0.95, 1.18, 1.48), u.timeAndFactors.z);
+        float3 sssTint = mix(float3(1.4, 1.2, 0.55), float3(0.68, 1.04, 0.92), u.timeAndFactors.z);
+        float sssScale = mix(0.35, 0.14, u.timeAndFactors.z);
         float3 lit = albedo * (ambient + u.sunColor.xyz * max(dot(geomN, L), 0.0) * gobo * cavityAO)
-                   + albedo * sssTint * u.sunColor.xyz * (sunWrap * 0.35) * in.localHeight * gobo;
+                   + albedo * sssTint * u.sunColor.xyz * (sunWrap * sssScale) * in.localHeight * gobo;
         return float4(max(sh_applyAerialPerspective(lit, in.worldPos, u), 0.0), 1.0);
     }
 

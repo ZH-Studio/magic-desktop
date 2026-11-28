@@ -419,7 +419,7 @@ public enum SonomaSceneBuilder {
         let dawnHorE   = isSunrise ? SIMD3<Float>(0.54, 0.26, 0.24)    : SIMD3<Float>(0.065, 0.095, 0.185)
         let dawnHazeW  = isSunrise ? SIMD3<Float>(0.26, 0.16, 0.18)    : SIMD3<Float>(0.32, 0.18, 0.14)
         let dawnHazeC  = SIMD3<Float>(0.042, 0.072, 0.155)
-        let dawnAmb    = SIMD3<Float>(0.078, 0.094, 0.152)
+        let dawnAmb    = SIMD3<Float>(0.114, 0.146, 0.222)
 
         // 2C. 东方日出玫瑰金朝霞色板（isSunrise 时替代焦糖夕阳，右侧谷雾染暖桃粉金、西侧林带带清晨凉青调）
         let sunriseSun   = SIMD3<Float>(3.45, 1.92, 0.94)
