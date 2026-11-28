@@ -209,7 +209,7 @@ extension SonomaShaderSource {
 
         if (mat == 12u) {
             float4 bark = barkTex.sample(smp, in.uv * 1.4);
-            float3 trunkCol = bark.rgb * 0.46 * in.ao;
+            float3 trunkCol = sh_nightScotopicAlbedo(bark.rgb * 0.46, u.timeAndFactors.z, 0.028, 0.40) * in.ao;
             float ndotl = max(dot(geomN, L), 0.0);
             float gobo = sh_cloudGobo(in.worldPos, u, cloudTex, smp);
             float3 lit = trunkCol * (u.ambientSky.xyz * 0.50 + u.sunColor.xyz * ndotl * gobo * 0.65);
@@ -275,6 +275,7 @@ extension SonomaShaderSource {
             cavityAO *= mix(0.38, 1.0, smoothstep(0.12, 0.85, cardSample.g));
             crownTranslucency = 0.52 * leafDetail * smoothstep(0.18, 0.95, in.ao);
         }
+        albedo = sh_nightScotopicAlbedo(albedo, u.timeAndFactors.z, 0.038, 0.54);
 
         float nStrength = (mat == 11u ? 0.44 : 0.50) * detailAtten;
         float3 nPerturb = (float3(cardSample.b, folWorld.a, subTex.g) - 0.5) * nStrength;
@@ -288,12 +289,14 @@ extension SonomaShaderSource {
         float sunHemi = smoothstep(-0.60, 0.85, dot(geomN, L));
         float3 warmBounce = u.skyHorizonWest.xyz * sunHemi * (0.18 + 0.32 * u.timeAndFactors.w) * (1.0 - u.timeAndFactors.z);
         float3 coolFill   = u.skyHorizonEast.xyz * (1.0 - sunHemi) * (0.12 + 0.16 * u.timeAndFactors.w) * (1.0 - u.timeAndFactors.z);
-        float treeAO = mix(0.30, 1.0, cavityAO);
-        float3 ambient = (u.ambientSky.xyz * hemi + warmBounce + coolFill) * treeAO;
+        float3 nightCanopyFill = float3(0.028, 0.040, 0.068) * (0.48 + 0.52 * hemi) * u.timeAndFactors.z;
+        float treeAO = mix(mix(0.30, 0.54, u.timeAndFactors.z), 1.0, cavityAO);
+        float3 ambient = (u.ambientSky.xyz * mix(hemi, 0.65 + 0.50 * hemi, u.timeAndFactors.z) + warmBounce + coolFill + nightCanopyFill) * treeAO;
 
         // 100% 视角无关的太阳冠层包裹透射光（仅取决于树冠几何朝向与太阳夹角，运镜移动时零闪烁！）
         float sunCanopyWrap = smoothstep(-0.28, 0.72, dot(geomN, L));
-        float3 sssGlow = albedo * float3(1.45, 1.22, 0.56) * u.sunColor.xyz
+        float3 sssTint = mix(float3(1.45, 1.22, 0.56), float3(0.95, 1.18, 1.48), u.timeAndFactors.z);
+        float3 sssGlow = albedo * sssTint * u.sunColor.xyz
                        * (sunCanopyWrap * 0.48) * crownTranslucency * gobo;
 
         float3 lit = albedo * (ambient + u.sunColor.xyz * ndotl * gobo * mix(0.52, 1.0, cavityAO))
@@ -316,7 +319,7 @@ extension SonomaShaderSource {
         float3 geomN = normalize(in.normal);
         float3 L = normalize(u.sunDirAndFog.xyz);
         if (mat == 12u) {
-            float3 trunkCol = barkTex.sample(smp, in.uv).rgb * 0.45 * in.ao;
+            float3 trunkCol = sh_nightScotopicAlbedo(barkTex.sample(smp, in.uv).rgb * 0.45, u.timeAndFactors.z, 0.028, 0.40) * in.ao;
             float3 lit = trunkCol * (u.ambientSky.xyz * 0.5 + u.sunColor.xyz * max(dot(geomN, L), 0.0) * 0.65);
             return float4(max(sh_applyAerialPerspective(lit, in.worldPos, u), 0.0), 1.0);
         }
@@ -334,15 +337,19 @@ extension SonomaShaderSource {
             float3 gold  = float3(0.115, 0.080, 0.018);
             albedo = mix(olive, gold, in.autumnTint) * (0.48 + 0.68 * leafVal) * in.lumaBias;
         }
-        float cavityAO = mix(0.32, 1.0, pow(clamp(in.ao, 0.06, 1.0), 1.2) * (0.38 + 0.62 * leafVal));
+        albedo = sh_nightScotopicAlbedo(albedo, u.timeAndFactors.z, 0.038, 0.54);
+        float cavityAO = mix(mix(0.32, 0.54, u.timeAndFactors.z), 1.0, pow(clamp(in.ao, 0.06, 1.0), 1.2) * (0.38 + 0.62 * leafVal));
         float gobo = sh_cloudGobo(in.worldPos, u, cloudTex, smp);
         float hemi = 0.48 + 0.52 * geomN.y;
         float sunHemi = smoothstep(-0.60, 0.85, dot(geomN, L));
-        float3 ambient = (u.ambientSky.xyz * hemi
-                        + u.skyHorizonWest.xyz * sunHemi * (0.18 + 0.32 * u.timeAndFactors.w) * (1.0 - u.timeAndFactors.z)) * cavityAO;
+        float3 nightCanopyFill = float3(0.028, 0.040, 0.068) * (0.48 + 0.52 * hemi) * u.timeAndFactors.z;
+        float3 ambient = (u.ambientSky.xyz * mix(hemi, 0.65 + 0.50 * hemi, u.timeAndFactors.z)
+                        + u.skyHorizonWest.xyz * sunHemi * (0.18 + 0.32 * u.timeAndFactors.w) * (1.0 - u.timeAndFactors.z)
+                        + nightCanopyFill) * cavityAO;
         float sunWrap = smoothstep(-0.28, 0.72, dot(geomN, L));
+        float3 sssTint = mix(float3(1.4, 1.2, 0.55), float3(0.95, 1.18, 1.48), u.timeAndFactors.z);
         float3 lit = albedo * (ambient + u.sunColor.xyz * max(dot(geomN, L), 0.0) * gobo * cavityAO)
-                   + albedo * float3(1.4, 1.2, 0.55) * u.sunColor.xyz * (sunWrap * 0.35) * in.localHeight * gobo;
+                   + albedo * sssTint * u.sunColor.xyz * (sunWrap * 0.35) * in.localHeight * gobo;
         return float4(max(sh_applyAerialPerspective(lit, in.worldPos, u), 0.0), 1.0);
     }
 
@@ -721,12 +728,12 @@ extension SonomaShaderSource {
         float nightMoon = clamp(smoothstep(-0.02, 0.16, normalize(u.moonDirAndIllum.xyz).y) * u.moonDirAndIllum.w, 0.0, 1.0);
         float3 shadowFog = mix(
             float3(0.38, 0.45, 0.60),
-            mix(float3(0.018, 0.028, 0.052), float3(0.042, 0.058, 0.094), nightMoon),
+            mix(float3(0.018, 0.028, 0.052), float3(0.048, 0.066, 0.106), nightMoon),
             night
         );
         float3 sunlitFog = mix(
             float3(1.06, 0.98, 0.88) + u.sunColor.xyz * 0.14 * mieGlow,
-            mix(float3(0.026, 0.038, 0.068), float3(0.068, 0.088, 0.138), nightMoon),
+            mix(float3(0.026, 0.038, 0.068), float3(0.078, 0.102, 0.158), nightMoon),
             night
         );
         float3 fogCol = mix(shadowFog, sunlitFog, localLit * smoothstep(0.20, 0.85, puffShape + 0.22));

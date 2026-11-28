@@ -796,8 +796,8 @@ struct SonomaHorizonRendererTests {
         let mlFog    = regionLuma(moonless.px, u0: 0.58, v0: 0.16, u1: 0.94, v1: 0.38)
         let mlSky    = regionLuma(moonless.px, u0: 0.04, v0: 0.02, u1: 0.96, v1: 0.16)
         print(String(format: "[Sonoma Night Stats] Moonless vine=%.4f forest=%.4f fog=%.4f sky=%.4f", mlVine, mlForest, mlFog, mlSky))
-        #expect(mlVine > 0.035 && mlForest > 0.035 && mlFog > 0.08,
-                "无月晴夜主葡萄园/森林/山谷夜雾均应折衷可见不死黑: vine=\(mlVine), forest=\(mlForest), fog=\(mlFog)")
+        #expect(mlVine > 0.088 && mlForest > 0.088 && mlFog > 0.12,
+                "无月晴夜主葡萄园/森林/山谷夜雾均应清晰可辨轮廓层次、彻底告别死黑: vine=\(mlVine), forest=\(mlForest), fog=\(mlFog)")
         #expect(mlSky > 0.07 && mlSky < 0.22,
                 "无月晴夜银河星空深邃静谧不过亮: sky=\(mlSky)")
 
