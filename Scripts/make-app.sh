@@ -23,6 +23,7 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
     <key>CFBundleExecutable</key><string>SolarWallpaper</string>
     <key>CFBundleVersion</key><string>3</string>
     <key>CFBundleShortVersionString</key><string>1.2.0</string>
+    <key>NSHumanReadableCopyright</key><string>Copyright © 2026 zoyanhui. Licensed under Apache-2.0.</string>
     <key>LSUIElement</key><true/>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSHighResolutionCapable</key><true/>

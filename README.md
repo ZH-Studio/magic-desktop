@@ -8,7 +8,7 @@
 |---|---|---|
 | **太阳系（Solar System）** | JPL/Standish 行星根数 + Meeus 月球历算 + 80 张 ASTC 星体贴图 | 按当天真实宇宙日期初始化天体轨道，支持 1x 真实速度至快进观赏，含日冕辉光与土星环 |
 | **金门海岸（Golden Gate）** | 参照 `Golden Gate Sunset` 原片标定的纯程序化 3D Metal 场景 | 1937 铆接钢塔悬索桥与 Fort Point、沉海基座礁石群、太平洋斜交涌浪与随波双层海沫、慢节奏破晓日出至正午/日落四段色温、NOAA 四分潮、昼行海鸥、J2000 实时星河与西南观星 Meeus 3D 月相 |
-| **索诺玛天际（Sonoma Horizon）** | 参照 `Sonoma Horizon` 航拍标定的真 3D 丘陵与 GPU 实例化森林 | 205m 无人机高空俯瞰连绵三叠葡萄园山丘与 78+ 条真三维葡萄藤垄、海岸红杉/冷杉与秋色加州谷橡树、云隙阳光斑、深度软交界半体积峡谷流雾、昼行红尾鵟、东方破晓朝霞与 J2000 69 星星座/银河/3D 月相 |
+| **索诺玛天际（Sonoma Horizon）** | 参照 `Sonoma Horizon` 航拍标定的真 3D 丘陵与 GPU 实例化森林 | 205m 无人机高空俯瞰连绵三叠葡萄园山丘与 78+ 条真三维葡萄藤垄、海岸红杉/冷杉与秋色加州谷橡树、日出而牧/日落归圈的 34 只草地牛羊群、云隙阳光斑、深度软交界半体积峡谷流雾、昼行红尾鵟、东方破晓朝霞与 J2000 69 星星座/银河/3D 月相/无月暗视觉清晰度 |
 
 ## 架构目录
 
@@ -33,7 +33,7 @@ Sources/
 
 ```bash
 TOOLCHAINS=swift swift build
-TOOLCHAINS=swift swift test   # 75 个自动化测试（天文历算 + Golden 基线 + 三维几何 + 跨季节月相与多时段 GPU 光学探针）
+TOOLCHAINS=swift swift test   # 79 个自动化测试（天文历算 + Golden 基线 + 三维几何/牧群运动学 + 跨季节月相与多时段 GPU 光学探针）
 ```
 
 若需要重新烘焙「金门海岸」或「索诺玛天际」的离线程序化 ASTC 6×6 PBR 贴图（需安装 `astcenc` 5.x 与 Python `numpy`、`Pillow`）：
@@ -90,5 +90,6 @@ launchctl kickstart -k gui/$(id -u)/com.zoyanhui.solarwallpaper.watchdog
 
 代码以 [Apache License 2.0](LICENSE) 发布。
 
-- 「太阳系」星体贴图（`Sources/SolarSystem/WallpaperRenderer/Resources/textures/`）来自 [SolarSystemScope](https://www.solarsystemscope.com/textures/)，遵循 CC BY 4.0 协议发布，详见 `ATTRIBUTION.md`。
+- 「太阳系」星体贴图（`Sources/SolarSystem/WallpaperRenderer/Resources/textures/`）来自 [SolarSystemScope](https://www.solarsystemscope.com/textures/)，遵循 CC BY 4.0 协议发布，详见 [`ATTRIBUTION.md`](Sources/SolarSystem/WallpaperRenderer/Resources/textures/ATTRIBUTION.md)。
+- 屏保控制模块 `Sources/PaperSaverKit/` 源自 PaperSaver / Aerial 社区实现，遵循 [MIT License](Sources/PaperSaverKit/LICENSE)。
 - 「金门海岸」与「索诺玛天际」的全部三维网格与 PBR 材质均由仓库内脚本与算法 100% 程序化生成，不包含任何第三方受版权保护的影视或图像素材。

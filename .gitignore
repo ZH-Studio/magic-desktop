@@ -2,3 +2,5 @@
 .build/
 dist/
 .gstack/
+.claude/
+docs/SESSION-STATE.md

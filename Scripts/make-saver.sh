@@ -1,5 +1,5 @@
 #!/bin/bash
-# 构建多壁纸动态屏保 .saver bundle（含太阳系 + 金门日落双插件）并安装到 ~/Library/Screen Savers/。
+# 构建多壁纸动态屏保 .saver bundle（含太阳系 + 金门海岸 + 索诺玛天际三插件）并安装到 ~/Library/Screen Savers/。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -63,6 +63,7 @@ cat > "$OUT/Contents/Info.plist" <<EOF
     <key>CFBundlePackageType</key><string>BNDL</string>
     <key>CFBundleShortVersionString</key><string>1.2.0</string>
     <key>CFBundleVersion</key><string>3</string>
+    <key>NSHumanReadableCopyright</key><string>Copyright © 2026 zoyanhui. Licensed under Apache-2.0.</string>
     <key>NSPrincipalClass</key><string>SolarSaverView</string>
 </dict>
 </plist>
