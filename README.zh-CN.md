@@ -35,7 +35,7 @@
 ### 方式 A：直接下载 Release 预编译包（免编译，无需 Xcode）
 
 1. 前往 [**GitHub Releases**](../../releases) 页面下载最新的 `SolarWallpaper-v*-macos-arm64.zip` 并解压；
-2. 因开源构建使用本地签名（未购买 Apple 开发者公证证书），首次运行前清除一次 macOS 下载隔离属性即可直接体验或常驻安装：
+2. 因发布包使用本地签名（未购买 Apple 开发者公证证书），首次运行前清除一次 macOS 下载隔离属性即可直接体验或常驻安装：
 
 ```bash
 cd ~/Downloads/SolarWallpaper-v1.2.3-macos-arm64
@@ -162,7 +162,13 @@ Sources/
 
 ## License
 
-代码以 [Apache License 2.0](LICENSE) 发布。
+代码以「Apache License 2.0 + ZH-Studio 补充条款」发布，完整条款见 [LICENSE](LICENSE)（中英双语，以中文为准）。简言之：
+
+- **可以**：非经营性的使用、修改与分发（含修改版本），须随附完整许可文本并标注修改。
+- **需书面授权**：经营性使用须事先取得 ZH-Studio 的书面授权，包括出售或收费分发、随付费商品或服务捆绑、基于本软件提供收费托管或支持，以及企业或店铺用于门店或展台展示、广告片、付费课程等经营场景。如需授权，请通过 Issue 联系。
+- **不算经营性使用**：个人作为壁纸或屏保自用（含在办公电脑上），以及个人创作的视频、直播、文章中作为桌面背景出现。
+
+本许可属于「源码公开」许可，不是 OSI 定义的开源许可。
 
 - 「太阳系」星体贴图（`Sources/SolarSystem/WallpaperRenderer/Resources/textures/`）来自 [SolarSystemScope](https://www.solarsystemscope.com/textures/)，遵循 CC BY 4.0 协议发布，详见 [`ATTRIBUTION.md`](Sources/SolarSystem/WallpaperRenderer/Resources/textures/ATTRIBUTION.md)。
 - 屏保控制模块 `Sources/PaperSaverKit/` 源自 PaperSaver / Aerial 社区实现，遵循 [MIT License](Sources/PaperSaverKit/LICENSE)。
