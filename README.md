@@ -38,7 +38,7 @@ You can either download the **prebuilt Release archive** (no Xcode required) or 
 2. Because open-source builds are ad-hoc signed without a paid Apple Developer ID notarization certificate, clear macOS Gatekeeper's quarantine flag once, install to `/Applications` (and optionally `~/Library/Screen Savers/`), and start:
 
 ```bash
-cd ~/Downloads/SolarWallpaper-v1.2.1-macos-arm64
+cd ~/Downloads/SolarWallpaper-v1.2.3-macos-arm64
 xattr -cr SolarWallpaper.app SolarSaver.saver
 
 # Trial run directly:

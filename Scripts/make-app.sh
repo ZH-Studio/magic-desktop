@@ -30,8 +30,8 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
     <key>CFBundleIdentifier</key><string>com.zhstudio.solarwallpaper</string>
     <key>CFBundleExecutable</key><string>SolarWallpaper</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleVersion</key><string>4</string>
-    <key>CFBundleShortVersionString</key><string>1.2.1</string>
+    <key>CFBundleVersion</key><string>6</string>
+    <key>CFBundleShortVersionString</key><string>1.2.3</string>
     <key>NSHumanReadableCopyright</key><string>Copyright © 2026 ZH-Studio. Licensed under Apache-2.0 with ZH-Studio Additional Terms (noncommercial use only).</string>
     <key>LSUIElement</key><true/>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
@@ -41,4 +41,4 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
 EOF
 
 codesign --force --deep --sign - "$APP"
-echo "已生成并完成签名 $APP (v1.2.1，Identifier=com.zhstudio.solarwallpaper)"
+echo "已生成并完成签名 $APP (v1.2.3，Identifier=com.zhstudio.solarwallpaper)"
