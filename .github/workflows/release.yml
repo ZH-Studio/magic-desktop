@@ -75,6 +75,8 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           ZIP="${{ steps.pkg.outputs.zip_path }}"
+          # actions/checkout 浅克隆把标签拉成轻量标签，需显式拉取附注对象才能读到标签说明
+          git fetch --depth=1 --no-tags origin "+refs/tags/${TAG}:refs/tags/${TAG}"
           TAG_NOTES=$(git tag -l --format='%(contents)' "$TAG")
           cat > /tmp/release_notes.md <<EOF
           ${TAG_NOTES}
