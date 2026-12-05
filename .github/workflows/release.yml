@@ -82,7 +82,7 @@ jobs:
           ---
           ### Quick Install (macOS Apple Silicon \`arm64\`) / 免编译安装说明
           1. Download and unzip \`$(basename "$ZIP")\`.
-          2. Clear macOS Gatekeeper quarantine attribute (ad-hoc signed open-source build) / 首次打开前清除下载隔离标记：
+          2. Clear macOS Gatekeeper quarantine attribute (ad-hoc signed release build) / 首次打开前清除下载隔离标记：
           \`\`\`bash
           cd ~/Downloads/SolarWallpaper-${TAG}-macos-arm64
           xattr -cr SolarWallpaper.app SolarSaver.saver
