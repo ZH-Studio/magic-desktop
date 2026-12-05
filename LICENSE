@@ -1,3 +1,285 @@
+ZH-Studio 补充条款 v1.0
+
+版权所有 © 2026 ZH-Studio
+
+适用项目：Solar Wallpaper（https://github.com/ZH-Studio/magic-desktop）
+
+语言：本条款以中文和英文写成。两种文本如有不一致，以中文文本为准；
+英文文本仅供参考。
+
+
+1. 与 Apache License 2.0 的关系
+
+1.1 本条款是「本软件」（定义见第 2 条）许可条件的组成部分，
+    与附于本条款之后的 Apache License 2.0
+    （下称「Apache 2.0」）全文共同构成一份完整的许可
+    （下称「本许可」）。
+
+1.2 本条款是对 Apache 2.0 的补充与限制。本条款与 Apache 2.0
+    的任何规定不一致时，以本条款为准；Apache 2.0
+    中涉及被本条款限制之权利的规定，均应据此理解。除此之外，
+    Apache 2.0 的其余规定在不受限制的范围内继续完全有效。
+
+1.3 本条款不得脱离 Apache 2.0 单独使用。对本软件的任何使用、
+    复制或分发，均须同时附有本条款与 Apache 2.0 的完整文本。
+
+
+2. 定义
+
+2.1 「本软件」指本仓库中的全部源代码，由其构建出的全部程序及其
+    打包、安装文件（包括 SolarWallpaper.app 与 SolarSaver.saver），
+    以及前述内容的修改版和衍生作品。
+
+2.2 「经营性使用」指以直接或间接获取商业利益为目的而使用本软件，
+    包括但不限于：
+
+    (a) 出售、出租、收费分发本软件，或以其他方式就本软件
+        或其访问权限收取费用；
+
+    (b) 将本软件或其修改版、衍生作品随付费商品或付费服务一并提供，
+        或作为其组成部分；
+
+    (c) 以本软件为基础提供收费的托管、技术支持、定制或其他
+        付费服务；
+
+    (d) 企业、个体工商户或其他经营主体在其经营活动中使用本软件，
+        例如用于门店或展台的屏幕展示、广告片或宣传片的制作、
+        付费课程或付费内容的制作。
+
+2.3 凡不属于经营性使用的使用，均为「非经营性使用」。为免疑义，
+    下列情形明确不属于经营性使用：
+
+    (a) 自然人在其使用的计算机上将本软件作为个人壁纸或屏保使用，
+        无论该计算机归其本人还是其雇主所有，但以其并非为雇主
+        或其他经营主体的经营活动而使用为限；
+
+    (b) 自然人创作的视频、直播、文章、截图等作品中，
+        本软件作为其计算机桌面背景出现。
+
+
+3. 授权范围的限制
+
+3.1 Apache 2.0 第 2 条（版权许可）与第 3 条（专利许可）
+    授予你的权利，仅限于非经营性使用。
+
+3.2 据此，在不违反本许可的前提下，你可以为非经营性使用而使用、
+    复制、修改本软件，并分发本软件及其修改版。
+
+3.3 任何经营性使用均不在本许可授予的权利范围内。如需经营性使用，
+    你必须事先取得 ZH-Studio 的书面授权。该书面授权可以约定与
+    Apache 2.0 及本条款不同的条件；在你获得授权的范围内，
+    以该书面授权为准。
+
+3.4 如需申请经营性使用的书面授权，请通过本仓库的 Issues 页面
+    联系 ZH-Studio：
+    https://github.com/ZH-Studio/magic-desktop/issues
+
+
+4. 分发条件
+
+4.1 你分发本软件或其修改版时，必须随附本许可的完整文本
+    （即本条款与 Apache 2.0 全文），并遵守 Apache 2.0
+    第 4 条（再分发）规定的各项条件，包括以显著方式声明你所做的
+    修改。
+
+4.2 Apache 2.0 第 4 条 (e) 项允许你为自己的修改部分提供附加的或
+    不同的许可条款。该等条款仅对你的修改部分有效，不得扩及本软件
+    的其余部分，也不得授予本许可未授予的任何权利。
+
+4.3 Apache 2.0 第 6 条（商标）、第 7 条（免责声明）、
+    第 8 条（责任限制）继续完全适用。
+
+
+5. 第三方组件
+
+5.1 本条款不适用于依其自身独立许可发布的第三方组件。
+    就本仓库而言，包括：
+
+    (a) Sources/PaperSaverKit/ 目录（依 MIT 许可证发布，
+        见该目录下的 LICENSE 文件）；
+
+    (b) 太阳系星体贴图（来自 SolarSystemScope.com，
+        依 CC BY 4.0 许可发布，见对应目录下的 ATTRIBUTION.md 文件）。
+
+5.2 上述第三方组件依其各自的许可使用，本条款不对其增加任何限制。
+
+
+6. 贡献
+
+6.1 你向本仓库提交 Contribution（定义见 Apache 2.0 第 1 条），
+    即表示除依本许可向公众授权外，你同时就该 Contribution
+    向 ZH-Studio 授予不受本条款限制的许可，其范围与 Apache 2.0
+    第 2 条、第 3 条所授予的权利相同。换言之，ZH-Studio
+    有权不受本条款限制地使用你的 Contribution。
+
+6.2 ZH-Studio 自身不受本许可约束。ZH-Studio 作为著作权人，
+    可将本软件（包括依第 6.1 条获得授权的 Contribution）
+    用于任何目的，也可以其他条款向他人授权。
+
+
+7. 违约后果
+
+7.1 你超出本许可范围使用本软件——包括未取得第 3.3 条所述书面授权
+    而从事经营性使用，或违反第 4 条进行分发——该等使用不受本许可
+    授权，构成对著作权的侵犯。ZH-Studio 保留依法追究的权利。
+
+------------------------------------------------------------------------------
+
+ZH-Studio Additional Terms, Version 1.0
+
+Copyright © 2026 ZH-Studio
+
+Applies to: Solar Wallpaper (https://github.com/ZH-Studio/magic-desktop)
+
+Language: These terms are written in Chinese and English. In case of
+any discrepancy between the two texts, the Chinese text shall prevail.
+The English text is provided for reference only.
+
+
+1. Relationship with the Apache License 2.0
+
+1.1 These terms are an integral part of the license terms of the
+    "Software" (as defined in Section 2) and, together with the full
+    text of the Apache License, Version 2.0 (the "Apache 2.0")
+    appended hereto, form a single complete license (the "License").
+
+1.2 These terms supplement and restrict the Apache 2.0. In the event
+    of any inconsistency between these terms and the Apache 2.0, these
+    terms shall prevail, and any provision of the Apache 2.0 concerning
+    a right restricted by these terms shall be construed accordingly.
+    All other provisions of the Apache 2.0 remain in full force to
+    the extent not restricted.
+
+1.3 These terms must not be used separately from the Apache 2.0. Any
+    use, reproduction, or distribution of the Software must be
+    accompanied by the complete text of both these terms and the
+    Apache 2.0.
+
+
+2. Definitions
+
+2.1 "Software" means all source code in this repository, all programs
+    built from it and their packaged or installable forms (including
+    SolarWallpaper.app and SolarSaver.saver), and modified versions and
+    derivative works of any of the foregoing.
+
+2.2 "Commercial Use" means any use of the Software for the purpose of
+    directly or indirectly obtaining commercial benefit, including but
+    not limited to:
+
+    (a) selling, leasing, or distributing the Software for a fee, or
+        otherwise charging for the Software or access to it;
+
+    (b) providing the Software, or modified versions or derivative
+        works of it, together with or as part of any paid goods or
+        paid services;
+
+    (c) offering paid hosting, support, customization, or other paid
+        services on the basis of the Software;
+
+    (d) use of the Software by any business, sole proprietorship, or
+        other operating entity in the course of its business, such as
+        for in-store or exhibition display, the production of
+        advertising or promotional videos, or the production of paid
+        courses or paid content.
+
+2.3 Any use that is not a Commercial Use is a "Noncommercial Use".
+    For the avoidance of doubt, the following are not Commercial Use:
+
+    (a) an individual's use of the Software as a personal wallpaper or
+        screen saver on a computer used by that individual, whether the
+        computer is owned by that individual or by their employer,
+        provided that the use is not for the business activities of the
+        employer or any other operating entity;
+
+    (b) the appearance of the Software as a computer desktop background
+        in videos, livestreams, articles, screenshots, or other works
+        created by an individual.
+
+
+3. Restriction of the Scope of License
+
+3.1 The rights granted to you under Section 2 (Grant of Copyright
+    License) and Section 3 (Grant of Patent License) of the Apache 2.0
+    are limited to Noncommercial Use.
+
+3.2 Accordingly, subject to compliance with the License, you may use,
+    reproduce, and modify the Software, and distribute the Software and
+    modified versions of it, for Noncommercial Use.
+
+3.3 No Commercial Use is within the scope of the rights granted under
+    the License. To make any Commercial Use, you must first obtain
+    written authorization from ZH-Studio. Such written authorization may
+    set out terms different from the Apache 2.0 and these terms; to the
+    extent of the authorization granted, that written authorization
+    shall prevail.
+
+3.4 To request written authorization for Commercial Use, contact
+    ZH-Studio through the Issues page of this repository:
+    https://github.com/ZH-Studio/magic-desktop/issues
+
+
+4. Distribution Conditions
+
+4.1 Whenever you distribute the Software or modified versions of it, you
+    must include the complete text of the License (these terms together
+    with the Apache 2.0) and comply with the conditions of Section 4
+    (Redistribution) of the Apache 2.0, including giving prominent
+    notices stating that you changed the files.
+
+4.2 Section 4(e) of the Apache 2.0 allows you to provide additional or
+    different license terms for your modifications. Any such terms
+    apply only to your own modifications, do not extend to the rest of
+    the Software, and may not grant any right not granted under the
+    License.
+
+4.3 Sections 6 (Trademarks), 7 (Disclaimer of Warranty), and 8
+    (Limitation of Liability) of the Apache 2.0 remain fully
+    applicable.
+
+
+5. Third-Party Components
+
+5.1 These terms do not apply to third-party components distributed under
+    their own separate licenses. In this repository, these are:
+
+    (a) the Sources/PaperSaverKit/ directory (released under the MIT
+        License; see the LICENSE file in that directory);
+
+    (b) the Solar System planetary texture maps (from
+        SolarSystemScope.com, released under CC BY 4.0; see the
+        ATTRIBUTION.md file in the corresponding directory).
+
+5.2 Those third-party components are used under their respective
+    licenses, and these terms add no restriction to them.
+
+
+6. Contributions
+
+6.1 By submitting a Contribution (as defined in Section 1 of the
+    Apache 2.0) to this repository, in addition to licensing it to the
+    public under the License, you also grant ZH-Studio a license to that
+    Contribution that is not subject to the restrictions of these
+    terms, covering the same rights as those granted under Sections 2
+    and 3 of the Apache 2.0. In other words, ZH-Studio is entitled to
+    use your Contribution without being restricted by these terms.
+
+6.2 ZH-Studio itself is not bound by the License. As the copyright
+    holder, ZH-Studio may use the Software (including Contributions
+    licensed under Section 6.1) for any purpose and may license it to
+    others under other terms.
+
+
+7. Consequences of Breach
+
+7.1 Any use of the Software beyond the scope of the License — including
+    Commercial Use without the written authorization described in
+    Section 3.3, or distribution in breach of Section 4 — is not
+    licensed and constitutes copyright infringement. ZH-Studio
+    reserves the right to pursue legal remedies.
+
+------------------------------------------------------------------------------
+
                                  Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/

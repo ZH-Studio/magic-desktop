@@ -35,10 +35,10 @@ You can either download the **prebuilt Release archive** (no Xcode required) or 
 ### Option A: Download Prebuilt Release (No Xcode Required)
 
 1. Download the latest `SolarWallpaper-v*-macos-arm64.zip` from [**GitHub Releases**](../../releases) and unzip it.
-2. Because open-source builds are ad-hoc signed without a paid Apple Developer ID notarization certificate, clear macOS Gatekeeper's quarantine flag once, install to `/Applications` (and optionally `~/Library/Screen Savers/`), and start:
+2. Because release builds are ad-hoc signed without a paid Apple Developer ID notarization certificate, clear macOS Gatekeeper's quarantine flag once, install to `/Applications` (and optionally `~/Library/Screen Savers/`), and start:
 
 ```bash
-cd ~/Downloads/SolarWallpaper-v1.2.1-macos-arm64
+cd ~/Downloads/SolarWallpaper-v1.2.3-macos-arm64
 xattr -cr SolarWallpaper.app SolarSaver.saver
 
 # Trial run directly:
@@ -162,7 +162,13 @@ Sources/
 
 ## License & Attribution
 
-Source code is licensed under the [Apache License 2.0](LICENSE).
+Source code is released under the **Apache License 2.0 with the ZH-Studio Additional Terms**; see [LICENSE](LICENSE) for the full bilingual text (Chinese and English; the Chinese text prevails). In short:
+
+- **Allowed**: any noncommercial use, modification, and distribution, including modified versions, as long as the complete license text is included and modifications are marked.
+- **Written authorization required**: Commercial Use requires prior written authorization from ZH-Studio. This covers selling or charging for the software, bundling it with paid goods or services, paid hosting or support based on it, and use by a business in its operations (in-store or exhibition display, advertising videos, paid courses, and the like). To request authorization, please open an Issue.
+- **Not Commercial Use**: personal use as a wallpaper or screen saver, including on a work computer, and appearance as a desktop background in videos, streams, or articles you create.
+
+This is a source-available license, not an open-source license under the OSI definition.
 
 - **Solar System** planetary texture maps (`Sources/SolarSystem/WallpaperRenderer/Resources/textures/`) are courtesy of [SolarSystemScope](https://www.solarsystemscope.com/textures/) under [CC BY 4.0](Sources/SolarSystem/WallpaperRenderer/Resources/textures/ATTRIBUTION.md).
 - **PaperSaverKit** (`Sources/PaperSaverKit/`) is derived from PaperSaver / Aerial community work under the [MIT License](Sources/PaperSaverKit/LICENSE).

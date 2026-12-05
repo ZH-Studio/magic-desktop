@@ -68,9 +68,9 @@ cat > "$OUT/Contents/Info.plist" <<EOF
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleName</key><string>SolarSaver</string>
     <key>CFBundlePackageType</key><string>BNDL</string>
-    <key>CFBundleShortVersionString</key><string>1.2.1</string>
-    <key>CFBundleVersion</key><string>4</string>
-    <key>NSHumanReadableCopyright</key><string>Copyright © 2026 ZH-Studio. Licensed under Apache-2.0.</string>
+    <key>CFBundleShortVersionString</key><string>1.2.3</string>
+    <key>CFBundleVersion</key><string>6</string>
+    <key>NSHumanReadableCopyright</key><string>Copyright © 2026 ZH-Studio. Licensed under Apache-2.0 with ZH-Studio Additional Terms (noncommercial use only).</string>
     <key>NSPrincipalClass</key><string>SolarSaverView</string>
 </dict>
 </plist>
@@ -84,4 +84,4 @@ cp -R "$OUT" "$HOME/Library/Screen Savers/$BUNDLE"
 
 pkill -f legacyScreenSaver.appex 2>/dev/null || true
 
-echo "已构建并安装：$OUT → ~/Library/Screen Savers/$BUNDLE (v1.2.1)"
+echo "已构建并安装：$OUT → ~/Library/Screen Savers/$BUNDLE (v1.2.3)"
